@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { TruncatedAuditPreview } from "@/lib/preview";
 
-const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$9 one-time";
+const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$19 one-time";
 
 export default function HomePage() {
   const [url, setUrl] = useState("");
