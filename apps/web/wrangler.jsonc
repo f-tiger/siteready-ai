@@ -2,23 +2,35 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "siteready-ai",
   "main": ".open-next/worker.js",
-  "compatibility_date": "2025-05-05",
+  "compatibility_date": "2026-12-03",
   "compatibility_flags": [
     "nodejs_compat",
     "global_fetch_strictly_public"
   ],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "routes": [
+    {
+      "pattern": "siteready.agiscorecard.com",
+      "custom_domain": true
+    }
+  ],
   "vars": {
     "CREEM_TEST_MODE": "true",
+    "APP_URL": "https://siteready.agiscorecard.com",
     "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$9 one-time"
   }
-  // Set server-only secrets via Wrangler or Cloudflare Dashboard (NEVER commit secrets):
-  //   wrangler secret put CREEM_API_KEY
-  //   wrangler secret put CREEM_PRODUCT_ID
-  //   wrangler secret put CREEM_WEBHOOK_SECRET
-  //   wrangler secret put UNLOCK_TOKEN_SECRET
-  //   wrangler secret put APP_URL
+  // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
+  //   CREEM_API_KEY
+  //   CREEM_PRODUCT_ID
+  //   CREEM_WEBHOOK_SECRET
+  //   UNLOCK_TOKEN_SECRET (optional, defaults to CREEM_WEBHOOK_SECRET)
 }
