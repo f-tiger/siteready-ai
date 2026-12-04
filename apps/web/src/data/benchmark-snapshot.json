@@ -1,11 +1,11 @@
 {
-  "generatedAt": "2026-12-04T00:58:58.781Z",
+  "generatedAt": "2026-12-04T01:13:23.273Z",
   "siteOrigin": "https://siteready.agiscorecard.com",
   "disclaimer": "Disclaimer: Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.",
   "summary": {
     "totalAudited": 12,
     "perfectWcagCount": 5,
-    "nativeLlmsTxtCount": 5,
+    "nativeLlmsTxtCount": 6,
     "totalErrors": 23,
     "totalWarnings": 9
   },
@@ -14,16 +14,16 @@
       "domain": "siteready.agiscorecard.com",
       "url": "https://siteready.agiscorecard.com/",
       "origin": "https://siteready.agiscorecard.com",
-      "title": "SiteReady AI — Stateless llms.txt v2.1 & WCAG 2.2 AA Auditor",
+      "title": "SiteReady AI — Stateless llms.txt v2.1 Generator & WCAG 2.2 AA Auditor",
       "passedChecks": 6,
       "totalChecks": 6,
       "errors": 0,
       "warnings": 0,
-      "verifiedLinks": 2,
-      "sectionsCount": 1,
-      "hasNativeLlmsTxt": false,
+      "verifiedLinks": 14,
+      "sectionsCount": 2,
+      "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:54.933Z"
+      "auditedAt": "2026-12-04T01:13:19.580Z"
     },
     {
       "domain": "example.com",
@@ -38,7 +38,7 @@
       "sectionsCount": 0,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:55.105Z"
+      "auditedAt": "2026-12-04T01:13:19.867Z"
     },
     {
       "domain": "www.iana.org",
@@ -53,7 +53,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:55.263Z"
+      "auditedAt": "2026-12-04T01:13:20.035Z"
     },
     {
       "domain": "www.w3.org",
@@ -68,7 +68,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:55.535Z"
+      "auditedAt": "2026-12-04T01:13:20.228Z"
     },
     {
       "domain": "developer.mozilla.org",
@@ -83,7 +83,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:55.927Z"
+      "auditedAt": "2026-12-04T01:13:20.473Z"
     },
     {
       "domain": "nodejs.org",
@@ -98,7 +98,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:56.733Z"
+      "auditedAt": "2026-12-04T01:13:21.264Z"
     },
     {
       "domain": "www.python.org",
@@ -113,7 +113,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:57.095Z"
+      "auditedAt": "2026-12-04T01:13:21.507Z"
     },
     {
       "domain": "astro.build",
@@ -128,7 +128,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:57.407Z"
+      "auditedAt": "2026-12-04T01:13:21.890Z"
     },
     {
       "domain": "vite.dev",
@@ -143,7 +143,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:57.701Z"
+      "auditedAt": "2026-12-04T01:13:22.177Z"
     },
     {
       "domain": "react.dev",
@@ -158,7 +158,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:58.062Z"
+      "auditedAt": "2026-12-04T01:13:22.487Z"
     },
     {
       "domain": "svelte.dev",
@@ -173,7 +173,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-04T00:58:58.357Z"
+      "auditedAt": "2026-12-04T01:13:22.790Z"
     },
     {
       "domain": "hono.dev",
@@ -188,7 +188,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": true,
-      "auditedAt": "2026-12-04T00:58:58.566Z"
+      "auditedAt": "2026-12-04T01:13:23.083Z"
     }
   ]
 }
