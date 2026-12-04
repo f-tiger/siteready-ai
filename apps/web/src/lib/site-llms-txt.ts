@@ -1,0 +1,96 @@
+import { sanitizeMarkdownText } from "@siteready/core-audit";
+import { getSiteOrigin } from "./site-config";
+
+/**
+ * Builds SiteReady AI's own official llms.txt document strictly following
+ * the Nov 2026 llmstxt.org v2.1 specification:
+ * - # Title
+ * - > Summary
+ * - Base URL: <origin>
+ * - Relative links under descriptive ## headings
+ * - Never generates ## Optional
+ * - Sanitizes [, ], (, ), and # against Markdown injection
+ */
+export function buildSiteReadyLlmsTxt(origin = getSiteOrigin()): string {
+  const title = sanitizeMarkdownText(
+    "SiteReady AI — Stateless llms.txt v2.1 Generator & WCAG 2.2 AA DOM Auditor"
+  );
+  const summary = sanitizeMarkdownText(
+    "100% stateless web utility and MCP server that generates Nov 2026 llmstxt.org v2.1 compliant llms.txt files and runs deterministic automated WCAG 2.2 AA DOM checks (~35% automated rule coverage; not legal advice) with zero database persistence."
+  );
+
+  const sections: Array<{
+    heading: string;
+    items: Array<{ label: string; path: string; note: string }>;
+  }> = [
+    {
+      heading: "Product",
+      items: [
+        {
+          label: "Free AI-Readiness & Accessibility Scanner",
+          path: "/",
+          note: "Scan any public HTTP/HTTPS URL for a free llms.txt v2.1 preview and 6 automated WCAG 2.2 AA DOM checks",
+        },
+        {
+          label: "Nov 2026 llms.txt v2.1 Generator",
+          path: "/llms-txt-generator",
+          note: "Generate sanitized, relative-link llms.txt files compliant with the Nov 2026 llmstxt.org v2.1 specification",
+        },
+        {
+          label: "Automated WCAG 2.2 AA DOM Checker",
+          path: "/wcag-checker",
+          note: "Run deterministic HTML accessibility checks covering ~35% of machine-testable WCAG 2.2 AA criteria",
+        },
+        {
+          label: "Live Web AI-Readiness & Accessibility Benchmarks",
+          path: "/benchmarks",
+          note: "Ground-truth public audit scorecards across major developer and web documentation properties",
+        },
+      ],
+    },
+    {
+      heading: "Documentation",
+      items: [
+        {
+          label: "Model Context Protocol MCP Server Integration",
+          path: "/mcp",
+          note: "Connect @siteready/mcp-server to Cursor, Claude Desktop, or Windsurf for instant local agent audits",
+        },
+        {
+          label: "Syndication Feed RSS 2.0",
+          path: "/feed.xml",
+          note: "Automated benchmark updates and Nov 2026 llms.txt v2.1 implementation guides",
+        },
+      ],
+    },
+    {
+      heading: "Company and Policies",
+      items: [
+        {
+          label: "Terms of Service and 7-Day Refund Policy",
+          path: "/terms",
+          note: "Merchant-of-Record checkout terms via Creem and automated WCAG coverage disclaimer",
+        },
+        {
+          label: "Zero-Database Privacy Policy",
+          path: "/privacy",
+          note: "Stateless in-memory scan architecture with zero database storage",
+        },
+      ],
+    },
+  ];
+
+  const lines: string[] = [`# ${title}`, "", `> ${summary}`, "", `Base URL: ${origin}`];
+
+  for (const section of sections) {
+    lines.push("", `## ${sanitizeMarkdownText(section.heading)}`, "");
+    for (const item of section.items) {
+      lines.push(
+        `- [${sanitizeMarkdownText(item.label)}](${item.path}): ${sanitizeMarkdownText(item.note)}`
+      );
+    }
+  }
+
+  lines.push("");
+  return lines.join("\n");
+}

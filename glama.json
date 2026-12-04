@@ -1,0 +1,6 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["f-tiger"],
+  "name": "SiteReady AI MCP Server",
+  "description": "100% stateless SSRF-guarded MCP server for Nov 2026 llmstxt.org v2.1 llms.txt generation and deterministic WCAG 2.2 AA DOM accessibility checks."
+}

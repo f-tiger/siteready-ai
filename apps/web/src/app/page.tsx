@@ -1,94 +1,85 @@
-"use client";
-
-import { useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
+  ArrowRight,
+  Bot,
   CheckCircle2,
+  Code2,
   FileCode2,
-  Globe,
-  Lock,
-  ShieldCheck,
+  Shield,
   Sparkles,
-  XCircle,
+  Terminal,
 } from "lucide-react";
-import type { TruncatedAuditPreview } from "@/lib/preview";
+import benchmarkSnapshot from "@/data/benchmark-snapshot.json";
+import { AuditScannerWidget } from "@/components/AuditScannerWidget";
+import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { getSiteOrigin } from "@/lib/site-config";
 
 const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$19 one-time";
 
 export default function HomePage() {
-  const [url, setUrl] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [checkoutLoading, setCheckoutLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<TruncatedAuditPreview | null>(null);
+  const siteOrigin = getSiteOrigin();
+  const featuredBenchmarks = benchmarkSnapshot.entries.slice(0, 6);
 
-  async function handleAuditSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setPreview(null);
-    setLoading(true);
-
-    try {
-      const res = await fetch("/api/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Unable to audit URL.");
-        return;
-      }
-      setPreview(data.preview as TruncatedAuditPreview);
-    } catch {
-      setError("Network error while running audit.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleUnlockCheckout() {
-    if (!preview) return;
-    setError(null);
-    setCheckoutLoading(true);
-
-    try {
-      const res = await fetch("/api/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: preview.url }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.checkoutUrl) {
-        setError(data.error || "Unable to start Creem checkout.");
-        return;
-      }
-      window.location.href = data.checkoutUrl;
-    } catch {
-      setError("Network error while starting checkout.");
-    } finally {
-      setCheckoutLoading(false);
-    }
-  }
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        name: "SiteReady AI",
+        url: siteOrigin,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "All",
+        description:
+          "100% stateless llms.txt (Nov 2026 llmstxt.org v2.1) generator and automated WCAG 2.2 AA DOM auditor (~35% automated rule coverage; not legal advice).",
+        offers: {
+          "@type": "Offer",
+          price: "19.00",
+          priceCurrency: "USD",
+          category: "One-time Fix-Pack Unlock",
+        },
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: [
+          {
+            "@type": "Question",
+            name: "What makes a Nov 2026 llmstxt.org v2.1 llms.txt file compliant?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "A Nov 2026 v2.1 llms.txt document includes a single # Title, a > Summary blockquote, a Base URL: origin declaration, and verified same-origin relative links grouped under descriptive ## headings — never using the deprecated ## Optional section and escaping [, ], (, ), and # against Markdown injection.",
+            },
+          },
+          {
+            "@type": "Question",
+            name: "How much of WCAG 2.2 AA can automated DOM scanning verify?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "Deterministic DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA criteria (such as html-lang, img-alt, heading-hierarchy, form-labels, landmark-roles, and link-text). They are an essential engineering baseline, not legal advice or a substitute for manual assistive technology testing.",
+            },
+          },
+          {
+            "@type": "Question",
+            name: "Does SiteReady AI store my HTML or website data in a database?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "No. SiteReady AI is 100% stateless with zero databases. Every scan executes transiently in memory through an SSRF-guarded fetcher (6s timeout, 1.5MB HTML cap) and paid report unlocks use cryptographically signed HttpOnly cookies.",
+            },
+          },
+        ],
+      },
+    ],
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
-        <div className="mx-auto max-w-5xl px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-6 w-6 text-indigo-400" aria-hidden="true" />
-            <span className="font-semibold tracking-tight text-lg text-white">
-              SiteReady AI
-            </span>
-          </div>
-          <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300">
-            100% Stateless · Zero Database
-          </span>
-        </div>
-      </header>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
 
-      <main className="flex-1 mx-auto w-full max-w-5xl px-6 py-12 space-y-10">
+      <SiteHeader />
+
+      <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-12 space-y-16">
         <section className="text-center space-y-4 max-w-3xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-medium">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -99,190 +90,170 @@ export default function HomePage() {
           </h1>
           <p className="text-slate-400 text-base sm:text-lg">
             Enter any public URL to generate a sanitized{" "}
-            <code className="text-indigo-300">llms.txt</code> preview and run deterministic
-            WCAG 2.2 AA DOM checks in seconds.
+            <code className="text-indigo-300">llms.txt</code> preview, run 6 deterministic WCAG 2.2
+            AA DOM checks, and get a ready-to-paste Cursor / Claude Code fix pack in seconds.
           </p>
         </section>
 
-        <section className="max-w-2xl mx-auto">
-          <form
-            onSubmit={handleAuditSubmit}
-            className="flex flex-col sm:flex-row gap-3 p-2 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-lg"
-          >
-            <label htmlFor="target-url" className="sr-only">
-              Website URL to audit
-            </label>
-            <div className="relative flex-1">
-              <Globe
-                className="h-4 w-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                id="target-url"
-                type="url"
-                required
-                placeholder="https://example.com"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
-            >
-              {loading ? "Scanning..." : "Run Free Preview"}
-            </button>
-          </form>
-
-          {error && (
-            <div
-              role="alert"
-              className="mt-4 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm flex items-start gap-2.5"
-            >
-              <XCircle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
-          )}
+        <section aria-label="Interactive Site Scanner">
+          <AuditScannerWidget />
         </section>
 
-        {preview && (
-          <section className="space-y-6" aria-label="Free Audit Preview">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800">
-                <p className="text-xs uppercase tracking-wider text-slate-400">
-                  Automated WCAG Checks Passed
-                </p>
-                <p className="mt-2 text-3xl font-bold text-white">
-                  {preview.wcagPreview.passedChecks} / {preview.wcagPreview.totalChecks}
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  {preview.wcagPreview.issueCounts.errors} errors ·{" "}
-                  {preview.wcagPreview.issueCounts.warnings} warnings
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800">
-                <p className="text-xs uppercase tracking-wider text-slate-400">
-                  Verified Same-Origin Links
-                </p>
-                <p className="mt-2 text-3xl font-bold text-white">
-                  {preview.llmsTxtPreview.linkCount}
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  Across {preview.llmsTxtPreview.sections.length} descriptive sections
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-indigo-950/40 border border-indigo-500/30 flex flex-col justify-between">
-                <div>
-                  <p className="text-xs uppercase tracking-wider text-indigo-300">
-                    Full Report &amp; Downloads
-                  </p>
-                  <p className="mt-1 text-sm text-slate-300">
-                    Unlock complete <code className="text-indigo-200">llms.txt</code> and all{" "}
-                    {preview.wcagPreview.issueCounts.errors +
-                      preview.wcagPreview.issueCounts.warnings}{" "}
-                    WCAG findings.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleUnlockCheckout}
-                  disabled={checkoutLoading}
-                  className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-sm font-semibold transition cursor-pointer"
-                >
-                  <Lock className="h-4 w-4" aria-hidden="true" />
-                  {checkoutLoading ? "Redirecting to Creem..." : `Unlock Full Report (${PRICE_LABEL})`}
-                </button>
-              </div>
+        {/* Live Ground-Truth Benchmarks Social Proof */}
+        <section className="space-y-6" aria-labelledby="live-benchmarks-heading">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div>
+              <h2 id="live-benchmarks-heading" className="text-2xl font-bold text-white">
+                Live Web AI-Readiness &amp; Accessibility Scorecards
+              </h2>
+              <p className="text-sm text-slate-400 mt-1">
+                Verified ground-truth scans across {benchmarkSnapshot.summary.totalAudited} public
+                web properties — only {benchmarkSnapshot.summary.nativeLlmsTxtCount}/
+                {benchmarkSnapshot.summary.totalAudited} currently serve a native{" "}
+                <code className="text-indigo-300">/llms.txt</code>.
+              </p>
             </div>
+            <Link
+              href="/benchmarks"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-indigo-300 hover:text-indigo-200 transition"
+            >
+              Explore Full Benchmark Index
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                    <FileCode2 className="h-5 w-5 text-indigo-400" aria-hidden="true" />
-                    llms.txt Preview (v2.1)
-                  </h2>
-                  <span className="text-xs text-slate-400">
-                    {preview.llmsTxtPreview.baseUrl}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {featuredBenchmarks.map((entry) => (
+              <Link
+                key={entry.domain}
+                href={`/check/${encodeURIComponent(entry.domain)}`}
+                className="p-5 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 hover:border-indigo-500/40 transition space-y-3 group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white group-hover:text-indigo-300 transition truncate">
+                    {entry.domain}
+                  </span>
+                  <span
+                    className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${
+                      entry.passedChecks === entry.totalChecks && entry.errors === 0
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : entry.errors <= 2
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-rose-500/15 text-rose-300"
+                    }`}
+                  >
+                    WCAG {entry.passedChecks}/{entry.totalChecks}
                   </span>
                 </div>
-                <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 overflow-x-auto whitespace-pre-wrap font-mono">
-                  {preview.llmsTxtPreview.truncatedContent}
-                </pre>
-              </div>
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>{entry.verifiedLinks} verified links</span>
+                  <span>
+                    Native llms.txt:{" "}
+                    <strong className={entry.hasNativeLlmsTxt ? "text-emerald-300" : "text-slate-300"}>
+                      {entry.hasNativeLlmsTxt ? "Yes" : "Missing"}
+                    </strong>
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
 
-              <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4">
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-                  WCAG 2.2 AA Automated Findings
-                </h2>
+        {/* Free Preview vs $19 Fix-Pack Value Comparison */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-labelledby="value-pack-heading">
+          <div className="p-7 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
+            <h2 id="value-pack-heading" className="text-xl font-bold text-white flex items-center gap-2">
+              <Shield className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+              Free Instant Preview (Zero Signup)
+            </h2>
+            <ul className="space-y-2.5 text-sm text-slate-300">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>SSRF-guarded live HTML fetch (6s timeout, 1.5MB cap, zero DB storage)</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>6 deterministic WCAG 2.2 AA DOM rule summaries + sample findings</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Truncated Nov 2026 v2.1 llms.txt preview + embeddable README SVG badge</span>
+              </li>
+            </ul>
+          </div>
 
-                {preview.wcagPreview.sampleIssues.length === 0 ? (
-                  <p className="text-sm text-emerald-300">
-                    No errors or warnings detected across the 6 automated DOM checks.
-                  </p>
-                ) : (
-                  <ul className="space-y-3">
-                    {preview.wcagPreview.sampleIssues.map((issue, idx) => (
-                      <li
-                        key={`${issue.ruleId}-${idx}`}
-                        className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-white">{issue.wcagCriterion}</span>
-                          <span
-                            className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                              issue.severity === "error"
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-amber-500/15 text-amber-300"
-                            }`}
-                          >
-                            {issue.severity}
-                          </span>
-                        </div>
-                        <p className="text-slate-300 text-xs">{issue.message}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {preview.wcagPreview.hiddenIssueCount > 0 && (
-                  <p className="text-xs text-indigo-300">
-                    + {preview.wcagPreview.hiddenIssueCount} additional findings available in the
-                    unlocked report.
-                  </p>
-                )}
-              </div>
+          <div className="p-7 rounded-2xl bg-indigo-950/35 border border-indigo-500/35 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Code2 className="h-5 w-5 text-indigo-400" aria-hidden="true" />
+                SiteReady AI Fix-Pack
+              </h2>
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
+                {PRICE_LABEL}
+              </span>
             </div>
+            <ul className="space-y-2.5 text-sm text-slate-200">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Complete sanitized Nov 2026 v2.1 llms.txt ready for /public/llms.txt</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Full list of automated WCAG 2.2 AA DOM issues with exact HTML snippets</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>One-click Cursor / Claude Code / Windsurf auto-remediation prompt</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>Exportable Markdown &amp; JSON engineering reports + 7-day refund policy</span>
+              </li>
+            </ul>
+          </div>
+        </section>
 
-            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-xs flex items-start gap-2.5">
-              <AlertTriangle
-                className="h-4 w-4 text-amber-400 shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <p>{preview.wcagPreview.disclaimer}</p>
-            </div>
-          </section>
-        )}
+        {/* Developer Ecosystem & SEO Hub */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5" aria-label="Developer Tools">
+          <Link
+            href="/llms-txt-generator"
+            className="p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 transition space-y-2"
+          >
+            <FileCode2 className="h-6 w-6 text-indigo-400" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-white">Nov 2026 llms.txt v2.1 Generator</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Generate injection-safe, relative-path llms.txt files without deprecated{" "}
+              <code>## Optional</code> sections.
+            </p>
+          </Link>
+
+          <Link
+            href="/wcag-checker"
+            className="p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 transition space-y-2"
+          >
+            <Bot className="h-6 w-6 text-emerald-400" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-white">Automated WCAG 2.2 AA Checker</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Inspect html-lang, img-alt, heading hierarchy, form labels, landmarks, and link text
+              with honest ~35% rule coverage boundaries.
+            </p>
+          </Link>
+
+          <Link
+            href="/mcp"
+            className="p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 transition space-y-2"
+          >
+            <Terminal className="h-6 w-6 text-amber-400" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-white">MCP Server for Cursor &amp; Claude</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Run <code>audit_site</code> and <code>generate_llms_txt</code> directly inside your AI
+              coding IDE via Model Context Protocol.
+            </p>
+          </Link>
+        </section>
       </main>
 
-      <footer className="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
-        <div className="mx-auto max-w-5xl px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>SiteReady AI · Stateless TypeScript Monorepo · Payments powered by Creem</span>
-          <nav aria-label="Legal" className="flex items-center gap-4">
-            <Link href="/terms" className="hover:text-slate-300 transition">
-              Terms &amp; Refund Policy
-            </Link>
-            <Link href="/privacy" className="hover:text-slate-300 transition">
-              Privacy Policy
-            </Link>
-          </nav>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

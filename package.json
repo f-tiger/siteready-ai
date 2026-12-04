@@ -8,7 +8,8 @@
     "build": "pnpm --filter @siteready/core-audit build && pnpm --filter @siteready/mcp-server build && pnpm --filter @siteready/web build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "license-check": "node scripts/check-licenses.mjs"
+    "license-check": "node scripts/check-licenses.mjs",
+    "growth:run": "node scripts/run-autonomous-growth.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

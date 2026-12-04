@@ -1,0 +1,54 @@
+name: Autonomous Growth & Benchmark Syndication
+
+on:
+  schedule:
+    # Runs automatically every 12 hours (01:17 UTC and 13:17 UTC) with zero manual intervention
+    - cron: "17 1,13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  autonomous-benchmark-and-indexnow:
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: https://siteready.agiscorecard.com
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @siteready/core-audit
+        run: pnpm --filter @siteready/core-audit build
+
+      - name: Execute live ground-truth web benchmarks & IndexNow submission
+        run: node scripts/run-autonomous-growth.mjs --ping-indexnow
+
+      - name: Commit & push updated benchmark telemetry (triggers Cloudflare Workers Builds)
+        run: |
+          git config user.name "SiteReady Autonomous Growth Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add apps/web/src/data/benchmark-snapshot.json reports/latest-growth-digest.md
+          if git diff --cached --quiet; then
+            echo "No benchmark snapshot changes to commit."
+          else
+            git commit -m "chore(benchmarks): auto-refresh live llms.txt & WCAG 2.2 DOM telemetry"
+            git pull --rebase origin main
+            git push origin main
+          fi
