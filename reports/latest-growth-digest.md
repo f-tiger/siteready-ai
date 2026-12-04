@@ -1,6 +1,6 @@
 # SiteReady AI — Autonomous Growth & Live Web Benchmark Digest
 
-- **Generated At**: 2026-12-04T01:13:52.206Z
+- **Generated At**: 2026-12-04T21:30:31.056Z
 - **Live Product**: https://siteready.agiscorecard.com
 - **Public Benchmark Index**: https://siteready.agiscorecard.com/benchmarks
 - **RSS Syndication Feed**: https://siteready.agiscorecard.com/feed.xml
@@ -9,16 +9,16 @@
 
 ## 1. Ground-Truth Benchmark Telemetry (12 Public Sites Scanned)
 
-- **Sites passing all 6 automated WCAG 2.2 AA DOM checks**: **5/12** (42%)
+- **Sites passing all 6 automated WCAG 2.2 AA DOM checks**: **4/12** (33%)
 - **Sites missing a native `/llms.txt` file**: **6/12** (50%)
-- **Total automated DOM errors detected**: **23** errors & **9** warnings
+- **Total automated DOM errors detected**: **24** errors & **9** warnings
 
 | Domain | WCAG Automated Passed | Errors | Warnings | Verified Links | Native `/llms.txt` | Public Scorecard |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
 | `siteready.agiscorecard.com` | 6/6 | 0 | 0 | 14 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com) |
 | `example.com` | 4/6 | 2 | 1 | 0 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/example.com) |
 | `www.iana.org` | 4/6 | 2 | 0 | 19 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.iana.org) |
-| `www.w3.org` | 6/6 | 0 | 0 | 62 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
+| `www.w3.org` | 5/6 | 1 | 0 | 62 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
 | `developer.mozilla.org` | 5/6 | 1 | 0 | 111 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/developer.mozilla.org) |
 | `nodejs.org` | 5/6 | 7 | 0 | 11 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/nodejs.org) |
 | `www.python.org` | 6/6 | 0 | 6 | 63 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.python.org) |
@@ -37,7 +37,7 @@
 We ran deterministic, stateless DOM & AI-readiness audits across 12 major web & developer sites today:
 
 • 50% still don't serve a native /llms.txt (or still use deprecated "## Optional" sections)
-• Only 42% passed all 6 automated WCAG 2.2 AA DOM checks (23 errors, 9 warnings)
+• Only 33% passed all 6 automated WCAG 2.2 AA DOM checks (24 errors, 9 warnings)
 
 Test any public URL free (zero DB, SSRF-guarded):
 https://siteready.agiscorecard.com
