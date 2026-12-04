@@ -38,6 +38,7 @@ describe("Creem stateless server-side client & webhook verifier", () => {
     const res = await createCreemCheckout({
       targetUrl: "https://example.com",
       requestId: "req_abc",
+      discountCode: "launch20",
       env: {
         CREEM_API_KEY: "creem_test_secret_key",
         CREEM_TEST_MODE: "true",
@@ -51,6 +52,7 @@ describe("Creem stateless server-side client & webhook verifier", () => {
     expect(capturedHeaders["x-api-key"]).toBe("creem_test_secret_key");
     expect(capturedBody.product_id).toBe("prod_123");
     expect(capturedBody.request_id).toBe("req_abc");
+    expect(capturedBody.discount_code).toBe("LAUNCH20");
     expect(capturedBody.success_url).toBe(
       "https://siteready.example/report?checkout_id={checkout_id}"
     );

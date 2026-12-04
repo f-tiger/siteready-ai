@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Award,
@@ -29,6 +29,16 @@ export function PreviewResultView({
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [promoCode, setPromoCode] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get("promo") || params.get("coupon") || "").trim().toUpperCase();
+    if (/^[A-Z0-9_-]{2,32}$/.test(code)) {
+      setPromoCode(code);
+    }
+  }, []);
 
   const badge = buildBadgeEmbedSnippets(preview.url, siteOrigin);
   const share = buildViralShareLinks({
@@ -54,10 +64,14 @@ export function PreviewResultView({
     setCheckoutLoading(true);
 
     try {
+      const payload: { url: string; discountCode?: string } = { url: preview.url };
+      if (promoCode.trim()) {
+        payload.discountCode = promoCode.trim().toUpperCase();
+      }
       const res = await fetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: preview.url }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok || !data.checkoutUrl) {
@@ -124,6 +138,11 @@ export function PreviewResultView({
             </ul>
           </div>
           <div className="mt-4 space-y-1.5">
+            {promoCode && (
+              <p className="text-[11px] text-center font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-lg py-1 px-2">
+                Promo code applied at checkout: <code>{promoCode}</code>
+              </p>
+            )}
             <button
               type="button"
               onClick={handleUnlockCheckout}

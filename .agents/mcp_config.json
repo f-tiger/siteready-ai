@@ -2,6 +2,10 @@
   "mcpServers": {
     "creem": {
       "serverUrl": "https://mcp.creem.io/mcp"
+    },
+    "siteready-ai": {
+      "command": "node",
+      "args": ["./packages/mcp-server/dist/index.js"]
     }
   }
 }

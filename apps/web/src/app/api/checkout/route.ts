@@ -6,6 +6,11 @@ import { createCreemCheckout } from "@/lib/creem";
 const CheckoutRequestSchema = z.object({
   url: z.string().trim().min(1).max(2048),
   email: z.string().trim().email().optional(),
+  discountCode: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{2,32}$/, "Invalid promo code format")
+    .optional(),
 });
 
 export async function POST(req: Request) {
@@ -38,6 +43,7 @@ export async function POST(req: Request) {
     const checkout = await createCreemCheckout({
       targetUrl: validatedUrl.toString(),
       customerEmail: parsed.data.email,
+      discountCode: parsed.data.discountCode,
     });
 
     if (!checkout.checkout_url) {

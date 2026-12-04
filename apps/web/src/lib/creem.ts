@@ -34,6 +34,7 @@ export async function createCreemCheckout(params: {
   targetUrl: string;
   requestId?: string;
   customerEmail?: string;
+  discountCode?: string;
   env?: CreemEnv;
   fetchFn?: typeof fetch;
 }): Promise<CreemCheckoutResponse> {
@@ -66,6 +67,10 @@ export async function createCreemCheckout(params: {
 
   if (params.customerEmail) {
     body.customer = { email: params.customerEmail };
+  }
+
+  if (params.discountCode?.trim()) {
+    body.discount_code = params.discountCode.trim().toUpperCase();
   }
 
   const response = await fetchFn(`${baseUrl}/v1/checkouts`, {
