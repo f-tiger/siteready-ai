@@ -30,10 +30,10 @@ export function SiteHeader() {
             Pricing
           </Link>
           <Link
-            href="/mcp"
+            href="/#audit-form"
             className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25 transition font-medium"
           >
-            MCP Server
+            Run Free Audit
           </Link>
         </nav>
       </div>
@@ -42,49 +42,51 @@ export function SiteHeader() {
 }
 
 export function SiteFooter() {
+  const year = new Date().getFullYear();
   return (
-    <footer className="border-t border-slate-800/80 py-8 text-xs text-slate-400 bg-slate-950">
-      <div className="mx-auto max-w-6xl px-6 flex flex-col md:flex-row items-center justify-between gap-4">
-        <div className="text-center md:text-left space-y-1">
-          <p className="text-slate-300 font-medium">
-            SiteReady AI · 100% Stateless TypeScript Monorepo · Zero Databases
+    <footer className="border-t border-slate-800/80 bg-slate-950 text-slate-400 text-sm">
+      <div className="mx-auto max-w-6xl px-6 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-slate-200 font-medium">
+            <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
+            <span>SiteReady AI</span>
+          </div>
+          <p className="text-xs text-slate-500">
+            Deterministic readiness &amp; compliance audits for AI agents and WCAG 2.2 accessibility.
           </p>
-          <p className="text-slate-500">
-            Deployed on Cloudflare Workers · Merchant-of-Record Checkout via Creem (7-day refund guarantee)
+          <p className="text-xs text-slate-500">
+            &copy; {year} SiteReady AI. All rights reserved.
           </p>
         </div>
 
-        <nav aria-label="Footer Resources and Legal" className="flex flex-wrap items-center justify-center gap-4">
+        <nav aria-label="Footer Navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
           <Link href="/llms-txt-generator" className="hover:text-slate-200 transition">
-            llms.txt v2.1 Spec Tool
+            llms.txt Generator
           </Link>
           <Link href="/wcag-checker" className="hover:text-slate-200 transition">
-            WCAG 2.2 DOM Audit
+            WCAG 2.2 Checker
           </Link>
           <Link href="/benchmarks" className="hover:text-slate-200 transition">
-            Web Benchmarks
+            Live Benchmarks
           </Link>
-          <Link href="/mcp" className="hover:text-slate-200 transition">
-            Cursor &amp; Claude MCP
-          </Link>
-          <a href="/llms.txt" className="hover:text-slate-200 transition">
-            Official llms.txt
-          </a>
-          <a href="/feed.xml" className="hover:text-slate-200 transition">
-            RSS Feed
-          </a>
           <Link href="/pricing" className="hover:text-slate-200 transition">
             Pricing
           </Link>
-          <Link href="/unlock" className="hover:text-slate-200 transition">
-            License Unlock
-          </Link>
+          <a href="/llms.txt" className="hover:text-slate-200 transition">
+            llms.txt
+          </a>
+          <a href="/feed.xml" className="hover:text-slate-200 transition">
+            feed.xml
+          </a>
           <Link href="/terms" className="hover:text-slate-200 transition">
             Terms &amp; Refund Policy
           </Link>
           <Link href="/privacy" className="hover:text-slate-200 transition">
             Privacy Policy
           </Link>
+          <a href="mailto:thomasedisonfault@gmail.com" className="hover:text-slate-200 transition">
+            Support: thomasedisonfault@gmail.com
+          </a>
         </nav>
       </div>
     </footer>
