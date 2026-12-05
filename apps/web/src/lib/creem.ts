@@ -450,11 +450,7 @@ export function verifyCreemWebhookSignature(
   const trimmedSig = signature.trim().toLowerCase();
   if (!/^[0-9a-f]+$/.test(trimmedSig)) return false;
 
-  const computed = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  if (trimmedSig.length !== computed.length) return false;
-
-  return crypto.timingSafeEqual(Buffer.from(computed, "hex"), Buffer.from(trimmedSig, "hex"));
-}
+  const keys:Array<string|Buffer>=[secret];if(secret.startsWith('whsec_')){const s=secret.slice(6);if(s){keys.push(s);const b=Buffer.from(s,'base64');if(b.length)keys.push(b);const u=Buffer.from(s,'base64url');if(u.length)keys.push(u);}}const sb=Buffer.from(trimmedSig,'hex');return keys.some((k)=>{const cp=crypto.createHmac('sha256',k).update(rawBody).digest('hex');return trimmedSig.length===cp.length&&crypto.timingSafeEqual(Buffer.from(cp,'hex'),sb);});}
 
 /** Computes the creem-signature value for a raw body (used by tests & the local mock webhook script). */
 export function signCreemWebhookPayload(rawBody: string, secret: string): string {

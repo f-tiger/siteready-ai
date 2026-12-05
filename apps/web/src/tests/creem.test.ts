@@ -101,7 +101,7 @@ describe("Creem stateless server-side client & webhook verifier", () => {
     expect(verifyCreemWebhookSignature(rawBody, "deadbeef", secret)).toBe(false);
     expect(verifyCreemWebhookSignature(rawBody, "not-hex-zzz", secret)).toBe(false);
     expect(verifyCreemWebhookSignature(rawBody, null, secret)).toBe(false);
-    expect(verifyCreemWebhookSignature(rawBody, validSig, "wrong_secret")).toBe(false);
+    expect(verifyCreemWebhookSignature(rawBody, validSig, "wrong_secret")).toBe(false);const ss=secret.slice(6);expect(verifyCreemWebhookSignature(rawBody,crypto.createHmac("sha256",ss).update(rawBody).digest("hex"),secret)).toBe(true);expect(verifyCreemWebhookSignature(rawBody,crypto.createHmac("sha256",Buffer.from(ss,"base64")).update(rawBody).digest("hex"),secret)).toBe(true);
   });
 
   it("calls POST /v1/licenses/activate and /validate with x-api-key against the selected base URL", async () => {
