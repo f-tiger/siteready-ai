@@ -42,12 +42,36 @@ siteready-ai/
 └── scripts/                  # License purity verifier & autonomous benchmark/IndexNow runner
 ```
 
+## Stateless Creem Commerce (M2)
+
+| Plan | Price (one-time) | Unlock mechanism | Product env var |
+| --- | --- | --- | --- |
+| Starter Fix-Pack | $19 | Verified `checkout_id` → signed 24h `siteready_unlock` cookie | `CREEM_PRODUCT_ID` |
+| Pro License | $49 | Creem license key, 5 domain activations | `CREEM_PRODUCT_ID_PRO` |
+| Agency License | $149 | Creem license key, 25 domain activations | `CREEM_PRODUCT_ID_AGENCY` |
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/checkout` | `{ tier, url?, email?, discountCode? }` → Creem checkout (`x-api-key`, server-side only). URL passes `url-guard.ts` first. |
+| `POST /api/unlock` | Verifies `checkoutId` with Creem (or the signed cookie) and returns the full report; Pro/Agency also return the issued license key(s). |
+| `POST /api/unlock/license` | `{ licenseKey, url }` → Creem `licenses/activate` (new domain) or `licenses/validate` (known domain). Creem owns activation counts; we keep only a signed HttpOnly `siteready_license` cookie. |
+| `POST /api/webhooks/creem` | HMAC-SHA256 verification of the raw body against `creem-signature` / `CREEM_WEBHOOK_SECRET` (always enforced), 256 KiB cap, structured logs. |
+
+**Non-production mock mode** — set `CREEM_MOCK_MODE=true` (requires `CREEM_TEST_MODE=true` and `NODE_ENV!=production`) to simulate checkouts and license keys locally with HMAC-signed, self-describing IDs. Deployed builds always use the real Creem API. Send a signed sample webhook with `node scripts/creem-mock-webhook.mjs`.
+
+Legal/MoR pages: [`/pricing`](https://siteready.agiscorecard.com/pricing), [`/terms`](https://siteready.agiscorecard.com/terms), [`/privacy`](https://siteready.agiscorecard.com/privacy), license unlock at `/unlock`.
+
+**Conversion hooks (optional `window.gtag`)** — `apps/web/src/lib/analytics.ts` emits `scan_submit`, `scan_preview_ready`, `begin_checkout` (`tier`, `value` 19/49/149, `currency`, `price_label`) and `unlock_complete` (`method`: checkout | license). SiteReady does not load gtag.js itself, so these are no-ops until an operator adds a gtag snippet (update the `/privacy` cookie section if you do). WebDriver/headless browsers are ignored; only allow-listed primitive params are sent — never URLs, domains, license keys or checkout IDs.
+
+**CI** — `.github/workflows/ci.yml` runs build → `pnpm test` → `pnpm typecheck` → `pnpm test:e2e` (13 mock-mode checkout/unlock/license/webhook tests, sentinel credentials only) → `pnpm license-check` on every push / PR to `main`.
+
 ## Quickstart
 
 ```bash
 pnpm install
 pnpm build
 pnpm test
+pnpm test:e2e   # boots next dev in Creem mock mode; needs outbound HTTPS to example.com
 pnpm typecheck
 pnpm license-check
 ```

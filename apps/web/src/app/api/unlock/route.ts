@@ -1,19 +1,26 @@
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { UrlGuardError, runSiteAudit } from "@siteready/core-audit";
-import { retrieveCreemCheckout } from "@/lib/creem";
+import { CreemApiError, retrieveCreemCheckout } from "@/lib/creem";
+import { getConfiguredProductIds, getPlan, isPlanTier, resolveTierFromProductId } from "@/lib/pricing";
 import {
   UNLOCK_COOKIE_NAME,
   getUnlockTokenSecret,
+  readCookie,
   signUnlockToken,
   verifyUnlockToken,
 } from "@/lib/unlock-token";
 
 const UnlockRequestSchema = z.object({
-  checkoutId: z.string().trim().min(1).optional(),
+  checkoutId: z.string().trim().min(1).max(4096).optional(),
 });
 
+/**
+ * POST /api/unlock — stateless report unlock.
+ * 1. Signed HttpOnly `siteready_unlock` cookie (24h) → re-run audit for its target URL.
+ * 2. Otherwise `checkoutId` is verified server-side against Creem (x-api-key).
+ *    Pro/Agency checkouts also return the issued Creem license key(s).
+ */
 export async function POST(req: Request) {
   let body: unknown = {};
   try {
@@ -42,11 +49,12 @@ export async function POST(req: Request) {
 
   let verifiedTargetUrl: string | null = null;
   let verifiedCheckoutId: string | null = null;
+  let tier: string | null = null;
+  let licenseKeys: string[] = [];
   let shouldSetCookie = false;
 
   // 1. Check existing signed stateless unlock cookie first (unless a new checkoutId is supplied)
-  const cookieStore = await cookies();
-  const existingCookie = cookieStore.get(UNLOCK_COOKIE_NAME)?.value;
+  const existingCookie = readCookie(req.headers.get("cookie"), UNLOCK_COOKIE_NAME);
   if (!parsed.data.checkoutId && existingCookie) {
     const payload = verifyUnlockToken(existingCookie, secret);
     if (payload) {
@@ -74,18 +82,44 @@ export async function POST(req: Request) {
         );
       }
 
-      const expectedProductId = process.env.CREEM_PRODUCT_ID?.trim();
       const checkoutProductId =
         typeof checkout.product === "string" ? checkout.product : checkout.product?.id;
-      if (expectedProductId && checkoutProductId && checkoutProductId !== expectedProductId) {
+      const allowedProducts = getConfiguredProductIds();
+      if (
+        allowedProducts.length > 0 &&
+        checkoutProductId &&
+        !allowedProducts.includes(checkoutProductId)
+      ) {
         return NextResponse.json(
-          { error: "Checkout product does not match expected SiteReady AI report product." },
+          { error: "Checkout product does not match any SiteReady AI plan." },
           { status: 403 }
         );
       }
 
+      const metaTier = checkout.metadata?.tier;
+      tier = resolveTierFromProductId(checkoutProductId) ?? (isPlanTier(metaTier) ? metaTier : "starter");
+      licenseKeys = (checkout.license_keys ?? [])
+        .map((lk) => lk?.key)
+        .filter((k): k is string => typeof k === "string" && k.length > 0);
+
+      verifiedCheckoutId = checkout.id;
       const targetUrl = checkout.metadata?.targetUrl;
+
       if (!targetUrl) {
+        if (isPlanTier(tier) && getPlan(tier).licensed) {
+          // License purchase without a first URL: hand back the key(s), no audit yet.
+          return NextResponse.json(
+            {
+              unlocked: true,
+              checkoutId: verifiedCheckoutId,
+              tier,
+              licenseKeys,
+              report: null,
+              next: "/unlock",
+            },
+            { status: 200 }
+          );
+        }
         return NextResponse.json(
           { error: "Completed checkout is missing metadata.targetUrl." },
           { status: 422 }
@@ -93,15 +127,15 @@ export async function POST(req: Request) {
       }
 
       verifiedTargetUrl = targetUrl;
-      verifiedCheckoutId = checkout.id;
       shouldSetCookie = true;
     } catch (err) {
+      const status = err instanceof CreemApiError && err.status === 404 ? 404 : 502;
       return NextResponse.json(
         {
           error:
             err instanceof Error ? err.message : "Unable to verify checkout with Creem.",
         },
-        { status: 502 }
+        { status }
       );
     }
   }
@@ -112,6 +146,8 @@ export async function POST(req: Request) {
       {
         unlocked: true,
         checkoutId: verifiedCheckoutId,
+        ...(tier ? { tier } : {}),
+        ...(licenseKeys.length > 0 ? { licenseKeys } : {}),
         report,
       },
       { status: 200 }

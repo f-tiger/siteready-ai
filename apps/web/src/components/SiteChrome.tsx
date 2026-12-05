@@ -26,6 +26,9 @@ export function SiteHeader() {
           <Link href="/benchmarks" className="text-slate-300 hover:text-white transition">
             Live Benchmarks
           </Link>
+          <Link href="/pricing" className="text-slate-300 hover:text-white transition">
+            Pricing
+          </Link>
           <Link
             href="/mcp"
             className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25 transition font-medium"
@@ -70,6 +73,12 @@ export function SiteFooter() {
           <a href="/feed.xml" className="hover:text-slate-200 transition">
             RSS Feed
           </a>
+          <Link href="/pricing" className="hover:text-slate-200 transition">
+            Pricing
+          </Link>
+          <Link href="/unlock" className="hover:text-slate-200 transition">
+            License Unlock
+          </Link>
           <Link href="/terms" className="hover:text-slate-200 transition">
             Terms &amp; Refund Policy
           </Link>

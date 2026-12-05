@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { planConversionParams, trackConversion } from "@/lib/analytics";
 import {
   AlertTriangle,
   Award,
@@ -62,6 +63,7 @@ export function PreviewResultView({
   async function handleUnlockCheckout() {
     setCheckoutError(null);
     setCheckoutLoading(true);
+    trackConversion("begin_checkout", { ...planConversionParams("starter"), source: "preview" });
 
     try {
       const payload: { url: string; discountCode?: string } = { url: preview.url };
@@ -154,6 +156,14 @@ export function PreviewResultView({
             </button>
             <p className="text-[11px] text-center text-slate-400">
               Instant unlock · No subscription · 7-day refund guarantee
+            </p>
+            <p className="text-[11px] text-center">
+              <a
+                href={`/pricing?url=${encodeURIComponent(preview.url)}${promoCode ? `&promo=${encodeURIComponent(promoCode)}` : ""}`}
+                className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+              >
+                Managing more sites? Pro $49 (5 domains) · Agency $149 (25 domains)
+              </a>
             </p>
           </div>
         </div>

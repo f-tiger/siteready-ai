@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { UrlGuardError, validateOutboundUrl } from "@siteready/core-audit";
-import { createCreemCheckout } from "@/lib/creem";
+import { CreemApiError, createCreemCheckout, getCreemMode } from "@/lib/creem";
+import { PLAN_TIERS, getPlan, getProductIdForTier } from "@/lib/pricing";
 
 const CheckoutRequestSchema = z.object({
-  url: z.string().trim().min(1).max(2048),
+  tier: z.enum(PLAN_TIERS as unknown as [string, ...string[]]).default("starter"),
+  url: z.string().trim().min(1).max(2048).optional(),
   email: z.string().trim().email().optional(),
   discountCode: z
     .string()
@@ -13,6 +15,12 @@ const CheckoutRequestSchema = z.object({
     .optional(),
 });
 
+/**
+ * POST /api/checkout — creates a Creem checkout for one of the three plans.
+ * - starter ($19): `url` required; success → /report (single-site unlock)
+ * - pro ($49) / agency ($149): `url` optional; success → /report when a URL is
+ *   supplied (first domain unlocked immediately), otherwise → /unlock.
+ */
 export async function POST(req: Request) {
   let body: unknown;
   try {
@@ -29,19 +37,42 @@ export async function POST(req: Request) {
     );
   }
 
+  const tier = parsed.data.tier as (typeof PLAN_TIERS)[number];
+  const plan = getPlan(tier);
+
+  if (!plan.licensed && !parsed.data.url) {
+    return NextResponse.json(
+      { error: "A website URL is required for the Starter Fix-Pack." },
+      { status: 400 }
+    );
+  }
+
+  const productId = getProductIdForTier(tier);
+  if (!productId) {
+    return NextResponse.json(
+      { error: `The ${plan.name} plan is not available yet. Please choose another plan.` },
+      { status: 503 }
+    );
+  }
+
   // Always validate target URL through url-guard.ts before creating checkout
-  let validatedUrl: URL;
-  try {
-    validatedUrl = await validateOutboundUrl(parsed.data.url);
-  } catch (err) {
-    const message =
-      err instanceof UrlGuardError ? err.message : "URL failed security validation.";
-    return NextResponse.json({ error: message }, { status: 400 });
+  let validatedUrl: URL | null = null;
+  if (parsed.data.url) {
+    try {
+      validatedUrl = await validateOutboundUrl(parsed.data.url);
+    } catch (err) {
+      const message =
+        err instanceof UrlGuardError ? err.message : "URL failed security validation.";
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
   }
 
   try {
     const checkout = await createCreemCheckout({
-      targetUrl: validatedUrl.toString(),
+      tier,
+      productId,
+      targetUrl: validatedUrl?.toString(),
+      successPath: validatedUrl ? "/report" : "/unlock",
       customerEmail: parsed.data.email,
       discountCode: parsed.data.discountCode,
     });
@@ -57,16 +88,19 @@ export async function POST(req: Request) {
       {
         checkoutId: checkout.id,
         checkoutUrl: checkout.checkout_url,
+        tier,
+        mode: getCreemMode(),
       },
       { status: 200 }
     );
   } catch (err) {
+    const status = err instanceof CreemApiError && err.status === 400 ? 400 : 502;
     return NextResponse.json(
       {
         error:
           err instanceof Error ? err.message : "Unable to initialize Creem checkout.",
       },
-      { status: 502 }
+      { status }
     );
   }
 }

@@ -36,5 +36,15 @@ jobs:
       - name: Run TypeScript typecheck
         run: pnpm typecheck
 
+      # 13 checkout / unlock / license / webhook regression tests against a real
+      # `next dev` in Creem NON-PRODUCTION MOCK MODE. Uses only hard-coded
+      # sentinel credentials from tests/e2e/global-setup.ts — no repository
+      # secrets and no real Creem calls.
+      - name: Run E2E checkout & unlock gate
+        run: pnpm test:e2e
+        timeout-minutes: 10
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
       - name: Enforce license purity (0 GPL/AGPL)
         run: pnpm license-check

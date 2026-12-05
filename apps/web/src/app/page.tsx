@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Bot,
   CheckCircle2,
-  Code2,
   FileCode2,
   Shield,
   Sparkles,
@@ -11,10 +10,10 @@ import {
 } from "lucide-react";
 import benchmarkSnapshot from "@/data/benchmark-snapshot.json";
 import { AuditScannerWidget } from "@/components/AuditScannerWidget";
+import { PricingPlans } from "@/components/PricingPlans";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { PRICING_PLANS } from "@/lib/pricing";
 import { getSiteOrigin } from "@/lib/site-config";
-
-const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$19 one-time";
 
 export default function HomePage() {
   const siteOrigin = getSiteOrigin();
@@ -31,12 +30,14 @@ export default function HomePage() {
         operatingSystem: "All",
         description:
           "100% stateless llms.txt (Nov 2026 llmstxt.org v2.1) generator and automated WCAG 2.2 AA DOM auditor (~35% automated rule coverage; not legal advice).",
-        offers: {
+        offers: PRICING_PLANS.map((plan) => ({
           "@type": "Offer",
-          price: "19.00",
+          name: plan.name,
+          price: plan.priceUsd.toFixed(2),
           priceCurrency: "USD",
-          category: "One-time Fix-Pack Unlock",
-        },
+          category: "One-time purchase",
+          url: `${siteOrigin}/pricing`,
+        })),
       },
       {
         "@type": "FAQPage",
@@ -159,58 +160,48 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Free Preview vs $19 Fix-Pack Value Comparison */}
-        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6" aria-labelledby="value-pack-heading">
-          <div className="p-7 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
-            <h2 id="value-pack-heading" className="text-xl font-bold text-white flex items-center gap-2">
-              <Shield className="h-5 w-5 text-emerald-400" aria-hidden="true" />
-              Free Instant Preview (Zero Signup)
+        {/* Free Preview + $19 / $49 / $149 Plans */}
+        <section id="pricing" className="space-y-8 scroll-mt-20" aria-labelledby="pricing-heading">
+          <div className="text-center space-y-2 max-w-2xl mx-auto">
+            <h2 id="pricing-heading" className="text-2xl sm:text-3xl font-bold text-white">
+              Free preview. Pay once to fix everything.
             </h2>
-            <ul className="space-y-2.5 text-sm text-slate-300">
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>SSRF-guarded live HTML fetch (6s timeout, 1.5MB cap, zero DB storage)</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>6 deterministic WCAG 2.2 AA DOM rule summaries + sample findings</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Truncated Nov 2026 v2.1 llms.txt preview + embeddable README SVG badge</span>
-              </li>
-            </ul>
+            <p className="text-sm text-slate-400">
+              Every scan starts free. Unlock the full Fix-Pack for one site, or grab a license and
+              cover your whole portfolio.
+            </p>
           </div>
 
-          <div className="p-7 rounded-2xl bg-indigo-950/35 border border-indigo-500/35 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <Code2 className="h-5 w-5 text-indigo-400" aria-hidden="true" />
-                SiteReady AI Fix-Pack
-              </h2>
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-500/30">
-                {PRICE_LABEL}
-              </span>
-            </div>
-            <ul className="space-y-2.5 text-sm text-slate-200">
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Complete sanitized Nov 2026 v2.1 llms.txt ready for /public/llms.txt</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Full list of automated WCAG 2.2 AA DOM issues with exact HTML snippets</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>One-click Cursor / Claude Code / Windsurf auto-remediation prompt</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Exportable Markdown &amp; JSON engineering reports + 7-day refund policy</span>
-              </li>
-            </ul>
+          <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-4 items-center">
+            <p className="text-sm font-semibold text-white flex items-center gap-2">
+              <Shield className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+              Free Instant Preview — $0
+            </p>
+            <p className="text-xs text-slate-300 flex items-start gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              SSRF-guarded fetch (6s timeout, 1.5MB cap, zero DB)
+            </p>
+            <p className="text-xs text-slate-300 flex items-start gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              6 WCAG 2.2 AA DOM rule summaries + sample findings
+            </p>
+            <p className="text-xs text-slate-300 flex items-start gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+              Truncated llms.txt preview + README badge
+            </p>
           </div>
+
+          <PricingPlans />
+
+          <p className="text-center text-sm">
+            <Link
+              href="/pricing"
+              className="inline-flex items-center gap-1.5 font-medium text-indigo-300 hover:text-indigo-200"
+            >
+              Compare plans &amp; FAQ
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </p>
         </section>
 
         {/* Developer Ecosystem & SEO Hub */}

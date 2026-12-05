@@ -17,7 +17,7 @@ export default function robots(): MetadataRoute.Robots {
           "Applebot-Extended",
         ],
         allow: "/",
-        disallow: ["/api/unlock", "/api/checkout", "/api/webhooks/"],
+        disallow: ["/api/unlock", "/api/checkout", "/api/webhooks/", "/unlock", "/report"],
       },
     ],
     sitemap: `${origin}/sitemap.xml`,

@@ -5,6 +5,9 @@ import { Globe, XCircle } from "lucide-react";
 import type { TruncatedAuditPreview } from "@/lib/preview";
 import { SAMPLE_SCAN_DOMAINS } from "@/lib/site-config";
 import { PreviewResultView } from "./PreviewResultView";
+import { trackConversion } from "@/lib/analytics";
+
+type ScanSource = "form" | "sample" | "query";
 
 export function AuditScannerWidget({
   defaultUrl = "",
@@ -18,10 +21,11 @@ export function AuditScannerWidget({
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TruncatedAuditPreview | null>(null);
 
-  const executeScan = useCallback(async (targetUrl: string) => {
+  const executeScan = useCallback(async (targetUrl: string, source: ScanSource = "form") => {
     setError(null);
     setPreview(null);
     setLoading(true);
+    trackConversion("scan_submit", { source });
 
     try {
       const res = await fetch("/api/audit", {
@@ -34,7 +38,15 @@ export function AuditScannerWidget({
         setError(data.error || "Unable to audit URL.");
         return;
       }
-      setPreview(data.preview as TruncatedAuditPreview);
+      const nextPreview = data.preview as TruncatedAuditPreview;
+      setPreview(nextPreview);
+      trackConversion("scan_preview_ready", {
+        source,
+        passed_checks: nextPreview.wcagPreview?.passedChecks,
+        total_checks: nextPreview.wcagPreview?.totalChecks,
+        error_count: nextPreview.wcagPreview?.issueCounts?.errors,
+        warning_count: nextPreview.wcagPreview?.issueCounts?.warnings,
+      });
     } catch {
       setError("Network error while running audit.");
     } finally {
@@ -48,19 +60,19 @@ export function AuditScannerWidget({
     const queryUrl = params.get("url")?.trim();
     if (queryUrl) {
       setUrl(queryUrl);
-      void executeScan(queryUrl);
+      void executeScan(queryUrl, "query");
     }
   }, [executeScan]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    void executeScan(url);
+    void executeScan(url, "form");
   }
 
   function handleQuickSample(domain: string) {
     const fullUrl = `https://${domain}`;
     setUrl(fullUrl);
-    void executeScan(fullUrl);
+    void executeScan(fullUrl, "sample");
   }
 
   return (

@@ -9,7 +9,8 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "license-check": "node scripts/check-licenses.mjs",
-    "growth:run": "node scripts/run-autonomous-growth.mjs"
+    "growth:run": "node scripts/run-autonomous-growth.mjs",
+    "test:e2e": "vitest run --config tests/e2e/vitest.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

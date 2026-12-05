@@ -26,11 +26,18 @@
   "vars": {
     "CREEM_TEST_MODE": "true",
     "APP_URL": "https://siteready.agiscorecard.com",
-    "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$19 one-time"
+    "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$19 one-time",
+    // Creem TEST-mode product IDs (public identifiers, not secrets), provisioned
+    // idempotently by scripts/creem-provision-products.sh. Replace with the
+    // live-mode IDs when switching CREEM_TEST_MODE to "false".
+    "CREEM_PRODUCT_ID_PRO": "prod_55ZOqytQ29FggJWY4mtXsN",
+    "CREEM_PRODUCT_ID_AGENCY": "prod_6RqILZD7m7UiCBhvrWay0O"
   }
   // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
   //   CREEM_API_KEY
-  //   CREEM_PRODUCT_ID
+  //   CREEM_PRODUCT_ID          ($19 Starter)
   //   CREEM_WEBHOOK_SECRET
   //   UNLOCK_TOKEN_SECRET (optional, defaults to CREEM_WEBHOOK_SECRET)
+  //   SUPPORT_EMAIL (optional)
+  // CREEM_MOCK_MODE is ignored in deployed builds (NODE_ENV=production).
 }
