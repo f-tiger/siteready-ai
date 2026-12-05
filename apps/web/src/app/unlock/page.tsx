@@ -19,7 +19,7 @@ interface LicenseUnlockResult {
 
 function UnlockContent() {
   const searchParams = useSearchParams();
-  const checkoutId = searchParams.get("checkout_id");
+  const checkoutId = searchParams.getAll("checkout_id").find((v) => v && v !== "{checkout_id}") ?? null;
 
   const [licenseKey, setLicenseKey] = useState("");
   const [url, setUrl] = useState(searchParams.get("url") ?? "");

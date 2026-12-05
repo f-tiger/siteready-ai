@@ -57,7 +57,7 @@ describe("Creem stateless server-side client & webhook verifier", () => {
     expect(capturedBody.request_id).toBe("req_abc");
     expect(capturedBody.discount_code).toBe("LAUNCH20");
     expect(capturedBody.success_url).toBe(
-      "https://siteready.example/report?checkout_id={checkout_id}"
+      "https://siteready.example/report"
     );
     expect(res.checkout_url).toBe("https://checkout.creem.io/ch_test_123");
   });
@@ -181,7 +181,7 @@ describe("Creem stateless server-side client & webhook verifier", () => {
       fetchFn: mockFetch,
     });
     expect(body.product_id).toBe("prod_agency149");
-    expect(body.success_url).toBe("https://siteready.example/unlock?checkout_id={checkout_id}");
+    expect(body.success_url).toBe("https://siteready.example/unlock");
     expect(body.metadata).toEqual({ tier: "agency" });
   });
 

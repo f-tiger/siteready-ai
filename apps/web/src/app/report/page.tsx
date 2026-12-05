@@ -12,7 +12,7 @@ import { planConversionParams, trackConversion } from "@/lib/analytics";
 function ReportContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const checkoutId = searchParams.get("checkout_id");
+  const checkoutId = searchParams.getAll("checkout_id").find((v) => v && v !== "{checkout_id}") ?? null;
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

@@ -234,7 +234,7 @@ export async function createCreemCheckout(params: {
 
   const requestId = params.requestId ?? `sr_${crypto.randomUUID()}`;
   const successPath = params.successPath ?? "/report";
-  const successUrl = `${appUrl}${successPath}?checkout_id={checkout_id}`;
+  const successUrl = `${appUrl}${successPath}`;
 
   if (mock) {
     const id = encodeMockCheckoutId(
@@ -249,7 +249,7 @@ export async function createCreemCheckout(params: {
       product: productId,
       request_id: requestId,
       // Mock "hosted checkout" completes instantly by redirecting to success_url.
-      checkout_url: successUrl.replace("{checkout_id}", encodeURIComponent(id)),
+      checkout_url: `${successUrl}?checkout_id=${encodeURIComponent(id)}`,
       metadata: { tier, ...(params.targetUrl ? { targetUrl: params.targetUrl } : {}) },
     };
   }
