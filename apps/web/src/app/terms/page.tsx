@@ -52,8 +52,8 @@ export default function TermsPage() {
           </p>
           <ul className="list-disc pl-6 space-y-1 text-slate-300">
             {PRICING_PLANS.map((plan) => (
-              <li key={plan.id}>
-                <strong className="text-white">{plan.name}</strong> ({plan.priceLabel} one-time): {plan.summary}
+              <li key={plan.tier}>
+                <strong className="text-white">{plan.name}</strong> ({plan.priceLabel} one-time): {plan.tagline}
               </li>
             ))}
           </ul>
