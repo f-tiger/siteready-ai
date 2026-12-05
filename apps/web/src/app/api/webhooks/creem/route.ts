@@ -63,6 +63,7 @@ export async function POST(req: Request) {
   }
 
   if (!verifyCreemWebhookSignature(rawBody, signature, secret)) {
+    console.warn(JSON.stringify({ level: "warn", event: "creem.webhook.invalid_signature", hasSignature: Boolean(signature), signatureLen: signature?.length ?? 0, signatureIsHex: signature ? /^[0-9a-f]+$/i.test(signature.trim()) : false, signaturePrefix: signature ? signature.trim().slice(0, 8) : null, rawBodyLen: rawBody.length, rawBodyPrefix: rawBody.slice(0, 40) }));
     return NextResponse.json({ error: "Invalid webhook signature." }, { status: 401 });
   }
 
