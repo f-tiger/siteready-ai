@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getCreemMode, verifyCreemWebhookSignature } from "@/lib/creem";
 import { resolveTierFromProductId } from "@/lib/pricing";
 
@@ -42,7 +43,17 @@ function isWebhookEvent(value: unknown): value is CreemWebhookEvent {
  * verification paths; webhooks provide an auditable structured log stream.
  */
 export async function POST(req: Request) {
-  const secret = process.env.CREEM_WEBHOOK_SECRET?.trim();
+  let cfEnv: Record<string, string | undefined> | undefined;
+  try {
+    const ctx = await getCloudflareContext({ async: true });
+    cfEnv = ctx.env as unknown as Record<string, string | undefined>;
+  } catch {
+    cfEnv = undefined;
+  }
+  const cfSecret = typeof cfEnv?.CREEM_WEBHOOK_SECRET === "string" ? cfEnv.CREEM_WEBHOOK_SECRET.trim() : "";
+  const envSecret = process.env.CREEM_WEBHOOK_SECRET?.trim() ?? "";
+  const secret = cfSecret || envSecret || undefined;
+  const secretSource = cfSecret ? "cloudflare_context" : envSecret ? "process_env" : "none";
   if (!secret) {
     return NextResponse.json(
       { error: "Server misconfiguration: CREEM_WEBHOOK_SECRET is not set." },
@@ -63,6 +74,7 @@ export async function POST(req: Request) {
   }
 
   if (!verifyCreemWebhookSignature(rawBody, signature, secret)) {
+    console.warn("[creem-webhook] 401", { secretSource, secretLen: secret.length, isAscii: !/[^\x20-\x7E]/.test(secret), hasWhsecPrefix: secret.startsWith("whsec_"), sigLen: signature?.length ?? 0, sigPrefix: signature?.slice(0, 8) ?? null, bodyLen: rawBody.length });
     return NextResponse.json({ error: "Invalid webhook signature." }, { status: 401 });
   }
 
@@ -80,7 +92,7 @@ export async function POST(req: Request) {
     );
   }
   const event = parsed;
-  const mode = getCreemMode();
+  const mode = getCreemMode(cfEnv ?? process.env);
 
   const productId =
     typeof event.object?.product === "string"
