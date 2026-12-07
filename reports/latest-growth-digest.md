@@ -1,6 +1,6 @@
 # SiteReady AI — Autonomous Growth & Live Web Benchmark Digest
 
-- **Generated At**: 2026-12-06T21:20:48.032Z
+- **Generated At**: 2026-12-07T09:54:09.031Z
 - **Live Product**: https://siteready.agiscorecard.com
 - **Public Benchmark Index**: https://siteready.agiscorecard.com/benchmarks
 - **RSS Syndication Feed**: https://siteready.agiscorecard.com/feed.xml
@@ -18,7 +18,7 @@
 | `siteready.agiscorecard.com` | 6/6 | 0 | 0 | 15 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com) |
 | `example.com` | 4/6 | 2 | 1 | 0 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/example.com) |
 | `www.iana.org` | 4/6 | 2 | 0 | 19 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.iana.org) |
-| `www.w3.org` | 5/6 | 1 | 0 | 62 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
+| `www.w3.org` | 5/6 | 1 | 0 | 61 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
 | `developer.mozilla.org` | 5/6 | 1 | 0 | 111 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/developer.mozilla.org) |
 | `nodejs.org` | 5/6 | 7 | 0 | 11 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/nodejs.org) |
 | `www.python.org` | 6/6 | 0 | 6 | 63 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.python.org) |
