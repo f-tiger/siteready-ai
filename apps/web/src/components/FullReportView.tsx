@@ -14,6 +14,7 @@ import {
 import type { SiteAuditReport } from "@siteready/core-audit";
 import { buildAiFixPrompt } from "@/lib/fix-prompt";
 import { buildBadgeEmbedSnippets } from "@/lib/badge";
+import { BuilderToolkitStrip } from "./BuilderToolkitStrip";
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -290,6 +291,8 @@ export function FullReportView({ report }: { report: SiteAuditReport }) {
       />
       <p>{report.wcag.disclaimer}</p>
     </div>
+
+    <BuilderToolkitStrip />
     </>
   );
 }

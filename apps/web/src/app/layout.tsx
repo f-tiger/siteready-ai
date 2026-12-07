@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     "SiteReady AI",
   ],
   alternates: {
-    canonical: "/",
+    canonical: siteOrigin,
     types: {
       "application/rss+xml": "/feed.xml",
     },

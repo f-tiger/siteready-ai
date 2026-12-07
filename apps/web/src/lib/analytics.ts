@@ -46,6 +46,9 @@ export const ALLOWED_PARAM_KEYS: ReadonlySet<string> = new Set([
   "total_checks",
   "error_count",
   "warning_count",
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
 ]);
 
 const MAX_STRING_LENGTH = 64;

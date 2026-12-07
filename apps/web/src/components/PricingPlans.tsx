@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check, Globe, Lock, Sparkles } from "lucide-react";
 import { PRICING_PLANS, type PlanTier } from "@/lib/pricing";
 import { planConversionParams, trackConversion } from "@/lib/analytics";
+import { extractUtmParams, normalizeClientScanUrl, type UtmParams } from "@/lib/deep-link";
 
 /**
  * Three-tier ($19 / $49 / $149) Creem checkout grid.
@@ -21,6 +22,7 @@ export function PricingPlans({
 }) {
   const [url, setUrl] = useState(defaultUrl);
   const [promoCode, setPromoCode] = useState("");
+  const [utmParams, setUtmParams] = useState<UtmParams>({});
   const [loadingTier, setLoadingTier] = useState<PlanTier | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,23 +30,48 @@ export function PricingPlans({
     const params = new URLSearchParams(window.location.search);
     const code = (params.get("promo") || params.get("coupon") || "").trim().toUpperCase();
     if (/^[A-Z0-9_-]{2,32}$/.test(code)) setPromoCode(code);
+    setUtmParams(extractUtmParams(params));
     const qUrl = params.get("url")?.trim();
-    if (qUrl && !defaultUrl) setUrl(qUrl);
+    if (qUrl && !defaultUrl) {
+      const normalized = normalizeClientScanUrl(qUrl);
+      if (normalized.ok) {
+        setUrl(normalized.normalizedUrl);
+      }
+    }
   }, [defaultUrl]);
 
   async function startCheckout(tier: PlanTier) {
     setError(null);
-    const trimmedUrl = url.trim();
-    if (tier === "starter" && !trimmedUrl) {
+    const rawTrimmed = url.trim();
+    if (tier === "starter" && !rawTrimmed) {
       setError("Enter the website URL you want to unlock for the $19 Starter Fix-Pack.");
       document.getElementById("pricing-url")?.focus();
       return;
     }
+
+    let checkoutTargetUrl: string | undefined;
+    if (rawTrimmed) {
+      const check = normalizeClientScanUrl(rawTrimmed);
+      if (!check.ok) {
+        setError(check.error);
+        document.getElementById("pricing-url")?.focus();
+        return;
+      }
+      checkoutTargetUrl = check.normalizedUrl;
+      if (checkoutTargetUrl !== url) {
+        setUrl(checkoutTargetUrl);
+      }
+    }
+
     setLoadingTier(tier);
-    trackConversion("begin_checkout", { ...planConversionParams(tier), source: "pricing" });
+    trackConversion("begin_checkout", {
+      ...planConversionParams(tier),
+      source: "pricing",
+      ...utmParams,
+    });
     try {
       const payload: { tier: PlanTier; url?: string; discountCode?: string } = { tier };
-      if (trimmedUrl) payload.url = trimmedUrl;
+      if (checkoutTargetUrl) payload.url = checkoutTargetUrl;
       if (promoCode) payload.discountCode = promoCode;
       const res = await fetch("/api/checkout", {
         method: "POST",
@@ -83,7 +110,11 @@ export function PricingPlans({
             />
             <input
               id="pricing-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="https://yourdomain.com"
               value={url}
               onChange={(e) => setUrl(e.target.value)}

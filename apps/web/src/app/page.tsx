@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -10,10 +11,17 @@ import {
 } from "lucide-react";
 import benchmarkSnapshot from "@/data/benchmark-snapshot.json";
 import { AuditScannerWidget } from "@/components/AuditScannerWidget";
+import { PostScanBuilderToolkitGate } from "@/components/BuilderToolkitStrip";
 import { PricingPlans } from "@/components/PricingPlans";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
 import { PRICING_PLANS } from "@/lib/pricing";
 import { getSiteOrigin } from "@/lib/site-config";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: getSiteOrigin(),
+  },
+};
 
 export default function HomePage() {
   const siteOrigin = getSiteOrigin();
@@ -96,8 +104,8 @@ export default function HomePage() {
           </p>
         </section>
 
-        <section aria-label="Interactive Site Scanner">
-          <AuditScannerWidget />
+        <section id="audit-form" className="scroll-mt-24" aria-label="Interactive Site Scanner">
+          <AuditScannerWidget showInlineBuilderToolkit={false} />
         </section>
 
         {/* Live Ground-Truth Benchmarks Social Proof */}
@@ -203,6 +211,9 @@ export default function HomePage() {
             </Link>
           </p>
         </section>
+
+        {/* Post-Scan Builder Next-Step Strip (strictly BELOW primary Fix-Pack CTA & Pricing cards) */}
+        <PostScanBuilderToolkitGate />
 
         {/* Developer Ecosystem & SEO Hub */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-5" aria-label="Developer Tools">

@@ -1,5 +1,18 @@
 import Link from "next/link";
-import { ShieldCheck } from "lucide-react";
+import { ExternalLink, ShieldCheck } from "lucide-react";
+
+export const ECOSYSTEM_NAV_LINKS = [
+  {
+    name: "AGI Scorecard",
+    descriptor: "Empirical AI Benchmarks & 2027 Tracker",
+    href: "https://agiscorecard.com/?utm_source=siteready&utm_medium=ecosystem_nav",
+  },
+  {
+    name: "BPJ Quota Hub",
+    descriptor: "Verified Cursor, Claude Code & LLM API Free Tiers",
+    href: "https://baipiaoji.com/en/coding-access/?utm_source=siteready&utm_medium=ecosystem_nav",
+  },
+] as const;
 
 export function SiteHeader() {
   return (
@@ -16,7 +29,7 @@ export function SiteHeader() {
           </span>
         </Link>
 
-        <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-4 sm:gap-6 text-sm">
+        <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-4 sm:gap-5 text-sm">
           <Link href="/llms-txt-generator" className="text-slate-300 hover:text-white transition">
             llms.txt Generator
           </Link>
@@ -29,6 +42,23 @@ export function SiteHeader() {
           <Link href="/pricing" className="text-slate-300 hover:text-white transition">
             Pricing
           </Link>
+          <span
+            aria-hidden="true"
+            className="hidden lg:inline-block h-4 w-px bg-slate-800"
+          />
+          {ECOSYSTEM_NAV_LINKS.map((item) => (
+            <a
+              key={item.name}
+              href={item.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`${item.name} — ${item.descriptor}`}
+              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 transition"
+            >
+              <span>{item.name}</span>
+              <ExternalLink className="h-3 w-3 text-slate-500" aria-hidden="true" />
+            </a>
+          ))}
           <Link
             href="/#audit-form"
             className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25 transition font-medium"
@@ -45,48 +75,72 @@ export function SiteFooter() {
   const year = new Date().getFullYear();
   return (
     <footer className="border-t border-slate-800/80 bg-slate-950 text-slate-400 text-sm">
-      <div className="mx-auto max-w-6xl px-6 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-slate-200 font-medium">
-            <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
-            <span>SiteReady AI</span>
+      <div className="mx-auto max-w-6xl px-6 py-10 space-y-6">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-slate-200 font-medium">
+              <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
+              <span>SiteReady AI</span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Deterministic readiness &amp; compliance audits for AI agents and WCAG 2.2 accessibility.
+            </p>
+            <p className="text-xs text-slate-500">
+              &copy; {year} SiteReady AI. All rights reserved.
+            </p>
           </div>
-          <p className="text-xs text-slate-500">
-            Deterministic readiness &amp; compliance audits for AI agents and WCAG 2.2 accessibility.
-          </p>
-          <p className="text-xs text-slate-500">
-            &copy; {year} SiteReady AI. All rights reserved.
-          </p>
+
+          <nav aria-label="Footer Navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            <Link href="/llms-txt-generator" className="hover:text-slate-200 transition">
+              llms.txt Generator
+            </Link>
+            <Link href="/wcag-checker" className="hover:text-slate-200 transition">
+              WCAG 2.2 Checker
+            </Link>
+            <Link href="/benchmarks" className="hover:text-slate-200 transition">
+              Live Benchmarks
+            </Link>
+            <Link href="/pricing" className="hover:text-slate-200 transition">
+              Pricing
+            </Link>
+            <a href="/llms.txt" className="hover:text-slate-200 transition">
+              llms.txt
+            </a>
+            <a href="/feed.xml" className="hover:text-slate-200 transition">
+              feed.xml
+            </a>
+            <Link href="/terms" className="hover:text-slate-200 transition">
+              Terms &amp; Refund Policy
+            </Link>
+            <Link href="/privacy" className="hover:text-slate-200 transition">
+              Privacy Policy
+            </Link>
+            <a href="mailto:thomasedisonfault@gmail.com" className="hover:text-slate-200 transition">
+              Support: thomasedisonfault@gmail.com
+            </a>
+          </nav>
         </div>
 
-        <nav aria-label="Footer Navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
-          <Link href="/llms-txt-generator" className="hover:text-slate-200 transition">
-            llms.txt Generator
-          </Link>
-          <Link href="/wcag-checker" className="hover:text-slate-200 transition">
-            WCAG 2.2 Checker
-          </Link>
-          <Link href="/benchmarks" className="hover:text-slate-200 transition">
-            Live Benchmarks
-          </Link>
-          <Link href="/pricing" className="hover:text-slate-200 transition">
-            Pricing
-          </Link>
-          <a href="/llms.txt" className="hover:text-slate-200 transition">
-            llms.txt
-          </a>
-          <a href="/feed.xml" className="hover:text-slate-200 transition">
-            feed.xml
-          </a>
-          <Link href="/terms" className="hover:text-slate-200 transition">
-            Terms &amp; Refund Policy
-          </Link>
-          <Link href="/privacy" className="hover:text-slate-200 transition">
-            Privacy Policy
-          </Link>
-          <a href="mailto:thomasedisonfault@gmail.com" className="hover:text-slate-200 transition">
-            Support: thomasedisonfault@gmail.com
-          </a>
+        <nav
+          aria-label="Sister Products Ecosystem"
+          className="pt-5 border-t border-slate-900 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-400"
+        >
+          <span className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">
+            Ecosystem
+          </span>
+          {ECOSYSTEM_NAV_LINKS.map((item) => (
+            <a
+              key={item.name}
+              href={item.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 hover:text-slate-200 transition"
+            >
+              <strong className="font-medium text-slate-300">{item.name}</strong>
+              <span className="text-slate-500">— {item.descriptor}</span>
+              <ExternalLink className="h-3 w-3 text-slate-500 shrink-0" aria-hidden="true" />
+            </a>
+          ))}
         </nav>
       </div>
     </footer>

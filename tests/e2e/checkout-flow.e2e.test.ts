@@ -50,6 +50,25 @@ describe("E2E: public pages, pricing & MoR compliance", () => {
     const robots = await (await fetch(`${E2E_BASE_URL}/robots.txt`)).text();
     expect(robots).toContain("Disallow: /unlock");
   });
+
+  it("preserves canonical metadata on /?url= + utm_* deep links and renders sister ecosystem links", async () => {
+    const res = await fetch(
+      `${E2E_BASE_URL}/?url=baipiaoji.com&utm_source=baipiaoji&utm_medium=inline_form&utm_campaign=fleet`
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const canonicalTags = html.match(/<link rel="canonical"[^>]+>/g);
+    expect(canonicalTags).toEqual([`<link rel="canonical" href="${E2E_BASE_URL}"/>`]);
+    expect(html).toContain("https://agiscorecard.com/?utm_source=siteready&amp;utm_medium=ecosystem_nav");
+    expect(html).toContain("https://baipiaoji.com/en/coding-access/?utm_source=siteready&amp;utm_medium=ecosystem_nav");
+    expect(html).not.toContain('data-testid="builder-toolkit-strip"');
+
+    // Verify auto-scan backend audit endpoint succeeds with normalized scheme-less input -> https://
+    const normalizedTarget = TARGET_URL.replace(/\/$/, "");
+    const { res: auditRes, data: auditData } = await post("/api/audit", { url: normalizedTarget });
+    expect(auditRes.status).toBe(200);
+    expect(auditData.preview.wcagPreview.totalChecks).toBe(6);
+  });
 });
 
 describe("E2E: $19 Starter checkout → unlock (mock Creem, real audit)", () => {

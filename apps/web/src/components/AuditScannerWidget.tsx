@@ -1,72 +1,171 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe, XCircle } from "lucide-react";
 import type { TruncatedAuditPreview } from "@/lib/preview";
 import { SAMPLE_SCAN_DOMAINS } from "@/lib/site-config";
 import { PreviewResultView } from "./PreviewResultView";
+import { notifyScanCompleted } from "./BuilderToolkitStrip";
 import { trackConversion } from "@/lib/analytics";
+import {
+  buildPreservedQueryString,
+  extractUtmParams,
+  normalizeClientScanUrl,
+  type UtmParams,
+} from "@/lib/deep-link";
 
-type ScanSource = "form" | "sample" | "query";
+export type ScanSource = "form" | "sample" | "query";
+
+export interface DeepLinkAutoScanHandlers {
+  hasAutoScannedRef: { current: boolean };
+  search: string;
+  pathname?: string;
+  replaceUrlState?: (nextUrlWithSearch: string) => void;
+  onUtmParsed: (utm: UtmParams) => void;
+  onPrefillUrl: (normalizedUrl: string) => void;
+  onValidationError: (message: string) => void;
+  onTriggerScan: (normalizedUrl: string, source: ScanSource, utm: UtmParams) => void;
+}
+
+/**
+ * Deterministic single-fire controller for `?url=` deep-link auto-scans.
+ * Guarded by `hasAutoScannedRef` so React StrictMode double-effect runs,
+ * history `popstate` transitions, and manual input edits never double-fire.
+ */
+export function runInitialDeepLinkAutoScan({
+  hasAutoScannedRef,
+  search,
+  pathname = "/",
+  replaceUrlState,
+  onUtmParsed,
+  onPrefillUrl,
+  onValidationError,
+  onTriggerScan,
+}: DeepLinkAutoScanHandlers): void {
+  if (hasAutoScannedRef.current) return;
+  hasAutoScannedRef.current = true;
+
+  const params = new URLSearchParams(search);
+  const utm = extractUtmParams(params);
+  onUtmParsed(utm);
+
+  const rawQueryUrl = params.get("url");
+  if (rawQueryUrl === null || rawQueryUrl.trim() === "") {
+    return;
+  }
+
+  const check = normalizeClientScanUrl(rawQueryUrl);
+  if (!check.ok) {
+    onValidationError(check.error);
+    return;
+  }
+
+  onPrefillUrl(check.normalizedUrl);
+
+  if (replaceUrlState && rawQueryUrl.trim() !== check.normalizedUrl) {
+    const nextSearch = buildPreservedQueryString(search, check.normalizedUrl);
+    replaceUrlState(`${pathname}${nextSearch}`);
+  }
+
+  onTriggerScan(check.normalizedUrl, "query", utm);
+}
 
 export function AuditScannerWidget({
   defaultUrl = "",
   buttonLabel = "Run Free Preview",
+  showInlineBuilderToolkit = true,
 }: {
   defaultUrl?: string;
   buttonLabel?: string;
+  showInlineBuilderToolkit?: boolean;
 }) {
   const [url, setUrl] = useState(defaultUrl);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<TruncatedAuditPreview | null>(null);
+  const [utmParams, setUtmParams] = useState<UtmParams>({});
+  const hasAutoScannedRef = useRef(false);
+  const utmRef = useRef<UtmParams>({});
 
-  const executeScan = useCallback(async (targetUrl: string, source: ScanSource = "form") => {
-    setError(null);
-    setPreview(null);
-    setLoading(true);
-    trackConversion("scan_submit", { source });
+  const executeScan = useCallback(
+    async (targetUrl: string, source: ScanSource = "form", utmOverride?: UtmParams) => {
+      const utm = utmOverride ?? utmRef.current;
+      setError(null);
+      setPreview(null);
+      setLoading(true);
+      trackConversion("scan_submit", { source, ...utm });
 
-    try {
-      const res = await fetch("/api/audit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: targetUrl }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Unable to audit URL.");
-        return;
+      try {
+        const res = await fetch("/api/audit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: targetUrl }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || "Unable to audit URL.");
+          return;
+        }
+        const nextPreview = data.preview as TruncatedAuditPreview;
+        setPreview(nextPreview);
+        notifyScanCompleted();
+        trackConversion("scan_preview_ready", {
+          source,
+          ...utm,
+          passed_checks: nextPreview.wcagPreview?.passedChecks,
+          total_checks: nextPreview.wcagPreview?.totalChecks,
+          error_count: nextPreview.wcagPreview?.issueCounts?.errors,
+          warning_count: nextPreview.wcagPreview?.issueCounts?.warnings,
+        });
+      } catch {
+        setError("Network error while running audit.");
+      } finally {
+        setLoading(false);
       }
-      const nextPreview = data.preview as TruncatedAuditPreview;
-      setPreview(nextPreview);
-      trackConversion("scan_preview_ready", {
-        source,
-        passed_checks: nextPreview.wcagPreview?.passedChecks,
-        total_checks: nextPreview.wcagPreview?.totalChecks,
-        error_count: nextPreview.wcagPreview?.issueCounts?.errors,
-        warning_count: nextPreview.wcagPreview?.issueCounts?.warnings,
-      });
-    } catch {
-      setError("Network error while running audit.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const queryUrl = params.get("url")?.trim();
-    if (queryUrl) {
-      setUrl(queryUrl);
-      void executeScan(queryUrl, "query");
-    }
+    runInitialDeepLinkAutoScan({
+      hasAutoScannedRef,
+      search: window.location.search,
+      pathname: window.location.pathname,
+      replaceUrlState: (nextUrlWithSearch) => {
+        try {
+          window.history.replaceState(window.history.state, "", nextUrlWithSearch);
+        } catch {
+          // Ignore History API restrictions in sandboxed frames
+        }
+      },
+      onUtmParsed: (utm) => {
+        utmRef.current = utm;
+        setUtmParams(utm);
+      },
+      onPrefillUrl: (normalizedUrl) => {
+        setUrl(normalizedUrl);
+      },
+      onValidationError: (message) => {
+        setError(message);
+      },
+      onTriggerScan: (normalizedUrl, source, utm) => {
+        void executeScan(normalizedUrl, source, utm);
+      },
+    });
   }, [executeScan]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    void executeScan(url, "form");
+    const check = normalizeClientScanUrl(url);
+    if (!check.ok) {
+      setError(check.error);
+      return;
+    }
+    if (check.normalizedUrl !== url) {
+      setUrl(check.normalizedUrl);
+    }
+    void executeScan(check.normalizedUrl, "form");
   }
 
   function handleQuickSample(domain: string) {
@@ -92,7 +191,11 @@ export function AuditScannerWidget({
             />
             <input
               id="target-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
               placeholder="https://example.com"
               value={url}
@@ -135,7 +238,13 @@ export function AuditScannerWidget({
         )}
       </div>
 
-      {preview && <PreviewResultView preview={preview} />}
+      {preview && (
+        <PreviewResultView
+          preview={preview}
+          utmParams={utmParams}
+          showBuilderToolkit={showInlineBuilderToolkit}
+        />
+      )}
     </div>
   );
 }

@@ -17,20 +17,27 @@ import {
 import type { TruncatedAuditPreview } from "@/lib/preview";
 import { buildBadgeEmbedSnippets, buildViralShareLinks } from "@/lib/badge";
 import { DEFAULT_SITE_ORIGIN } from "@/lib/site-config";
+import { appendUtmParams, extractUtmParams, type UtmParams } from "@/lib/deep-link";
+import { BuilderToolkitStrip } from "./BuilderToolkitStrip";
 
 const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$19 one-time";
 
 export function PreviewResultView({
   preview,
   siteOrigin = DEFAULT_SITE_ORIGIN,
+  utmParams,
+  showBuilderToolkit = true,
 }: {
   preview: TruncatedAuditPreview;
   siteOrigin?: string;
+  utmParams?: UtmParams;
+  showBuilderToolkit?: boolean;
 }) {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [promoCode, setPromoCode] = useState("");
+  const [localUtm, setLocalUtm] = useState<UtmParams>(utmParams ?? {});
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -39,7 +46,8 @@ export function PreviewResultView({
     if (/^[A-Z0-9_-]{2,32}$/.test(code)) {
       setPromoCode(code);
     }
-  }, []);
+    setLocalUtm(utmParams && Object.keys(utmParams).length > 0 ? utmParams : extractUtmParams(params));
+  }, [utmParams]);
 
   const badge = buildBadgeEmbedSnippets(preview.url, siteOrigin);
   const share = buildViralShareLinks({
@@ -63,7 +71,11 @@ export function PreviewResultView({
   async function handleUnlockCheckout() {
     setCheckoutError(null);
     setCheckoutLoading(true);
-    trackConversion("begin_checkout", { ...planConversionParams("starter"), source: "preview" });
+    trackConversion("begin_checkout", {
+      ...planConversionParams("starter"),
+      source: "preview",
+      ...localUtm,
+    });
 
     try {
       const payload: { url: string; discountCode?: string } = { url: preview.url };
@@ -90,6 +102,10 @@ export function PreviewResultView({
 
   const totalFindings =
     preview.wcagPreview.issueCounts.errors + preview.wcagPreview.issueCounts.warnings;
+  const pricingHref = appendUtmParams(
+    `/pricing?url=${encodeURIComponent(preview.url)}${promoCode ? `&promo=${encodeURIComponent(promoCode)}` : ""}`,
+    localUtm
+  );
 
   return (
     <section className="space-y-6" aria-label="Audit Preview Results">
@@ -159,7 +175,7 @@ export function PreviewResultView({
             </p>
             <p className="text-[11px] text-center">
               <a
-                href={`/pricing?url=${encodeURIComponent(preview.url)}${promoCode ? `&promo=${encodeURIComponent(promoCode)}` : ""}`}
+                href={pricingHref}
                 className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
               >
                 Managing more sites? Pro $49 (5 domains) · Agency $149 (25 domains)
@@ -328,6 +344,8 @@ export function PreviewResultView({
         <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
         <p>{preview.wcagPreview.disclaimer}</p>
       </div>
+
+      {showBuilderToolkit && <BuilderToolkitStrip />}
     </section>
   );
 }
