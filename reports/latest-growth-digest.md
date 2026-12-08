@@ -1,21 +1,20 @@
 # SiteReady AI — Autonomous Growth & Live Web Benchmark Digest
 
-- **Generated At**: 2026-12-07T09:54:09.031Z
+- **Generated At**: 2026-12-08T03:00:49.653Z
 - **Live Product**: https://siteready.agiscorecard.com
 - **Public Benchmark Index**: https://siteready.agiscorecard.com/benchmarks
 - **RSS Syndication Feed**: https://siteready.agiscorecard.com/feed.xml
 
 > Disclaimer: Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.
 
-## 1. Ground-Truth Benchmark Telemetry (12 Public Sites Scanned)
+## 1. Ground-Truth Benchmark Telemetry (11 Public Sites Scanned)
 
-- **Sites passing all 6 automated WCAG 2.2 AA DOM checks**: **4/12** (33%)
-- **Sites missing a native `/llms.txt` file**: **6/12** (50%)
+- **Sites passing all 6 automated WCAG 2.2 AA DOM checks**: **3/11** (27%)
+- **Sites missing a native `/llms.txt` file**: **6/11** (55%)
 - **Total automated DOM errors detected**: **24** errors & **9** warnings
 
 | Domain | WCAG Automated Passed | Errors | Warnings | Verified Links | Native `/llms.txt` | Public Scorecard |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| `siteready.agiscorecard.com` | 6/6 | 0 | 0 | 15 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com) |
 | `example.com` | 4/6 | 2 | 1 | 0 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/example.com) |
 | `www.iana.org` | 4/6 | 2 | 0 | 19 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.iana.org) |
 | `www.w3.org` | 5/6 | 1 | 0 | 61 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
@@ -34,10 +33,10 @@
 
 ### X (Twitter) / Bluesky Data Thread
 ```text
-We ran deterministic, stateless DOM & AI-readiness audits across 12 major web & developer sites today:
+We ran deterministic, stateless DOM & AI-readiness audits across 11 major web & developer sites today:
 
-• 50% still don't serve a native /llms.txt (or still use deprecated "## Optional" sections)
-• Only 33% passed all 6 automated WCAG 2.2 AA DOM checks (24 errors, 9 warnings)
+• 55% still don't serve a native /llms.txt (or still use deprecated "## Optional" sections)
+• Only 27% passed all 6 automated WCAG 2.2 AA DOM checks (24 errors, 9 warnings)
 
 Test any public URL free (zero DB, SSRF-guarded):
 https://siteready.agiscorecard.com
@@ -59,13 +58,13 @@ What it does:
 3. Runs 6 deterministic WCAG 2.2 AA DOM checks (html-lang, img-alt, heading-hierarchy, form-labels, landmark-roles, link-text) — explicitly stating ~35% automated rule coverage rather than fabricating fake "100% ADA compliant" scores.
 4. Ships an open-source MCP server (@siteready/mcp-server) so Cursor / Claude Code can audit pages directly.
 
-Live benchmarks across 12 reference sites: https://siteready.agiscorecard.com/benchmarks
+Live benchmarks across 11 reference sites: https://siteready.agiscorecard.com/benchmarks
 Source repo: https://github.com/f-tiger/siteready-ai
 ```
 
 ### Reddit (`r/webdev` / `r/SideProject` / `r/SEO`) Post
 ```text
-Title: Audited 12 popular developer & web sites for Nov 2026 llms.txt v2.1 + automated WCAG 2.2 AA DOM rules — 50% lack native llms.txt [Open-Source Core + Free Tool]
+Title: Audited 11 popular developer & web sites for Nov 2026 llms.txt v2.1 + automated WCAG 2.2 AA DOM rules — 55% lack native llms.txt [Open-Source Core + Free Tool]
 
 We built a zero-database, stateless scanner on Cloudflare Workers that checks any public URL for:
 - Sanitized Nov 2026 llmstxt.org v2.1 llms.txt generation
