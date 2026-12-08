@@ -34,13 +34,13 @@ describe("conversion analytics hooks", () => {
     expect(gtag).not.toHaveBeenCalled();
   });
 
-  it("sends begin_checkout with $19 / $49 / $149 tier params to window.gtag", () => {
+  it("sends begin_checkout with $9.90 / $29 / $99 tier params to window.gtag", () => {
     const gtag = vi.fn();
     installBrowser({ gtag });
     for (const [tier, value, label] of [
-      ["starter", 19, "$19"],
-      ["pro", 49, "$49"],
-      ["agency", 149, "$149"],
+      ["starter", 9.9, "$9.90"],
+      ["pro", 29, "$29"],
+      ["agency", 99, "$99"],
     ] as const) {
       expect(trackConversion("begin_checkout", { ...planConversionParams(tier), source: "pricing" })).toBe(true);
       expect(gtag).toHaveBeenLastCalledWith("event", "begin_checkout", {

@@ -25,7 +25,7 @@ const COOKIES = [
 ] as const;
 
 export default function PrivacyPage() {
-  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "thomasedisonfault@gmail.com";
+  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "support@agiscorecard.com";
 
   return (
     <div className="min-h-screen flex flex-col">

@@ -27,18 +27,16 @@
     // Creem LIVE mode (https://api.creem.io). Set to "true" only for test-api.creem.io.
     "CREEM_TEST_MODE": "false",
     "APP_URL": "https://siteready.agiscorecard.com",
-    "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$19 one-time",
-    // Creem LIVE-mode product IDs (public identifiers, not secrets).
-    // Test-mode equivalents: Pro prod_55ZOqytQ29FggJWY4mtXsN, Agency prod_6RqILZD7m7UiCBhvrWay0O
-    // (see scripts/creem-provision-products.sh).
-    "CREEM_PRODUCT_ID_PRO": "prod_1FtJuHnYj2bvv0hqKiw0Au",
-    "CREEM_PRODUCT_ID_AGENCY": "prod_1iWTbTRtzAjGdtehBymJK6"
+    "SUPPORT_EMAIL": "support@agiscorecard.com",
+    "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$9.90 one-time",
+    // Creem LIVE-mode product IDs ($9.90 Starter / $29 Pro / $99 Agency).
+    "CREEM_PRODUCT_ID_STARTER": "prod_3dXQfjWEMWa7gpydvXAO0y",
+    "CREEM_PRODUCT_ID_PRO": "prod_4i7fUimuVh5lmovhEzztFy",
+    "CREEM_PRODUCT_ID_AGENCY": "prod_2urk07gOoC53JLM10gQ4jL"
   }
   // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
   //   CREEM_API_KEY
-  //   CREEM_PRODUCT_ID          ($19 Starter)
   //   CREEM_WEBHOOK_SECRET
   //   UNLOCK_TOKEN_SECRET (optional, defaults to CREEM_WEBHOOK_SECRET)
-  //   SUPPORT_EMAIL (optional)
   // CREEM_MOCK_MODE is ignored in deployed builds (NODE_ENV=production).
 }

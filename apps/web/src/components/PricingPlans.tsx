@@ -44,7 +44,7 @@ export function PricingPlans({
     setError(null);
     const rawTrimmed = url.trim();
     if (tier === "starter" && !rawTrimmed) {
-      setError("Enter the website URL you want to unlock for the $19 Starter Fix-Pack.");
+      setError("Enter the website URL you want to unlock for the $9.90 Starter Snapshot.");
       document.getElementById("pricing-url")?.focus();
       return;
     }

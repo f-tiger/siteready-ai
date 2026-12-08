@@ -32,10 +32,10 @@ function checkoutIdFrom(checkoutUrl: string): string {
 
 describe("E2E: public pages, pricing & MoR compliance", () => {
   it.each([
-    ["/", ["$19", "$49", "$149", "Merchant of Record", "35%"]],
-    ["/pricing", ["$19", "$49", "$149", "Compare plans", "not legal advice"]],
-    ["/terms", ["Merchant of Record", "7-Day No-Questions-Asked Refund", "35%", "$149"]],
-    ["/privacy", ["siteready_license", "siteready_unlock", "Merchant of Record", "Zero-Database"]],
+    ["/", ["$9.90", "$29", "$99", "Merchant of Record", "35%", "support@agiscorecard.com"]],
+    ["/pricing", ["$9.90", "$29", "$99", "Compare plans", "not legal advice"]],
+    ["/terms", ["Merchant of Record", "7-Day No-Questions-Asked Refund", "35%", "$99", "support@agiscorecard.com"]],
+    ["/privacy", ["siteready_license", "siteready_unlock", "Merchant of Record", "Zero-Database", "support@agiscorecard.com"]],
     ["/unlock", ["license"]],
   ])("GET %s renders with required copy", async (path, needles) => {
     const res = await fetch(`${E2E_BASE_URL}${path}`);
@@ -43,6 +43,7 @@ describe("E2E: public pages, pricing & MoR compliance", () => {
     const html = await res.text();
     for (const needle of needles) expect(html).toContain(needle);
     expect(html).not.toContain(E2E_API_KEY_SENTINEL);
+    expect(html).not.toContain("@gmail.com");
   });
 
   it("sitemap lists /pricing and robots keeps transactional pages out", async () => {

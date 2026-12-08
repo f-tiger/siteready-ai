@@ -3,10 +3,29 @@
 [![SiteReady AI Live Audit](https://siteready.agiscorecard.com/api/badge?url=https%3A%2F%2Fsiteready.agiscorecard.com)](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com)
 [![CI](https://github.com/f-tiger/siteready-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/f-tiger/siteready-ai/actions/workflows/ci.yml)
 [![Autonomous Benchmarks](https://github.com/f-tiger/siteready-ai/actions/workflows/autonomous-growth.yml/badge.svg)](https://siteready.agiscorecard.com/benchmarks)
+[![Glama MCP](https://glama.ai/mcp/servers/f-tiger/siteready-ai/badges/score.svg)](https://glama.ai/mcp/servers/f-tiger/siteready-ai)
 
-**Live App:** [https://siteready.agiscorecard.com](https://siteready.agiscorecard.com) · **Live Benchmarks:** [/benchmarks](https://siteready.agiscorecard.com/benchmarks) · **Official `llms.txt`:** [/llms.txt](https://siteready.agiscorecard.com/llms.txt) · **MCP Docs:** [/mcp](https://siteready.agiscorecard.com/mcp)
+**Live App:** [https://siteready.agiscorecard.com](https://siteready.agiscorecard.com) · **Live Benchmarks:** [/benchmarks](https://siteready.agiscorecard.com/benchmarks) · **Official `llms.txt`:** [/llms.txt](https://siteready.agiscorecard.com/llms.txt) · **Machine Pricing:** [/pricing.md](https://siteready.agiscorecard.com/pricing.md) · **MCP Docs:** [/mcp](https://siteready.agiscorecard.com/mcp)
 
 SiteReady AI is a **100% stateless TypeScript monorepo** running on **Cloudflare Workers** with **zero databases**. Point it at any public HTTP(S) URL to generate an injection-sanitized **Nov 2026 `llmstxt.org` v2.1** `llms.txt` document, run **6 deterministic WCAG 2.2 AA HTML DOM checks**, and export an actionable **Cursor / Claude Code / Windsurf Fix-Pack**.
+
+## 10-Second Agent Skill & Remote MCP Setup
+
+Install the pre-launch audit skill in Claude Code, Cursor, Codex, or any `skills`-compatible coding agent:
+
+```bash
+npx skills add f-tiger/siteready-ai --skill siteready-audit
+```
+
+Or connect the keyless Streamable-HTTP MCP server (`io.github.f-tiger/siteready-ai` in the official MCP Registry, zero install):
+
+```bash
+claude mcp add --transport http siteready https://siteready.agiscorecard.com/api/mcp
+```
+
+```json
+{ "mcpServers": { "siteready": { "type": "http", "url": "https://siteready.agiscorecard.com/api/mcp" } } }
+```
 
 ---
 
@@ -27,8 +46,9 @@ SiteReady AI is a **100% stateless TypeScript monorepo** running on **Cloudflare
     ```markdown
     [![SiteReady AI Audit](https://siteready.agiscorecard.com/api/badge?url=https://yourdomain.com)](https://siteready.agiscorecard.com/check/yourdomain.com)
     ```
-- **Model Context Protocol (`@siteready/mcp-server`)**:
-  - Exposes `audit_site` and `generate_llms_txt` over stdio for Cursor, Claude Desktop, Claude Code, and Windsurf.
+- **Model Context Protocol (Remote HTTP + Local Stdio / Docker)**:
+  - Remote Streamable-HTTP (`/api/mcp`): `audit_site_readiness`, `preview_llms_txt`, `get_fix_pack_options`.
+  - Local Stdio (`@siteready/mcp-server` & root `Dockerfile`): `audit_site` and `generate_llms_txt`.
 
 ---
 
@@ -39,6 +59,7 @@ siteready-ai/
 ├── apps/web/                 # Next.js 15 + OpenNext on Cloudflare Workers (Zero DB, Creem MoR checkout)
 ├── packages/core-audit/      # SSRF url-guard, Nov 2026 v2.1 llms-generator, WCAG 2.2 DOM auditor
 ├── packages/mcp-server/      # Stdio MCP server (@siteready/mcp-server)
+├── skills/siteready-audit/   # Agent Skill (npx skills add f-tiger/siteready-ai --skill siteready-audit)
 └── scripts/                  # License purity verifier & autonomous benchmark/IndexNow runner
 ```
 
@@ -46,9 +67,9 @@ siteready-ai/
 
 | Plan | Price (one-time) | Unlock mechanism | Product env var |
 | --- | --- | --- | --- |
-| Starter Fix-Pack | $19 | Verified `checkout_id` → signed 24h `siteready_unlock` cookie | `CREEM_PRODUCT_ID` |
-| Pro License | $49 | Creem license key, 5 domain activations | `CREEM_PRODUCT_ID_PRO` |
-| Agency License | $149 | Creem license key, 25 domain activations | `CREEM_PRODUCT_ID_AGENCY` |
+| Starter Snapshot | $9.90 | Verified `checkout_id` → signed 48h `siteready_unlock` cookie (1 URL) | `CREEM_PRODUCT_ID` |
+| Indie Pro License | $29.00 | Creem license key, up to 5 domains, unlimited post-deploy re-scans | `CREEM_PRODUCT_ID_PRO` |
+| Agency License | $99.00 | Creem license key, up to 25 domains, unlimited post-deploy re-scans | `CREEM_PRODUCT_ID_AGENCY` |
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -56,12 +77,13 @@ siteready-ai/
 | `POST /api/unlock` | Verifies `checkoutId` with Creem (or the signed cookie) and returns the full report; Pro/Agency also return the issued license key(s). |
 | `POST /api/unlock/license` | `{ licenseKey, url }` → Creem `licenses/activate` (new domain) or `licenses/validate` (known domain). Creem owns activation counts; we keep only a signed HttpOnly `siteready_license` cookie. |
 | `POST /api/webhooks/creem` | HMAC-SHA256 verification of the raw body against `creem-signature` / `CREEM_WEBHOOK_SECRET` (always enforced), 256 KiB cap, structured logs. |
+| `GET /pricing.md` | Agent-readable Markdown pricing specification. |
 
 **Non-production mock mode** — set `CREEM_MOCK_MODE=true` (requires `CREEM_TEST_MODE=true` and `NODE_ENV!=production`) to simulate checkouts and license keys locally with HMAC-signed, self-describing IDs. Deployed builds always use the real Creem API. Send a signed sample webhook with `node scripts/creem-mock-webhook.mjs`.
 
-Legal/MoR pages: [`/pricing`](https://siteready.agiscorecard.com/pricing), [`/terms`](https://siteready.agiscorecard.com/terms), [`/privacy`](https://siteready.agiscorecard.com/privacy), license unlock at `/unlock`.
+Legal/MoR pages: [`/pricing`](https://siteready.agiscorecard.com/pricing), [`/pricing.md`](https://siteready.agiscorecard.com/pricing.md), [`/terms`](https://siteready.agiscorecard.com/terms), [`/privacy`](https://siteready.agiscorecard.com/privacy), license unlock at `/unlock`.
 
-**Conversion hooks (optional `window.gtag`)** — `apps/web/src/lib/analytics.ts` emits `scan_submit`, `scan_preview_ready`, `begin_checkout` (`tier`, `value` 19/49/149, `currency`, `price_label`) and `unlock_complete` (`method`: checkout | license). SiteReady does not load gtag.js itself, so these are no-ops until an operator adds a gtag snippet (update the `/privacy` cookie section if you do). WebDriver/headless browsers are ignored; only allow-listed primitive params are sent — never URLs, domains, license keys or checkout IDs.
+**Conversion hooks (optional `window.gtag`)** — `apps/web/src/lib/analytics.ts` emits `scan_submit`, `scan_preview_ready`, `begin_checkout` (`tier`, `value` 9.9/29/99, `currency`, `price_label`) and `unlock_complete` (`method`: checkout | license). SiteReady does not load gtag.js itself, so these are no-ops until an operator adds a gtag snippet (update the `/privacy` cookie section if you do). WebDriver/headless browsers are ignored; only allow-listed primitive params are sent — never URLs, domains, license keys or checkout IDs.
 
 **CI** — `.github/workflows/ci.yml` runs build → `pnpm test` → `pnpm typecheck` → `pnpm test:e2e` (13 mock-mode checkout/unlock/license/webhook tests, sentinel credentials only) → `pnpm license-check` on every push / PR to `main`.
 

@@ -80,6 +80,8 @@ export interface CreemCheckoutResponse {
   object?: string;
   status: string;
   checkout_url?: string;
+  created_at?: string;
+  order?: { created_at?: string };
   product?: string | { id: string; name?: string };
   request_id?: string;
   metadata?: Record<string, string>;
@@ -237,8 +239,9 @@ export async function createCreemCheckout(params: {
   const successUrl = `${appUrl}${successPath}`;
 
   if (mock) {
+    const nowMs = Date.now();
     const id = encodeMockCheckoutId(
-      { p: productId, t: tier, u: params.targetUrl ?? null, r: requestId, iat: Date.now() },
+      { p: productId, t: tier, u: params.targetUrl ?? null, r: requestId, iat: nowMs },
       env
     );
     return {
@@ -246,6 +249,7 @@ export async function createCreemCheckout(params: {
       mode: "mock",
       object: "checkout",
       status: "pending",
+      created_at: new Date(nowMs).toISOString(),
       product: productId,
       request_id: requestId,
       // Mock "hosted checkout" completes instantly by redirecting to success_url.
@@ -317,6 +321,7 @@ export async function retrieveCreemCheckout(params: {
       mode: "mock",
       object: "checkout",
       status: "completed",
+      created_at: new Date(decoded.iat).toISOString(),
       product: { id: decoded.p, name: plan.name },
       request_id: decoded.r,
       metadata: { tier: decoded.t, ...(decoded.u ? { targetUrl: decoded.u } : {}) },

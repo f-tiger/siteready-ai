@@ -8,7 +8,7 @@ import {
   getCreemMode,
   validateCreemLicense,
 } from "@/lib/creem";
-import { getProductIdForTier, resolveTierFromProductId } from "@/lib/pricing";
+import { getLicensedProductIds, resolveTierFromProductId } from "@/lib/pricing";
 import { toLicenseDomain } from "@/lib/license";
 import {
   LICENSE_COOKIE_NAME,
@@ -156,10 +156,8 @@ export async function POST(req: Request) {
     );
   }
 
-  // Reject keys issued for unrelated products in the same Creem store.
-  const licensedProducts = [getProductIdForTier("pro"), getProductIdForTier("agency")].filter(
-    (id): id is string => Boolean(id)
-  );
+  // Reject keys issued for unrelated products in the same Creem store (accept active + legacy Pro/Agency IDs).
+  const licensedProducts = getLicensedProductIds();
   if (license.product_id && licensedProducts.length > 0 && !licensedProducts.includes(license.product_id)) {
     return NextResponse.json(
       { error: "This license key is not for a SiteReady AI Pro or Agency plan." },

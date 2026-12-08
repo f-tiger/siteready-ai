@@ -115,8 +115,8 @@ export function SiteFooter() {
             <Link href="/privacy" className="hover:text-slate-200 transition">
               Privacy Policy
             </Link>
-            <a href="mailto:thomasedisonfault@gmail.com" className="hover:text-slate-200 transition">
-              Support: thomasedisonfault@gmail.com
+            <a href="mailto:support@agiscorecard.com" className="hover:text-slate-200 transition">
+              Support: support@agiscorecard.com
             </a>
           </nav>
         </div>

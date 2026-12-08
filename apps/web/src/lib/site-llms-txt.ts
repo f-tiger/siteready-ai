@@ -46,15 +46,25 @@ export function buildSiteReadyLlmsTxt(origin = getSiteOrigin()): string {
           path: "/benchmarks",
           note: "Ground-truth public audit scorecards across major developer and web documentation properties",
         },
+        {
+          label: "One-Time Fix-Pack Pricing & License Tiers",
+          path: "/pricing",
+          note: "Compare the USD 9.90 Starter Snapshot 1-site 48h window, USD 29 Indie Pro 5-domain license, and USD 99 Agency 25-domain license",
+        },
+        {
+          label: "Machine-Readable Pricing Specification Markdown",
+          path: "/pricing.md",
+          note: "Structured Markdown pricing table, scope disclosures, and prefilled URL launch format for AI agents",
+        },
       ],
     },
     {
       heading: "Documentation",
       items: [
         {
-          label: "Model Context Protocol MCP Server Integration",
+          label: "Model Context Protocol Remote & Local MCP Server",
           path: "/mcp",
-          note: "Connect @siteready/mcp-server to Cursor, Claude Desktop, or Windsurf for instant local agent audits",
+          note: "Connect zero-install remote https://siteready.agiscorecard.com/api/mcp or local @siteready/mcp-server to Cursor, Claude Code, or Windsurf",
         },
         {
           label: "Syndication Feed RSS 2.0",

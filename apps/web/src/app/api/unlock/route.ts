@@ -4,6 +4,7 @@ import { UrlGuardError, runSiteAudit } from "@siteready/core-audit";
 import { CreemApiError, retrieveCreemCheckout } from "@/lib/creem";
 import { getConfiguredProductIds, getPlan, isPlanTier, resolveTierFromProductId } from "@/lib/pricing";
 import {
+  STARTER_UNLOCK_WINDOW_SECONDS,
   UNLOCK_COOKIE_NAME,
   getUnlockTokenSecret,
   readCookie,
@@ -15,11 +16,27 @@ const UnlockRequestSchema = z.object({
   checkoutId: z.string().trim().min(1).max(4096).optional(),
 });
 
+function resolveCheckoutCreatedEpochSec(checkout: {
+  created_at?: string;
+  order?: { created_at?: string };
+  metadata?: Record<string, string>;
+}): number | null {
+  const iso = checkout.created_at ?? checkout.order?.created_at;
+  if (iso) {
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms) && ms > 0) return Math.floor(ms / 1000);
+  }
+  const metaSec = Number(checkout.metadata?.issuedAt);
+  if (Number.isFinite(metaSec) && metaSec > 0) return Math.floor(metaSec);
+  return null;
+}
+
 /**
  * POST /api/unlock — stateless report unlock.
- * 1. Signed HttpOnly `siteready_unlock` cookie (24h) → re-run audit for its target URL.
+ * 1. Signed HttpOnly `siteready_unlock` cookie (up to 48h) → re-run audit for its target URL.
  * 2. Otherwise `checkoutId` is verified server-side against Creem (x-api-key).
- *    Pro/Agency checkouts also return the issued Creem license key(s).
+ *    Starter ($9.90) checkouts are strictly locked to 1 URL and a 48-hour post-checkout fix window.
+ *    Pro ($29) / Agency ($99) checkouts return unlimited-rescan Creem license key(s).
  */
 export async function POST(req: Request) {
   let body: unknown = {};
@@ -52,6 +69,7 @@ export async function POST(req: Request) {
   let tier: string | null = null;
   let licenseKeys: string[] = [];
   let shouldSetCookie = false;
+  let cookieTtlSeconds = STARTER_UNLOCK_WINDOW_SECONDS;
 
   // 1. Check existing signed stateless unlock cookie first (unless a new checkoutId is supplied)
   const existingCookie = readCookie(req.headers.get("cookie"), UNLOCK_COOKIE_NAME);
@@ -98,6 +116,7 @@ export async function POST(req: Request) {
 
       const metaTier = checkout.metadata?.tier;
       tier = resolveTierFromProductId(checkoutProductId) ?? (isPlanTier(metaTier) ? metaTier : "starter");
+      const isLicensedPlan = isPlanTier(tier) && getPlan(tier).licensed;
       licenseKeys = (checkout.license_keys ?? [])
         .map((lk) => lk?.key)
         .filter((k): k is string => typeof k === "string" && k.length > 0);
@@ -105,8 +124,29 @@ export async function POST(req: Request) {
       verifiedCheckoutId = checkout.id;
       const targetUrl = checkout.metadata?.targetUrl;
 
+      // Enforce 48-hour post-purchase window on single-site Starter ($9.90) checkouts
+      if (!isLicensedPlan) {
+        const createdSec = resolveCheckoutCreatedEpochSec(checkout);
+        if (createdSec !== null) {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const elapsed = Math.max(0, nowSec - createdSec);
+          if (elapsed > STARTER_UNLOCK_WINDOW_SECONDS) {
+            return NextResponse.json(
+              {
+                error:
+                  "Starter 48-hour fix window expired. Purchase a fresh $9.90 Starter Snapshot or upgrade to Indie Pro ($29) for unlimited post-deploy re-scans across up to 5 domains.",
+                code: "starter_window_expired",
+                upgradeUrl: "/pricing",
+              },
+              { status: 403 }
+            );
+          }
+          cookieTtlSeconds = Math.max(60, STARTER_UNLOCK_WINDOW_SECONDS - elapsed);
+        }
+      }
+
       if (!targetUrl) {
-        if (isPlanTier(tier) && getPlan(tier).licensed) {
+        if (isLicensedPlan) {
           // License purchase without a first URL: hand back the key(s), no audit yet.
           return NextResponse.json(
             {
@@ -156,14 +196,15 @@ export async function POST(req: Request) {
     if (shouldSetCookie && verifiedCheckoutId) {
       const signedToken = signUnlockToken(
         { checkoutId: verifiedCheckoutId, targetUrl: verifiedTargetUrl },
-        secret
+        secret,
+        { ttlSeconds: cookieTtlSeconds }
       );
       response.cookies.set(UNLOCK_COOKIE_NAME, signedToken, {
         httpOnly: true,
         sameSite: "lax",
         secure: process.env.NODE_ENV === "production",
         path: "/",
-        maxAge: 60 * 60 * 24,
+        maxAge: cookieTtlSeconds,
       });
     }
 

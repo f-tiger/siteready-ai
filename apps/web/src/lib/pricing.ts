@@ -32,59 +32,59 @@ export interface PricingPlan {
 export const PRICING_PLANS: readonly PricingPlan[] = [
   {
     tier: "starter",
-    name: "Starter Fix-Pack",
-    priceUsd: 19,
-    priceLabel: "$19",
+    name: "Starter Snapshot",
+    priceUsd: 9.9,
+    priceLabel: "$9.90",
     billing: "one-time",
-    tagline: "One site, fixed today.",
+    tagline: "1 site, 48-hour fix & verify window.",
     domains: 1,
     licensed: false,
     highlighted: false,
-    ctaLabel: "Unlock 1 Site — $19",
+    ctaLabel: "Unlock 1 Site — $9.90",
     features: [
-      "Full report for the scanned URL",
+      "Locked to 1 submitted URL (48h fix & re-scan window)",
       "Complete Nov 2026 v2.1 llms.txt, ready for /llms.txt",
       "Every automated WCAG 2.2 AA DOM finding + exact HTML snippet",
       "Cursor / Claude Code / Windsurf auto-fix prompt",
-      "Markdown + JSON exports, 24h re-download session",
+      "Markdown + JSON exports (no multi-site key or live badge)",
     ],
   },
   {
     tier: "pro",
-    name: "Pro License",
-    priceUsd: 49,
-    priceLabel: "$49",
+    name: "Indie Pro License",
+    priceUsd: 29,
+    priceLabel: "$29",
     billing: "one-time",
-    tagline: "For freelancers shipping several sites.",
+    tagline: "For builders shipping multiple sites & updates.",
     domains: 5,
     licensed: true,
     highlighted: true,
-    ctaLabel: "Get Pro — $49",
+    ctaLabel: "Get Pro — $29",
     features: [
-      "Everything in Starter",
-      "License key for up to 5 domains",
-      "Unlimited re-scans of every activated domain",
-      "Re-run after each deploy to verify fixes",
-      "Live README / footer SVG badge per domain",
+      "Everything in Starter Snapshot",
+      "License key for up to 5 domains ($5.80 / domain)",
+      "Unlimited post-deploy re-scans — never expires",
+      "Re-run after every release to verify fixes",
+      "Live README / footer Verified SVG badge per domain",
     ],
   },
   {
     tier: "agency",
     name: "Agency License",
-    priceUsd: 149,
-    priceLabel: "$149",
+    priceUsd: 99,
+    priceLabel: "$99",
     billing: "one-time",
-    tagline: "For agencies auditing client portfolios.",
+    tagline: "For studios & multi-site portfolios.",
     domains: 25,
     licensed: true,
     highlighted: false,
-    ctaLabel: "Get Agency — $149",
+    ctaLabel: "Get Agency — $99",
     features: [
-      "Everything in Pro",
+      "Everything in Indie Pro",
       "License key for up to 25 domains",
       "Client-ready Markdown reports per domain",
       "Pairs with the free MCP server for in-IDE audits",
-      "Best per-domain price ($5.96 / domain)",
+      "Best per-domain price ($3.96 / domain)",
     ],
   },
 ] as const;
@@ -103,10 +103,16 @@ type EnvLike = Record<string, string | undefined>;
 
 /** Env var names consulted (in order) for each tier's Creem product ID. */
 export const PRODUCT_ENV_KEYS: Record<PlanTier, readonly string[]> = {
-  // CREEM_PRODUCT_ID kept as the backward-compatible $19 Starter product.
   starter: ["CREEM_PRODUCT_ID_STARTER", "CREEM_PRODUCT_ID"],
   pro: ["CREEM_PRODUCT_ID_PRO"],
   agency: ["CREEM_PRODUCT_ID_AGENCY"],
+};
+
+/** Legacy live product IDs retained for backward-compatible unlock/license verification. */
+export const LEGACY_PRODUCT_TIERS: Readonly<Record<string, PlanTier>> = {
+  prod_4jrI4Tyb0mp9bn5KJDV7ve: "starter",
+  prod_1FtJuHnYj2bvv0hqKiw0Au: "pro",
+  prod_1iWTbTRtzAjGdtehBymJK6: "agency",
 };
 
 export function getProductIdForTier(tier: PlanTier, env: EnvLike = process.env): string | null {
@@ -117,7 +123,7 @@ export function getProductIdForTier(tier: PlanTier, env: EnvLike = process.env):
   return null;
 }
 
-/** Reverse lookup: which configured tier does a Creem product ID belong to? */
+/** Reverse lookup: which configured (or legacy) tier does a Creem product ID belong to? */
 export function resolveTierFromProductId(
   productId: string | null | undefined,
   env: EnvLike = process.env
@@ -126,12 +132,26 @@ export function resolveTierFromProductId(
   for (const tier of PLAN_TIERS) {
     if (getProductIdForTier(tier, env) === productId) return tier;
   }
-  return null;
+  return LEGACY_PRODUCT_TIERS[productId] ?? null;
 }
 
-/** All configured product IDs (used to reject foreign products at unlock time). */
+/** All configured product IDs (plus legacy live IDs when active products are configured). */
 export function getConfiguredProductIds(env: EnvLike = process.env): string[] {
-  return PLAN_TIERS.map((t) => getProductIdForTier(t, env)).filter(
+  const configured = PLAN_TIERS.map((t) => getProductIdForTier(t, env)).filter(
     (id): id is string => Boolean(id)
   );
+  if (configured.length === 0) return [];
+  return Array.from(new Set([...configured, ...Object.keys(LEGACY_PRODUCT_TIERS)]));
+}
+
+/** Product IDs valid for /api/unlock/license (active + legacy Pro/Agency IDs). */
+export function getLicensedProductIds(env: EnvLike = process.env): string[] {
+  const active = [getProductIdForTier("pro", env), getProductIdForTier("agency", env)].filter(
+    (id): id is string => Boolean(id)
+  );
+  if (active.length === 0) return [];
+  const legacyLicensed = Object.entries(LEGACY_PRODUCT_TIERS)
+    .filter(([, tier]) => tier === "pro" || tier === "agency")
+    .map(([id]) => id);
+  return Array.from(new Set([...active, ...legacyLicensed]));
 }

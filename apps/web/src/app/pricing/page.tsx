@@ -8,9 +8,9 @@ import { PRICING_PLANS } from "@/lib/pricing";
 import { getSiteOrigin } from "@/lib/site-config";
 
 export const metadata: Metadata = {
-  title: "Pricing — SiteReady AI llms.txt & WCAG 2.2 Fix-Pack ($19 / $49 / $149)",
+  title: "Pricing — SiteReady AI llms.txt & WCAG 2.2 Fix-Pack ($9.90 / $29 / $99)",
   description:
-    "One-time pricing for SiteReady AI: $19 Starter Fix-Pack for one site, $49 Pro license for 5 domains, $149 Agency license for 25 domains. Creem Merchant of Record checkout, 7-day refund.",
+    "One-time pricing for SiteReady AI: $9.90 Starter Snapshot (1 site, 48h fix window), $29 Indie Pro license (5 domains, unlimited re-scans), $99 Agency license (25 domains). Creem Merchant of Record checkout, 7-day refund.",
   alternates: { canonical: "/pricing" },
 };
 

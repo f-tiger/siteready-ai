@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 
 export const UNLOCK_COOKIE_NAME = "siteready_unlock";
-const DEFAULT_TTL_SECONDS = 60 * 60 * 24; // 24 hours
+export const STARTER_UNLOCK_WINDOW_SECONDS = 60 * 60 * 48; // 48-hour Starter fix & verify window
+const DEFAULT_TTL_SECONDS = STARTER_UNLOCK_WINDOW_SECONDS;
 
 export interface UnlockTokenPayload {
   checkoutId: string;

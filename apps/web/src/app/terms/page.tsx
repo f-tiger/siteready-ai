@@ -7,12 +7,12 @@ import { PRICING_PLANS } from "@/lib/pricing";
 export const metadata: Metadata = {
   title: "Terms of Service & Refund Policy — SiteReady AI",
   description:
-    "Terms of Service for SiteReady AI: one-time $19 / $49 / $149 plans sold through Creem as Merchant of Record, license terms, 7-day no-questions-asked refund policy, and WCAG automated check disclaimer.",
+    "Terms of Service for SiteReady AI: one-time $9.90 / $29 / $99 plans sold through Creem as Merchant of Record, license terms, 7-day no-questions-asked refund policy, and WCAG automated check disclaimer.",
   alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {
-  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "thomasedisonfault@gmail.com";
+  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "support@agiscorecard.com";
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -32,7 +32,7 @@ export default function TermsPage() {
       <main className="flex-1 mx-auto max-w-3xl w-full px-6 py-12 space-y-8 text-slate-300 text-sm leading-relaxed">
         <header className="space-y-2 border-b border-slate-800 pb-6">
           <h1 className="text-3xl font-bold text-white">Terms of Service &amp; Refund Policy</h1>
-          <p className="text-xs text-slate-400">Effective Date: April 14, 2026 &middot; Last Updated: April 14, 2026</p>
+          <p className="text-xs text-slate-400">Effective Date: April 14, 2026 &middot; Last Updated: December 8, 2026</p>
         </header>
 
         <section className="space-y-3">
@@ -67,22 +67,22 @@ export default function TermsPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-white">3. License Grant &amp; Restrictions</h2>
           <p>
-            Upon successful payment, SiteReady AI grants you a non-exclusive, non-transferable, perpetual license to
+            Upon successful payment, SiteReady AI grants you a non-exclusive, non-transferable license to
             use the generated <code className="text-indigo-300">llms.txt</code> files, audit findings, and remediation
-            reports for the domain(s) or organization covered by your plan:
+            reports for the domain(s) covered by your plan:
           </p>
           <ul className="list-disc pl-6 space-y-1 text-slate-300">
             <li>
-              <strong className="text-white">Starter Audit ($19):</strong> Commercial and non-commercial use for 1
-              website/domain.
+              <strong className="text-white">Starter Snapshot ($9.90):</strong> Single-domain audit and 48-hour post-fix
+              re-scan window locked strictly to the 1 URL submitted at checkout.
             </li>
             <li>
-              <strong className="text-white">Agency Pass ($49):</strong> Unlimited client domains audited by your team or
-              agency.
+              <strong className="text-white">Indie Pro License ($29):</strong> License key covering up to 5 activated
+              domains with unlimited post-deploy re-scans and live Verified SVG badge.
             </li>
             <li>
-              <strong className="text-white">Team / CI License ($149):</strong> Organization-wide use including CI/CD
-              integration and bulk exports.
+              <strong className="text-white">Agency License ($99):</strong> License key covering up to 25 activated
+              domains with unlimited post-deploy re-scans, client Markdown exports, and IDE MCP integration.
             </li>
           </ul>
           <p>

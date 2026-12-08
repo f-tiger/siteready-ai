@@ -28,7 +28,7 @@ describe("POST /api/unlock (checkout + signed cookie unlock)", () => {
     expect(tampered.status).toBe(401);
   });
 
-  it("unlocks a completed Starter checkout, sets an HttpOnly 24h cookie, and re-unlocks from the cookie alone", async () => {
+  it("unlocks a completed Starter checkout, sets an HttpOnly 48h cookie, and re-unlocks from the cookie alone", async () => {
     const checkoutId = await mockCheckoutId({ tier: "starter", targetUrl: "https://example.com/" });
     const res = await POST(jsonRequest("/api/unlock", { checkoutId }));
     expect(res.status).toBe(200);
@@ -41,11 +41,43 @@ describe("POST /api/unlock (checkout + signed cookie unlock)", () => {
     const setCookie = res.headers.getSetCookie().join("\n");
     expect(setCookie).toMatch(/siteready_unlock=/);
     expect(setCookie).toMatch(/HttpOnly/i);
-    expect(setCookie).toMatch(/Max-Age=86400/);
+    expect(setCookie).toMatch(/Max-Age=17280\d|Max-Age=17279\d/);
 
     const again = await POST(jsonRequest("/api/unlock", {}, { cookie: cookieHeaderFrom(res) }));
     expect(again.status).toBe(200);
     expect((await again.json()).report.url).toBe("https://example.com/");
+  });
+
+  it("returns 403 starter_window_expired when a $9.90 Starter checkout is replayed after 48 hours", async () => {
+    restore();
+    restore = applyRouteEnv({
+      CREEM_MOCK_MODE: "false",
+      CREEM_API_KEY: "creem_test_key",
+      CREEM_PRODUCT_ID_STARTER: "prod_3dXQfjWEMWa7gpydvXAO0y",
+    });
+    const threeDaysAgo = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+    const fetchSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          id: "ch_old_starter",
+          status: "completed",
+          created_at: threeDaysAgo,
+          product: { id: "prod_3dXQfjWEMWa7gpydvXAO0y" },
+          metadata: { tier: "starter", targetUrl: "https://example.com/" },
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const res = await POST(jsonRequest("/api/unlock", { checkoutId: "ch_old_starter" }));
+      expect(res.status).toBe(403);
+      const err = await res.json();
+      expect(err.code).toBe("starter_window_expired");
+      expect(err.error).toContain("48-hour");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("returns the Creem-issued license key for URL-less Pro purchases without running an audit", async () => {

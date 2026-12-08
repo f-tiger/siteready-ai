@@ -20,7 +20,7 @@ import { DEFAULT_SITE_ORIGIN } from "@/lib/site-config";
 import { appendUtmParams, extractUtmParams, type UtmParams } from "@/lib/deep-link";
 import { BuilderToolkitStrip } from "./BuilderToolkitStrip";
 
-const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$19 one-time";
+const PRICE_LABEL = process.env.NEXT_PUBLIC_REPORT_PRICE_LABEL || "$9.90 one-time";
 
 export function PreviewResultView({
   preview,
@@ -178,7 +178,7 @@ export function PreviewResultView({
                 href={pricingHref}
                 className="text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
               >
-                Managing more sites? Pro $49 (5 domains) · Agency $149 (25 domains)
+                Managing more sites? Pro $29 (5 domains) · Agency $99 (25 domains)
               </a>
             </p>
           </div>

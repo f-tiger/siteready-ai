@@ -1,4 +1,5 @@
 export const DEFAULT_SITE_ORIGIN = "https://siteready.agiscorecard.com";
+export const SUPPORT_EMAIL = "support@agiscorecard.com";
 
 export function getSiteOrigin(): string {
   const raw = process.env.APP_URL?.trim() || DEFAULT_SITE_ORIGIN;
