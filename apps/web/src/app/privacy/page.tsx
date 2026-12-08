@@ -22,6 +22,18 @@ const COOKIES = [
       "HMAC-SHA256 signed record of your own license key and which domains it has activated, so re-scans validate instead of consuming new activations. Only set when you use a Pro/Agency license.",
     duration: "30 days",
   },
+  {
+    name: "__Host-fleet_account",
+    purpose:
+      "Optional host-only HttpOnly session token set only if you choose to sign in via the shared BPJ free account service. Excluded from analytics; does not subscribe you to marketing or grant paid access.",
+    duration: "30 days",
+  },
+  {
+    name: "__Host-fleet_flow",
+    purpose:
+      "Short-lived host-only PKCE state verifier used only while completing a sign-in redirect.",
+    duration: "15 minutes",
+  },
 ] as const;
 
 export default function PrivacyPage() {

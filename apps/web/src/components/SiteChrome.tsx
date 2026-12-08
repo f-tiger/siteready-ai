@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ExternalLink, ShieldCheck } from "lucide-react";
+import { HEADER_VERSION } from "@/lib/fleet-account";
 
 export const ECOSYSTEM_NAV_LINKS = [
   {
@@ -14,10 +15,13 @@ export const ECOSYSTEM_NAV_LINKS = [
   },
 ] as const;
 
-export function SiteHeader() {
+export function SiteHeader({ privatePage = false }: { privatePage?: boolean } = {}) {
   return (
     <header className="border-b border-slate-800/80 bg-slate-950/85 backdrop-blur sticky top-0 z-30">
-      <div className="mx-auto max-w-6xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div
+        {...(!privatePage ? { "data-fleet-header": HEADER_VERSION } : {})}
+        className="mx-auto max-w-6xl px-6 py-4 flex flex-wrap items-center justify-between gap-4"
+      >
         <Link href="/" className="flex items-center gap-2.5 group">
           <ShieldCheck
             className="h-6 w-6 text-indigo-400 group-hover:text-indigo-300 transition"
@@ -65,8 +69,24 @@ export function SiteHeader() {
           >
             Run Free Audit
           </Link>
+          {!privatePage && (
+            <span className="fleet-account-entry inline-flex">
+              <a
+                data-fleet-account-entry=""
+                href="/auth/account?next=%2F&lang=en"
+                target="_blank"
+                rel="nofollow noopener noreferrer"
+                title="Opens in a new tab"
+                aria-label="Free account, Opens in a new tab"
+                className="max-w-[160px] truncate px-3 py-1.5 rounded-lg border border-slate-700 text-slate-200 hover:border-slate-500 hover:text-white transition text-xs font-medium"
+              >
+                Free account
+              </a>
+            </span>
+          )}
         </nav>
       </div>
+      {!privatePage && <script defer src="/auth/nav.js" />}
     </header>
   );
 }

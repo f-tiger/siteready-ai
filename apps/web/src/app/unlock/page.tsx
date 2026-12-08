@@ -95,7 +95,7 @@ function UnlockContent() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      <SiteHeader />
+      <SiteHeader privatePage />
 
       <main className="flex-1 mx-auto w-full max-w-5xl px-6 py-10 space-y-8">
         <header className="space-y-2 text-center max-w-2xl mx-auto">
