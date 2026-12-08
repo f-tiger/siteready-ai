@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { handleAuditSiteTool, handleGenerateLlmsTxtTool } from "../src/tools.js";
+import {
+  handleAuditSiteTool,
+  handleGenerateLlmsTxtTool,
+  handleGetFixPackOptionsTool,
+} from "../src/tools.js";
 
 const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const sampleHtml = `
@@ -47,6 +51,14 @@ describe("mcp-server tool handlers", () => {
     expect(res.content[0].text).toContain("# Demo Site");
     expect(res.content[0].text).toContain("Base URL: https://demo.example");
     expect(res.content[0].text).toContain("- [Introduction](/docs/intro)");
+  });
+
+  it("get_fix_pack_options sanitizes URL origin and returns $9.90 / $29 / $99 tiers", async () => {
+    const res = await handleGetFixPackOptionsTool({ url: "https://demo.example/app?secret=123" });
+    const parsed = JSON.parse(res.content[0].text);
+    expect(parsed.launchUrl).toContain("url=https%3A%2F%2Fdemo.example");
+    expect(parsed.launchUrl).not.toContain("secret");
+    expect(parsed.plans.map((p: { priceUsd: number }) => p.priceUsd)).toEqual([9.9, 29, 99]);
   });
 
   it("blocks private SSRF targets in both MCP tools", async () => {

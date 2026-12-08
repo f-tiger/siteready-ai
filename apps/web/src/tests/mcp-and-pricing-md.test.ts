@@ -7,9 +7,11 @@ import {
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
   buildBoundedMcpEvent,
+  buildBoundedWebFunnelEvent,
   classifyMcpClientSignal,
   classifyMcpTrafficClass,
 } from "@/lib/mcp-observability";
+import { shouldEnableFleetGa4 } from "@/components/FleetGa4Bridge";
 import { DELETE as deleteMcp, GET as getMcp, POST as postMcp } from "@/app/api/mcp/route";
 
 describe("SiteReady AI /pricing.md & remote /api/mcp with bounded observability", () => {
@@ -89,9 +91,28 @@ describe("SiteReady AI /pricing.md & remote /api/mcp with bounded observability"
     expect(
       classifyMcpClientSignal({ name: "@anthropic-ai/claude-code", version: "1.0.24" }, "node")
     ).toBe("client_info:claude");
+    expect(classifyMcpClientSignal({ name: "cursor-mcp-client", version: "1.2.0" }, "node")).toBe(
+      "client_info:cursor"
+    );
+    expect(classifyMcpClientSignal({ name: "Claude Desktop App", version: "2.1" }, "node")).toBe(
+      "client_info:claude"
+    );
+    expect(classifyMcpClientSignal({ name: "openai-mcp-client", version: "1.0" }, "node")).toBe(
+      "client_info:chatgpt"
+    );
+    expect(classifyMcpClientSignal({ name: "fastmcp-python", version: "2.0" }, "python")).toBe(
+      "client_info:mcp_sdk"
+    );
     expect(classifyMcpClientSignal({ name: "openai-codex", version: "0.9.0" }, "node")).toBe(
       "client_info:codex"
     );
+    expect(classifyMcpClientSignal(undefined, "undici")).toBe("user_agent:node_runtime");
+    expect(classifyMcpClientSignal(undefined, "python-httpx/0.28.1")).toBe(
+      "user_agent:python_runtime"
+    );
+    expect(
+      classifyMcpClientSignal(undefined, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")
+    ).toBe("user_agent:browser_runtime");
     expect(classifyMcpClientSignal({ name: "CustomUnknownAgent", version: "1.0" }, "Cursor/1.0")).toBe(
       "unknown"
     );
@@ -258,5 +279,117 @@ describe("SiteReady AI /pricing.md & remote /api/mcp with bounded observability"
     expect(info.observability.unsupportedRoutes.length).toBeGreaterThanOrEqual(2);
     expect(info.observability.historicalGapDisclosure).toContain("2026-12-08");
     vi.restoreAllMocks();
+  });
+
+  it("handles logging/setLevel, completion/complete, zero-PII web_funnel UTM buckets, and GA4 privacy gates", async () => {
+    const logRes = await postMcp(
+      new Request("https://siteready.agiscorecard.com/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 30,
+          method: "logging/setLevel",
+          params: { level: "info" },
+        }),
+      })
+    );
+    expect(logRes.status).toBe(200);
+    expect((await logRes.json()).result).toEqual({});
+
+    const compRes = await postMcp(
+      new Request("https://siteready.agiscorecard.com/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 31,
+          method: "completion/complete",
+          params: {},
+        }),
+      })
+    );
+    expect(compRes.status).toBe(200);
+    expect((await compRes.json()).result.completion).toEqual({
+      values: [],
+      total: 0,
+      hasMore: false,
+    });
+
+    const emailWebReq = new Request("https://siteready.agiscorecard.com/api/checkout", {
+      method: "POST",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)",
+        Referer:
+          "https://siteready.agiscorecard.com/?url=https%3A%2F%2Fprivate-founder.example&utm_source=baipiaoji&utm_medium=email_s30&utm_campaign=pilot_990",
+      },
+    });
+    const wf = buildBoundedWebFunnelEvent({
+      req: emailWebReq,
+      stage: "checkout_start",
+      tier: "starter",
+      outcome: "ok",
+    });
+    expect(wf).toEqual({
+      surface: "web_funnel",
+      stage: "checkout_start",
+      tier: "starter",
+      utmBucket: "email_s30",
+      outcome: "ok",
+      trafficClass: "external_unverified",
+    });
+    expect(JSON.stringify(wf)).not.toContain("private-founder");
+
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/pricing",
+        search: "",
+        storedChoice: null,
+        webdriver: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/report",
+        search: "?checkout_id=ch_secret",
+        storedChoice: null,
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/unlock",
+        search: "",
+        storedChoice: null,
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/auth/account",
+        search: "",
+        storedChoice: null,
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/",
+        search: "?__qa=1",
+        storedChoice: "granted",
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/",
+        search: "",
+        storedChoice: "denied",
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableFleetGa4({
+        pathname: "/",
+        search: "",
+        storedChoice: null,
+        doNotTrack: "1",
+      })
+    ).toBe(false);
   });
 });

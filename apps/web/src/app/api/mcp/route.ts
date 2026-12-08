@@ -256,11 +256,17 @@ export async function POST(req: Request) {
     return jsonRpcSuccess(id, {});
   }
 
-  if (method === "ping") {
+  if (method === "ping" || method === "logging/setLevel") {
     if (isNotification) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
     }
     return jsonRpcSuccess(id, {});
+  }
+
+  if (method === "completion/complete") {
+    return jsonRpcSuccess(id, {
+      completion: { values: [], total: 0, hasMore: false },
+    });
   }
 
   if (method === "resources/list") {

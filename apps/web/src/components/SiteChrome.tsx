@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ExternalLink, ShieldCheck } from "lucide-react";
 import { HEADER_VERSION } from "@/lib/fleet-account";
+import { FleetAnalyticsToggle } from "./FleetGa4Bridge";
 
 export const ECOSYSTEM_NAV_LINKS = [
   {
@@ -138,6 +139,7 @@ export function SiteFooter() {
             <a href="mailto:support@agiscorecard.com" className="hover:text-slate-200 transition">
               Support: support@agiscorecard.com
             </a>
+            <FleetAnalyticsToggle />
           </nav>
         </div>
 

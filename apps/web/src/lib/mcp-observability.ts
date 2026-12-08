@@ -59,6 +59,7 @@ const CLIENT_FAMILIES: Readonly<Record<string, readonly string[]>> = {
   codex: ["codex", "openai-codex", "codex-cli"],
   cline: ["cline", "roo-code", "roo code"],
   zed: ["zed", "zed-industries"],
+  mcp_sdk: ["mcp-inspector", "fastmcp", "modelcontextprotocol", "mcp-client", "mcp-remote", "langchain-mcp"],
 };
 
 const CLIENT_NAME_MAP = new Map<string, string>(
@@ -66,6 +67,26 @@ const CLIENT_NAME_MAP = new Map<string, string>(
     aliases.map((alias) => [alias, family] as const)
   )
 );
+
+const CLIENT_SUBSTRING_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bclaude\b|anthropic/i, "claude"],
+  [/\bcursor\b|anysphere/i, "cursor"],
+  [/\bcodex\b/i, "codex"],
+  [/chatgpt|openai[-_\s]?mcp/i, "chatgpt"],
+  [/\bcopilot\b/i, "copilot"],
+  [/vscode|visual[\s_-]*studio[\s_-]*code/i, "vscode"],
+  [/\bgemini\b|antigravity/i, "gemini"],
+  [/\bwindsurf\b|codeium/i, "windsurf"],
+  [/\bcline\b|\broo[-\s_]?code\b/i, "cline"],
+  [/\bzed\b/i, "zed"],
+  [/fastmcp|modelcontextprotocol|mcp[-_\s]?(?:client|sdk|remote|typescript|python)|langchain/i, "mcp_sdk"],
+];
+
+const UA_RUNTIME_RULES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(?:node|node-fetch|undici)\b/i, "node_runtime"],
+  [/^(?:python|python-httpx|httpx|aiohttp)\b/i, "python_runtime"],
+  [/^mozilla\/5\.0\b/i, "browser_runtime"],
+];
 
 const UA_PRODUCT_RE = /^([\w-]+)(?:\/\d[\w.+-]*)?(?:\s|$)/i;
 const CI_OR_PROBE_RE =
@@ -89,6 +110,16 @@ export function isPrivacyOrQaExcluded(req: Request): boolean {
   }
 }
 
+function matchBoundedClientFamily(rawName: string): string | null {
+  const lower = rawName.trim().toLowerCase();
+  const exact = CLIENT_NAME_MAP.get(lower);
+  if (exact) return exact;
+  for (const [re, family] of CLIENT_SUBSTRING_RULES) {
+    if (re.test(lower)) return family;
+  }
+  return null;
+}
+
 export function classifyMcpClientSignal(
   clientInfo: unknown,
   userAgent: string | null | undefined
@@ -108,15 +139,21 @@ export function classifyMcpClientSignal(
     ) {
       return "unknown";
     }
-    const family = CLIENT_NAME_MAP.get(name.trim().toLowerCase());
+    const family = matchBoundedClientFamily(name);
     return family ? `client_info:${family}` : "unknown";
   }
 
-  const ua = String(userAgent || "").slice(0, 120);
+  const ua = String(userAgent || "").trim().slice(0, 120);
+  if (!ua) return "unknown";
   const product = UA_PRODUCT_RE.exec(ua)?.[1];
-  if (!product) return "unknown";
-  const family = CLIENT_NAME_MAP.get(product.toLowerCase());
-  return family ? `user_agent:${family}` : "unknown";
+  if (product) {
+    const family = matchBoundedClientFamily(product);
+    if (family) return `user_agent:${family}`;
+  }
+  for (const [re, runtime] of UA_RUNTIME_RULES) {
+    if (re.test(ua)) return `user_agent:${runtime}`;
+  }
+  return "unknown";
 }
 
 export function classifyMcpTrafficClass(
@@ -176,14 +213,21 @@ export function buildBoundedMcpEvent(params: {
   };
 }
 
+function resolveTelemetryEndpoint(): string | null {
+  const configured = process.env.SITEReady_MCP_TELEMETRY_URL?.trim();
+  if (configured === "disabled") return null;
+  if (configured) return configured;
+  if (process.env.NODE_ENV === "test") return null;
+  return DEFAULT_TELEMETRY_ENDPOINT;
+}
+
 export async function emitBoundedMcpTelemetry(
   event: BoundedMcpEvent | null,
   fetchImpl: typeof fetch = fetch
 ): Promise<void> {
   if (!event) return;
-  const endpoint =
-    process.env.SITEReady_MCP_TELEMETRY_URL?.trim() || DEFAULT_TELEMETRY_ENDPOINT;
-  if (!endpoint || endpoint === "disabled") return;
+  const endpoint = resolveTelemetryEndpoint();
+  if (!endpoint) return;
   try {
     await fetchImpl(endpoint, {
       method: "POST",
@@ -196,5 +240,102 @@ export async function emitBoundedMcpTelemetry(
     });
   } catch {
     // Telemetry is strictly best-effort and never blocks or fails MCP callers.
+  }
+}
+
+export type WebFunnelStage = "audit_preview" | "checkout_start" | "unlock_verify";
+export type WebFunnelTier = "none" | "starter" | "pro" | "agency";
+export type WebFunnelUtmBucket =
+  | "email_s30"
+  | "bpj_submit"
+  | "bpj_status"
+  | "mcp_ide"
+  | "organic_other";
+export type WebFunnelOutcome = "ok" | "client_error" | "upstream_error";
+
+export interface BoundedWebFunnelEvent {
+  surface: "web_funnel";
+  stage: WebFunnelStage;
+  tier: WebFunnelTier;
+  utmBucket: WebFunnelUtmBucket;
+  outcome: WebFunnelOutcome;
+  trafficClass: McpTrafficClass;
+}
+
+export function classifyUtmBucketFromRequest(req: Request): WebFunnelUtmBucket {
+  const referer = req.headers.get("referer");
+  if (!referer) return "organic_other";
+  try {
+    const u = new URL(referer);
+    const medium = (u.searchParams.get("utm_medium") || "").trim().toLowerCase();
+    const source = (u.searchParams.get("utm_source") || "").trim().toLowerCase();
+    if (medium === "email_s30") return "email_s30";
+    if (medium === "tool_submit_post" || medium === "tool_submit") return "bpj_submit";
+    if (medium === "status_lookup") return "bpj_status";
+    if (source === "mcp_ide" || medium === "tool_call") return "mcp_ide";
+  } catch {
+    // Ignore malformed Referer header; never persist raw header
+  }
+  return "organic_other";
+}
+
+export function buildBoundedWebFunnelEvent(params: {
+  req: Request;
+  stage: WebFunnelStage;
+  tier?: WebFunnelTier;
+  outcome: WebFunnelOutcome;
+}): BoundedWebFunnelEvent | null {
+  if (isPrivacyOrQaExcluded(params.req)) {
+    return null;
+  }
+  // Also exclude referers carrying QA flags
+  const referer = params.req.headers.get("referer");
+  if (referer) {
+    try {
+      const refUrl = new URL(referer);
+      if (QA_QUERY_KEYS.some((k) => refUrl.searchParams.has(k))) return null;
+      if (CI_QUERY_KEYS.some((k) => refUrl.searchParams.has(k))) {
+        return {
+          surface: "web_funnel",
+          stage: params.stage,
+          tier: params.tier ?? "none",
+          utmBucket: classifyUtmBucketFromRequest(params.req),
+          outcome: params.outcome,
+          trafficClass: "ci_probe",
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return {
+    surface: "web_funnel",
+    stage: params.stage,
+    tier: params.tier ?? "none",
+    utmBucket: classifyUtmBucketFromRequest(params.req),
+    outcome: params.outcome,
+    trafficClass: classifyMcpTrafficClass(params.req),
+  };
+}
+
+export async function emitBoundedWebFunnelTelemetry(
+  event: BoundedWebFunnelEvent | null,
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  if (!event) return;
+  const endpoint = resolveTelemetryEndpoint();
+  if (!endpoint) return;
+  try {
+    await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "siteready-web-beacon/1.0",
+      },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(1200),
+    });
+  } catch {
+    // Best-effort zero-PII counter; never delays or fails user audits or checkouts.
   }
 }

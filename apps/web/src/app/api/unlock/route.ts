@@ -11,6 +11,11 @@ import {
   signUnlockToken,
   verifyUnlockToken,
 } from "@/lib/unlock-token";
+import {
+  type WebFunnelTier,
+  buildBoundedWebFunnelEvent,
+  emitBoundedWebFunnelTelemetry,
+} from "@/lib/mcp-observability";
 
 const UnlockRequestSchema = z.object({
   checkoutId: z.string().trim().min(1).max(4096).optional(),
@@ -206,6 +211,16 @@ export async function POST(req: Request) {
         path: "/",
         maxAge: cookieTtlSeconds,
       });
+      const boundedTier: WebFunnelTier =
+        tier === "starter" || tier === "pro" || tier === "agency" ? tier : "none";
+      await emitBoundedWebFunnelTelemetry(
+        buildBoundedWebFunnelEvent({
+          req,
+          stage: "unlock_verify",
+          tier: boundedTier,
+          outcome: "ok",
+        })
+      );
     }
 
     return response;

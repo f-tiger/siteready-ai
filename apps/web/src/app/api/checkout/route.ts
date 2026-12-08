@@ -3,6 +3,10 @@ import { z } from "zod";
 import { UrlGuardError, validateOutboundUrl } from "@siteready/core-audit";
 import { CreemApiError, createCreemCheckout, getCreemMode } from "@/lib/creem";
 import { PLAN_TIERS, getPlan, getProductIdForTier } from "@/lib/pricing";
+import {
+  buildBoundedWebFunnelEvent,
+  emitBoundedWebFunnelTelemetry,
+} from "@/lib/mcp-observability";
 
 const CheckoutRequestSchema = z.object({
   tier: z.enum(PLAN_TIERS as unknown as [string, ...string[]]).default("starter"),
@@ -17,8 +21,8 @@ const CheckoutRequestSchema = z.object({
 
 /**
  * POST /api/checkout — creates a Creem checkout for one of the three plans.
- * - starter ($19): `url` required; success → /report (single-site unlock)
- * - pro ($49) / agency ($149): `url` optional; success → /report when a URL is
+ * - starter ($9.90): `url` required; success → /report (single-site unlock)
+ * - pro ($29) / agency ($99): `url` optional; success → /report when a URL is
  *   supplied (first domain unlocked immediately), otherwise → /unlock.
  */
 export async function POST(req: Request) {
@@ -78,11 +82,23 @@ export async function POST(req: Request) {
     });
 
     if (!checkout.checkout_url) {
+      await emitBoundedWebFunnelTelemetry(
+        buildBoundedWebFunnelEvent({
+          req,
+          stage: "checkout_start",
+          tier,
+          outcome: "upstream_error",
+        })
+      );
       return NextResponse.json(
         { error: "Creem API did not return a checkout_url." },
         { status: 502 }
       );
     }
+
+    await emitBoundedWebFunnelTelemetry(
+      buildBoundedWebFunnelEvent({ req, stage: "checkout_start", tier, outcome: "ok" })
+    );
 
     return NextResponse.json(
       {
@@ -95,6 +111,14 @@ export async function POST(req: Request) {
     );
   } catch (err) {
     const status = err instanceof CreemApiError && err.status === 400 ? 400 : 502;
+    await emitBoundedWebFunnelTelemetry(
+      buildBoundedWebFunnelEvent({
+        req,
+        stage: "checkout_start",
+        tier,
+        outcome: status === 400 ? "client_error" : "upstream_error",
+      })
+    );
     return NextResponse.json(
       {
         error:
