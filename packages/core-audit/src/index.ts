@@ -8,6 +8,7 @@ export * from "./types.js";
 export * from "./url-guard.js";
 export * from "./llms-generator.js";
 export * from "./wcag-auditor.js";
+export * from "./accessibility-statement.js";
 
 /**
  * Runs a complete stateless site audit:

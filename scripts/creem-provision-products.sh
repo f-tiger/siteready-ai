@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotently provisions the SiteReady AI Pro ($49) and Agency ($149) one-time
+# Idempotently provisions the SiteReady AI Pro ($29) and Agency ($99) one-time
 # Creem products with license-key features (5 / 25 activations, never expire).
 # Upserts by external_id, so re-running never creates duplicates.
 #
@@ -38,7 +38,7 @@ upsert() {
                error: (.error // .message // null)}'
 }
 
-upsert "siteready-pro" "SiteReady AI Pro License" 4900 5 \
+upsert "siteready-pro" "SiteReady AI Pro License" 2900 5 \
   "One-time Pro license: full llms.txt v2.1 + automated WCAG 2.2 AA DOM reports for up to 5 domains, unlimited re-scans of activated domains. Automated checks cover ~35% of machine-testable WCAG 2.2 AA rules; not legal advice. 7-day refund."
-upsert "siteready-agency" "SiteReady AI Agency License" 14900 25 \
+upsert "siteready-agency" "SiteReady AI Agency License" 9900 25 \
   "One-time Agency license: full llms.txt v2.1 + automated WCAG 2.2 AA DOM reports for up to 25 client domains, unlimited re-scans of activated domains. Automated checks cover ~35% of machine-testable WCAG 2.2 AA rules; not legal advice. 7-day refund."

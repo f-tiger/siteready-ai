@@ -22,7 +22,7 @@ describe("POST /api/checkout (3-tier Creem checkout)", () => {
     ).toBe(400);
   });
 
-  it("requires a URL for the $19 Starter tier", async () => {
+  it("requires a URL for the $9.90 Starter tier", async () => {
     const res = await POST(jsonRequest("/api/checkout", { tier: "starter" }));
     expect(res.status).toBe(400);
     expect((await res.json()).error).toMatch(/URL is required/);

@@ -168,7 +168,7 @@ export default function HomePage() {
           </div>
         </section>
 
-        {/* Free Preview + $19 / $49 / $149 Plans */}
+        {/* Free Preview + $9.90 / $29 / $99 Plans */}
         <section id="pricing" className="space-y-8 scroll-mt-20" aria-labelledby="pricing-heading">
           <div className="text-center space-y-2 max-w-2xl mx-auto">
             <h2 id="pricing-heading" className="text-2xl sm:text-3xl font-bold text-white">

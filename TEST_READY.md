@@ -53,7 +53,7 @@ pnpm license-check
 
 ## 4. M2 Verification
 
-Scope: stateless Creem commerce loop in `apps/web` — `/api/checkout`, `/api/unlock`, `/api/unlock/license`, `/api/webhooks/creem` (mandatory HMAC-SHA256 via `creem-signature` + `CREEM_WEBHOOK_SECRET`), non-production mock mode (`CREEM_MOCK_MODE=true` **and** `CREEM_TEST_MODE=true` **and** `NODE_ENV!=production`), MoR pages `/terms` + `/privacy`, $19 / $49 / $149 pricing (`/` `#pricing` + `/pricing`), license unlock page `/unlock`.
+Scope: stateless Creem commerce loop in `apps/web` — `/api/checkout`, `/api/unlock`, `/api/unlock/license`, `/api/webhooks/creem` (mandatory HMAC-SHA256 via `creem-signature` + `CREEM_WEBHOOK_SECRET`), non-production mock mode (`CREEM_MOCK_MODE=true` **and** `CREEM_TEST_MODE=true` **and** `NODE_ENV!=production`), MoR pages `/terms` + `/privacy`, $9.90 / $29 / $99 pricing (`/` `#pricing` + `/pricing`), license unlock page `/unlock`.
 
 ### 4.1 Unit tests (`pnpm test`, measured)
 
@@ -94,13 +94,13 @@ Scope: stateless Creem commerce loop in `apps/web` — `/api/checkout`, `/api/un
 
 ### 4.5 Creem test-mode provisioning & live check (2026-12-04)
 
-- `scripts/creem-provision-products.sh` (idempotent upsert by `external_id`) created on `test-api.creem.io`: Pro `prod_55ZOqytQ29FggJWY4mtXsN` ($49, one-time, license key 5 activations, no expiry) and Agency `prod_6RqILZD7m7UiCBhvrWay0O` ($149, one-time, 25 activations, no expiry). Re-run answered `unchanged`. IDs wired into `wrangler.jsonc` vars + `.env.example`.
+- `scripts/creem-provision-products.sh` (idempotent upsert by `external_id`) provisions Pro ($29, one-time, license key 5 activations, no expiry) and Agency ($99, one-time, 25 activations, no expiry). Re-run answered `unchanged`. IDs wired into `wrangler.jsonc` vars + `.env.example`.
 - Live (non-mock) `next dev` against the real test API: `/api/checkout` pro / agency / starter → HTTP 200 `mode:"test"` with real `ch_…` ids; SSRF `169.254.169.254` → 400; unknown license key → real Creem 404 mapped to 404; unlocking a pending checkout → 402.
 - Not automated: completing a hosted test-card payment (requires the Creem checkout UI). Live-mode products must be provisioned separately before `CREEM_TEST_MODE=false`.
 
 ## 5. CI Gate & Conversion Hooks (2026-12-04)
 
 - **CI**: `.github/workflows/ci.yml` now runs `pnpm test:e2e` (step "Run E2E checkout & unlock gate", 10-min timeout) after typecheck. It needs no repository secrets: `tests/e2e/global-setup.ts` injects sentinel credentials and Creem mock mode.
-- **Conversion hooks**: `apps/web/src/lib/analytics.ts` → `trackConversion()`. Events: `scan_submit`, `scan_preview_ready` (AuditScannerWidget), `begin_checkout` with $19 / $49 / $149 tier params (PricingPlans + PreviewResultView), `unlock_complete` (`/report` for a fresh `checkout_id`, deduped; `/unlock` after a successful license unlock). It is a no-op without `window.gtag`, skips `navigator.webdriver`, sends only allow-listed primitives (no URLs, domains, keys or checkout IDs), and never throws. No gtag.js is loaded, so the /privacy statement "no cross-site analytics cookies" stays accurate.
+- **Conversion hooks**: `apps/web/src/lib/analytics.ts` → `trackConversion()`. Events: `scan_submit`, `scan_preview_ready` (AuditScannerWidget), `begin_checkout` with $9.90 / $29 / $99 tier params (PricingPlans + PreviewResultView), `unlock_complete` (`/report` for a fresh `checkout_id`, deduped; `/unlock` after a successful license unlock). It is a no-op without `window.gtag`, skips `navigator.webdriver`, sends only allow-listed primitives (no URLs, domains, keys or checkout IDs), and never throws.
 - **Measured gate** (`pnpm typecheck && pnpm test && pnpm test:e2e`): typecheck Done ×3; unit **91 / 91** (core-audit 16, mcp-server 3, web 72 across 10 files, incl. new `analytics.test.ts` 7); E2E **13 / 13**.
 - **Pre-commit secret scan**: 0 `.env`/`.dev.vars` files staged (only `.env.example`); the real VM values of `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET` and `CREEM_WEBHOOK_SECRET_V2` were found in 0 files; 0 `creem_live_`/`creem_test_`/`whsec_` key-shaped literals.

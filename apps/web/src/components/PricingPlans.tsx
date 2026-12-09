@@ -7,7 +7,7 @@ import { planConversionParams, trackConversion } from "@/lib/analytics";
 import { extractUtmParams, normalizeClientScanUrl, type UtmParams } from "@/lib/deep-link";
 
 /**
- * Three-tier ($19 / $49 / $149) Creem checkout grid.
+ * Three-tier ($9.90 / $29 / $99) Creem checkout grid.
  * Starter requires a URL (single-site unlock); Pro / Agency can buy first and
  * activate domains later with their license key.
  */

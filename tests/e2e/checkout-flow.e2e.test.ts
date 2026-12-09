@@ -72,7 +72,7 @@ describe("E2E: public pages, pricing & MoR compliance", () => {
   });
 });
 
-describe("E2E: $19 Starter checkout → unlock (mock Creem, real audit)", () => {
+describe("E2E: $9.90 Starter checkout → unlock (mock Creem, real audit)", () => {
   it("rejects SSRF targets at checkout", async () => {
     for (const url of ["http://127.0.0.1:3123/", "http://localhost/", "http://169.254.169.254/latest/meta-data"]) {
       const { res } = await post("/api/checkout", { tier: "starter", url });
@@ -113,7 +113,7 @@ describe("E2E: $19 Starter checkout → unlock (mock Creem, real audit)", () => 
   });
 });
 
-describe("E2E: $49 Pro license purchase → /unlock/license", () => {
+describe("E2E: $29 Pro license purchase → /unlock/license", () => {
   it("buys Pro without a URL, receives the license key, activates a domain, then re-validates via cookie", async () => {
     const { data: checkout } = await post("/api/checkout", { tier: "pro" });
     expect(checkout.checkoutUrl).toMatch(new RegExp(`^${E2E_BASE_URL}/unlock\\?checkout_id=mock_ch_`));

@@ -12,9 +12,11 @@ import {
   FileCode2,
   Lock,
   Share2,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import type { TruncatedAuditPreview } from "@/lib/preview";
+import { buildLockedStatementSummary } from "@/lib/accessibility-statement";
 import { buildBadgeEmbedSnippets, buildViralShareLinks } from "@/lib/badge";
 import { DEFAULT_SITE_ORIGIN } from "@/lib/site-config";
 import { appendUtmParams, extractUtmParams, type UtmParams } from "@/lib/deep-link";
@@ -102,6 +104,7 @@ export function PreviewResultView({
 
   const totalFindings =
     preview.wcagPreview.issueCounts.errors + preview.wcagPreview.issueCounts.warnings;
+  const statementSummary = buildLockedStatementSummary(preview);
   const pricingHref = appendUtmParams(
     `/pricing?url=${encodeURIComponent(preview.url)}${promoCode ? `&promo=${encodeURIComponent(promoCode)}` : ""}`,
     localUtm
@@ -151,8 +154,8 @@ export function PreviewResultView({
             <ul className="text-xs text-slate-200 space-y-1">
               <li>✓ Complete production-ready llms.txt (v2.1)</li>
               <li>✓ All {totalFindings} DOM findings + exact code snippets</li>
+              <li>✓ DE/EN BFSG § 14 &amp; EAA Statement (.html + .md)</li>
               <li>✓ Ready-to-paste Cursor / Claude Code fix prompt</li>
-              <li>✓ Exportable Markdown &amp; JSON reports</li>
             </ul>
           </div>
           <div className="mt-4 space-y-1.5">
@@ -242,6 +245,69 @@ export function PreviewResultView({
               AI auto-fix prompt available in the unlocked Fix-Pack.
             </p>
           )}
+        </div>
+      </div>
+
+      {/* Statutory EU EAA / German BFSG § 14 Bilingual Accessibility Statement Locked Preview */}
+      <div className="p-6 rounded-2xl bg-indigo-950/30 border border-indigo-500/30 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" aria-hidden="true" />
+              EU EAA &amp; German BFSG § 14 Bilingual Accessibility Statement (EN 301 549 v4.1.1)
+            </h2>
+            <p className="text-xs text-slate-300">
+              Protect against German <strong>BFSG § 14</strong> missing-statement compliance risk:
+              unlock to instantly download ready-to-publish{" "}
+              <strong>Deutsch (Barrierefreiheitserklärung)</strong> &amp;{" "}
+              <strong>English (EAA Statement)</strong> standalone <code>.html</code> and{" "}
+              <code>.md</code> pages pre-filled with {statementSummary.domain}&apos;s live DOM audit
+              results, ~35% methodology scope disclosure, and MLBF Magdeburg enforcement details.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleUnlockCheckout}
+            disabled={checkoutLoading}
+            className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer"
+          >
+            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            {checkoutLoading
+              ? "Redirecting..."
+              : `Unlock DE/EN HTML & Markdown (${PRICE_LABEL})`}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-indigo-300">
+                Deutsch · barrierefreiheitserklaerung.html / .md
+              </span>
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                Locked Preview
+              </span>
+            </div>
+            <pre className="text-[11px] text-slate-300 whitespace-pre-wrap font-mono leading-relaxed">
+              {statementSummary.deSnippet}
+            </pre>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-emerald-300">
+                English · accessibility-statement.html / .md
+              </span>
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                Locked Preview
+              </span>
+            </div>
+            <pre className="text-[11px] text-slate-300 whitespace-pre-wrap font-mono leading-relaxed">
+              {statementSummary.enSnippet}
+            </pre>
+          </div>
         </div>
       </div>
 

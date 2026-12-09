@@ -66,7 +66,7 @@ function licenseErrorResponse(err: unknown) {
 }
 
 /**
- * POST /api/unlock/license — Pro ($49) / Agency ($149) stateless unlock.
+ * POST /api/unlock/license — Pro ($29) / Agency ($99) stateless unlock.
  *
  * - New domain   → Creem `POST /v1/licenses/activate` (instance_name = domain).
  * - Known domain → Creem `POST /v1/licenses/validate` with the stored instance ID.

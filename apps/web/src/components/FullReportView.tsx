@@ -9,9 +9,11 @@ import {
   Copy,
   Download,
   FileCode2,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import type { SiteAuditReport } from "@siteready/core-audit";
+import { generateAccessibilityStatements } from "@/lib/accessibility-statement";
 import { buildAiFixPrompt } from "@/lib/fix-prompt";
 import { buildBadgeEmbedSnippets } from "@/lib/badge";
 import { BuilderToolkitStrip } from "./BuilderToolkitStrip";
@@ -74,6 +76,8 @@ function buildMarkdownReport(report: SiteAuditReport): string {
 /** Full unlocked Fix-Pack view shared by /report (checkout) and /unlock (license). */
 export function FullReportView({ report }: { report: SiteAuditReport }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [statementLang, setStatementLang] = useState<"de" | "en">("de");
+  const [statementFormat, setStatementFormat] = useState<"markdown" | "html">("markdown");
 
   async function copyToClipboard(key: string, value: string) {
     try {
@@ -87,6 +91,8 @@ export function FullReportView({ report }: { report: SiteAuditReport }) {
 
   const aiFixPrompt = buildAiFixPrompt(report);
   const badge = buildBadgeEmbedSnippets(report.url);
+  const statements = generateAccessibilityStatements(report);
+  const activeStatement = statements[statementLang];
 
   return (
     <>
@@ -246,6 +252,143 @@ export function FullReportView({ report }: { report: SiteAuditReport }) {
           ))}
         </ul>
       )}
+    </section>
+
+    {/* Statutory EU EAA & German BFSG § 14 Bilingual Accessibility Statement */}
+    <section className="p-6 rounded-2xl bg-slate-900/70 border border-indigo-500/35 space-y-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-emerald-400" aria-hidden="true" />
+            EU EAA &amp; German BFSG § 14 Accessibility Statement (EN 301 549 v4.1.1)
+          </h2>
+          <p className="text-xs text-slate-300 mt-1">
+            Ready-to-publish statutory statements for <code>{statements.domain}</code> with honest
+            ~35% automated DOM coverage disclosure, contact placeholders, and MLBF Magdeburg
+            market-surveillance details.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStatementLang("de")}
+            aria-pressed={statementLang === "de"}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
+              statementLang === "de"
+                ? "bg-indigo-500 text-white"
+                : "bg-slate-800 hover:bg-slate-700 text-slate-200"
+            }`}
+          >
+            Deutsch · BFSG § 14
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatementLang("en")}
+            aria-pressed={statementLang === "en"}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition ${
+              statementLang === "en"
+                ? "bg-indigo-500 text-white"
+                : "bg-slate-800 hover:bg-slate-700 text-slate-200"
+            }`}
+          >
+            English · EU EAA
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setStatementFormat("markdown")}
+            className={`px-2.5 py-1 rounded-md cursor-pointer ${
+              statementFormat === "markdown"
+                ? "bg-slate-800 text-white font-medium"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Preview Markdown (.md)
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatementFormat("html")}
+            className={`px-2.5 py-1 rounded-md cursor-pointer ${
+              statementFormat === "html"
+                ? "bg-slate-800 text-white font-medium"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Preview Standalone HTML (.html)
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              copyToClipboard(`stmt-html-${statementLang}`, activeStatement.html)
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium cursor-pointer"
+          >
+            {copiedKey === `stmt-html-${statementLang}` ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {copiedKey === `stmt-html-${statementLang}` ? "Copied HTML!" : "Copy HTML"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              copyToClipboard(`stmt-md-${statementLang}`, activeStatement.markdown)
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium cursor-pointer"
+          >
+            {copiedKey === `stmt-md-${statementLang}` ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {copiedKey === `stmt-md-${statementLang}` ? "Copied Markdown!" : "Copy Markdown"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              triggerDownload(
+                activeStatement.filenameHtml,
+                activeStatement.html,
+                "text/html;charset=utf-8"
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Download {activeStatement.filenameHtml}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              triggerDownload(
+                activeStatement.filenameMarkdown,
+                activeStatement.markdown,
+                "text/markdown;charset=utf-8"
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Download {activeStatement.filenameMarkdown}
+          </button>
+        </div>
+      </div>
+
+      <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 overflow-x-auto whitespace-pre-wrap font-mono max-h-96 overflow-y-auto">
+        {statementFormat === "html" ? activeStatement.html : activeStatement.markdown}
+      </pre>
     </section>
 
     {badge && (
