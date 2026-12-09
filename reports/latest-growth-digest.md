@@ -1,6 +1,6 @@
 # SiteReady AI — Autonomous Growth & Live Web Benchmark Digest
 
-- **Generated At**: 2026-12-08T03:00:49.653Z
+- **Generated At**: 2026-12-09T00:08:58.655Z
 - **Live Product**: https://siteready.agiscorecard.com
 - **Public Benchmark Index**: https://siteready.agiscorecard.com/benchmarks
 - **RSS Syndication Feed**: https://siteready.agiscorecard.com/feed.xml
@@ -21,7 +21,7 @@
 | `developer.mozilla.org` | 5/6 | 1 | 0 | 111 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/developer.mozilla.org) |
 | `nodejs.org` | 5/6 | 7 | 0 | 11 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/nodejs.org) |
 | `www.python.org` | 6/6 | 0 | 6 | 63 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.python.org) |
-| `astro.build` | 6/6 | 0 | 0 | 53 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/astro.build) |
+| `astro.build` | 6/6 | 0 | 0 | 54 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/astro.build) |
 | `vite.dev` | 4/6 | 4 | 0 | 7 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/vite.dev) |
 | `react.dev` | 4/6 | 6 | 1 | 21 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/react.dev) |
 | `svelte.dev` | 6/6 | 0 | 1 | 11 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/svelte.dev) |
