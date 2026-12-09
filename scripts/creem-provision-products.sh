@@ -21,7 +21,8 @@ upsert() {
         --argjson limit "$limit" --arg desc "$desc" --arg success "$SITE/unlock" '{
     external_id: $ext, name: $name, description: $desc,
     price: $price, currency: "USD", billing_type: "onetime",
-    tax_mode: "exclusive", tax_category: "digital-goods-service",
+    tax_mode: "inclusive", tax_category: "digital-goods-service",
+    abandoned_cart_recovery_enabled: true,
     default_success_url: $success,
     metadata: { tier: ($ext | sub("^siteready-"; "")) },
     features: [{
