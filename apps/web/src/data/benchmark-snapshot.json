@@ -1,15 +1,30 @@
 {
-  "generatedAt": "2026-12-09T00:08:58.655Z",
+  "generatedAt": "2026-12-09T12:53:21.243Z",
   "siteOrigin": "https://siteready.agiscorecard.com",
   "disclaimer": "Disclaimer: Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.",
   "summary": {
-    "totalAudited": 11,
-    "perfectWcagCount": 3,
-    "nativeLlmsTxtCount": 5,
+    "totalAudited": 12,
+    "perfectWcagCount": 4,
+    "nativeLlmsTxtCount": 6,
     "totalErrors": 24,
     "totalWarnings": 9
   },
   "entries": [
+    {
+      "domain": "siteready.agiscorecard.com",
+      "url": "https://siteready.agiscorecard.com/",
+      "origin": "https://siteready.agiscorecard.com",
+      "title": "SiteReady AI — Stateless llms.txt v2.1 Generator & WCAG 2.2 AA Auditor",
+      "passedChecks": 6,
+      "totalChecks": 6,
+      "errors": 0,
+      "warnings": 0,
+      "verifiedLinks": 16,
+      "sectionsCount": 3,
+      "hasNativeLlmsTxt": true,
+      "hasDeprecatedOptional": false,
+      "auditedAt": "2026-12-09T12:53:18.860Z"
+    },
     {
       "domain": "example.com",
       "url": "https://example.com/",
@@ -23,7 +38,7 @@
       "sectionsCount": 0,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:56.707Z"
+      "auditedAt": "2026-12-09T12:53:18.988Z"
     },
     {
       "domain": "www.iana.org",
@@ -38,7 +53,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:56.758Z"
+      "auditedAt": "2026-12-09T12:53:19.061Z"
     },
     {
       "domain": "www.w3.org",
@@ -53,7 +68,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:57.007Z"
+      "auditedAt": "2026-12-09T12:53:19.329Z"
     },
     {
       "domain": "developer.mozilla.org",
@@ -68,7 +83,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:57.165Z"
+      "auditedAt": "2026-12-09T12:53:19.449Z"
     },
     {
       "domain": "nodejs.org",
@@ -83,7 +98,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:57.507Z"
+      "auditedAt": "2026-12-09T12:53:19.857Z"
     },
     {
       "domain": "www.python.org",
@@ -98,7 +113,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:57.618Z"
+      "auditedAt": "2026-12-09T12:53:19.940Z"
     },
     {
       "domain": "astro.build",
@@ -113,7 +128,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:57.904Z"
+      "auditedAt": "2026-12-09T12:53:20.168Z"
     },
     {
       "domain": "vite.dev",
@@ -128,7 +143,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:58.043Z"
+      "auditedAt": "2026-12-09T12:53:20.333Z"
     },
     {
       "domain": "react.dev",
@@ -143,7 +158,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:58.148Z"
+      "auditedAt": "2026-12-09T12:53:20.642Z"
     },
     {
       "domain": "svelte.dev",
@@ -158,7 +173,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-09T00:08:58.331Z"
+      "auditedAt": "2026-12-09T12:53:20.859Z"
     },
     {
       "domain": "hono.dev",
@@ -173,7 +188,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": true,
-      "auditedAt": "2026-12-09T00:08:58.496Z"
+      "auditedAt": "2026-12-09T12:53:21.083Z"
     }
   ]
 }
