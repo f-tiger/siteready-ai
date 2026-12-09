@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./accessibility-statement": {
+      "types": "./dist/accessibility-statement.d.ts",
+      "import": "./dist/accessibility-statement.js"
     }
   },
   "scripts": {

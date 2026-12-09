@@ -2,7 +2,7 @@ import {
   generateAccessibilityStatements,
   type AccessibilityStatementDoc,
   type BilingualAccessibilityStatements,
-} from "@siteready/core-audit";
+} from "@siteready/core-audit/accessibility-statement";
 import type { TruncatedAuditPreview } from "./preview";
 
 export {
