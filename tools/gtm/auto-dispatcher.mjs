@@ -1,0 +1,1245 @@
+#!/usr/bin/env node
+/**
+ * SiteReady AI — Self-Throttling Jitter Dispatcher & Automated Lifecycle Drip Scheduler
+ * (`tools/gtm/auto-dispatcher.mjs`)
+ *
+ * Governance & Anti-Spam Boundaries (`AGENTS.md` & `GEMINI.md`):
+ * 1. Zero Unsolicited Emails in `--dry-run` or Missing API Key:
+ *    Whenever `--dry-run` is passed, `options.dryRun === true`, or `RESEND_API_KEY` is
+ *    empty/unset, ZERO network requests are sent to `https://api.resend.com/emails`.
+ *    Deterministic `dryrun_msg_<queue_id>` IDs are recorded instead.
+ * 2. Primary Domain Protection:
+ *    Hard-aborts non-zero whenever `OUTREACH_FROM_EMAIL` uses `agiscorecard.com` or any
+ *    `*.agiscorecard.com` subdomain (even in `--dry-run`).
+ * 3. Negative ICP & UWG § 7 Enforcement:
+ *    Re-verifies every queued job right before dispatch against `checkEnterpriseDenylistSync`,
+ *    `DE_EU` cold-email prohibition, `gtm_suppressions`, and live `PAID_79` / `PAID_ANNUAL`
+ *    payment status (`SKIPPED_ALREADY_PAID`).
+ * 4. RFC 8058 One-Click Unsubscribe:
+ *    Attaches canonical HMAC-SHA256 signed `List-Unsubscribe` & `List-Unsubscribe-Post`
+ *    headers matching `/api/public/unsubscribe`.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkEnterpriseDenylistSync } from "../siteready-lead-radar/qualify-smb-target.mjs";
+
+export const DEFAULT_PROD_BASE_URL = "https://siteready.agiscorecard.com";
+export const DEFAULT_DRY_RUN_FROM_EMAIL = "audit@mail.siteready-eu.com";
+export const DEFAULT_GTM_UNSUB_HMAC_SECRET = "siteready-gtm-unsub-local-hmac-secret";
+export const FORBIDDEN_SENDER_ROOT = "agiscorecard.com";
+export const DISPATCHER_PROBE_USER_AGENT =
+  "FleetAnalyticsProbe/1.0 SiteReadyAI-AutoDispatcher/1.0";
+
+export const GTM_DRIP_STEP_TYPES = Object.freeze([
+  "INITIAL_CNY_AUDIT",
+  "WARM_NUDGE_DELAYED",
+  "TRANSIT_UPGRADE_D3",
+  "TRANSIT_UPGRADE_D14",
+  "TRANSIT_UPGRADE_D25",
+]);
+
+const PRESALE_STEPS = new Set(["INITIAL_CNY_AUDIT", "WARM_NUDGE_DELAYED"]);
+const SIMPLE_EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+const DOMAIN_SLUG_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const LIVE_AUDIT_OUT_OF_SCOPE_RE =
+  /Enterprise Out-of-Scope|Ungültige Domain-Kennung|Zero Enterprise Scan Executed/i;
+const HTML_TAG_RE = /<\/?[a-z][a-z0-9-]*(\s[^>]*)?>/i;
+const MARKDOWN_LINK_RE = /\[[^\]]+\]\(\s*https?:\/\//i;
+const URL_GLOBAL_RE = /https?:\/\/[^\s<>"')]+/gi;
+
+export function normalizeDomainSlug(raw) {
+  if (typeof raw !== "string") return null;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const cleaned = decoded
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "")
+    .replace(/\.+$/, "");
+
+  if (!cleaned || cleaned.length > 253) return null;
+  if (!DOMAIN_SLUG_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+/**
+ * Validates `OUTREACH_FROM_EMAIL` (plain email or `"Display Name <email@domain>"`),
+ * rejecting empty/malformed values and `agiscorecard.com` / `*.agiscorecard.com`.
+ */
+export function assertSafeOutreachFromEmail(fromEmail) {
+  const raw = typeof fromEmail === "string" ? fromEmail.trim() : "";
+  if (!raw) {
+    throw new Error(
+      "MISSING_OUTREACH_FROM_EMAIL: OUTREACH_FROM_EMAIL must be a non-empty sender address."
+    );
+  }
+  if (/[\r\n]/.test(raw)) {
+    throw new Error("INVALID_OUTREACH_FROM_EMAIL: Newline characters are prohibited.");
+  }
+
+  let candidateEmail = raw;
+  const angleMatch = raw.match(/^([^<>]+)<\s*([^<>\s]+)\s*>$/);
+  if (angleMatch) {
+    candidateEmail = angleMatch[2].trim();
+  } else if (raw.includes("<") || raw.includes(">")) {
+    throw new Error(`INVALID_OUTREACH_FROM_EMAIL: Malformed angle-addr "${raw}".`);
+  }
+
+  if (!SIMPLE_EMAIL_RE.test(candidateEmail)) {
+    throw new Error(`INVALID_OUTREACH_FROM_EMAIL: Malformed email address "${raw}".`);
+  }
+
+  const emailLower = candidateEmail.toLowerCase();
+  const senderDomain = normalizeDomainSlug(emailLower.slice(emailLower.lastIndexOf("@") + 1));
+  if (!senderDomain) {
+    throw new Error(`INVALID_OUTREACH_FROM_EMAIL: Invalid sender domain in "${raw}".`);
+  }
+
+  if (
+    senderDomain === FORBIDDEN_SENDER_ROOT ||
+    senderDomain.endsWith(`.${FORBIDDEN_SENDER_ROOT}`)
+  ) {
+    throw new Error(
+      `FORBIDDEN_SENDER_DOMAIN: Outreach sender "${raw}" cannot use primary brand domain ${FORBIDDEN_SENDER_ROOT} or its subdomains.`
+    );
+  }
+
+  const entCheck = checkEnterpriseDenylistSync(senderDomain);
+  if (entCheck.blocked) {
+    throw new Error(
+      `FORBIDDEN_SENDER_DOMAIN: Sender domain "${senderDomain}" is excluded by Negative ICP.`
+    );
+  }
+
+  return {
+    formattedFrom: angleMatch ? `${angleMatch[1].trim()} <${emailLower}>` : emailLower,
+    email: emailLower,
+    domain: senderDomain,
+  };
+}
+
+/**
+ * Computes the 1-indexed daily warm-up quota ramp matching Track A1 (`autonomy-controller.ts`):
+ * - Days 1..4   => min(10, maxDailyCap)
+ * - Days 5..8   => min(16, maxDailyCap)
+ * - Days 9..12  => min(24, maxDailyCap)
+ * - Days 13..16 => min(32, maxDailyCap)
+ * - Day >= 17   => maxDailyCap (default 40)
+ */
+export function computeDailyWarmupQuota({ warmupStartedAt, nowIso, maxDailyCap } = {}) {
+  const parsedCap = Number.parseInt(String(maxDailyCap ?? 40), 10);
+  const cap = Number.isFinite(parsedCap) && parsedCap >= 1 ? parsedCap : 40;
+
+  const nowMs = nowIso && Number.isFinite(Date.parse(nowIso)) ? Date.parse(nowIso) : Date.now();
+  const startMs =
+    warmupStartedAt && Number.isFinite(Date.parse(warmupStartedAt))
+      ? Date.parse(warmupStartedAt)
+      : Number.NaN;
+
+  const dayNumber = Number.isFinite(startMs)
+    ? Math.max(1, Math.floor((nowMs - startMs) / 86_400_000) + 1)
+    : 1;
+
+  if (dayNumber <= 4) return Math.min(10, cap);
+  if (dayNumber <= 8) return Math.min(16, cap);
+  if (dayNumber <= 12) return Math.min(24, cap);
+  if (dayNumber <= 16) return Math.min(32, cap);
+  return cap;
+}
+
+export function resolveUnsubscribeSecret(env = {}) {
+  return (
+    String(env?.RESEND_WEBHOOK_SECRET ?? "").trim() ||
+    String(env?.GTM_ADMIN_TOKEN ?? "").trim() ||
+    String(env?.DPP_MAGIC_LINK_SECRET ?? "").trim() ||
+    DEFAULT_GTM_UNSUB_HMAC_SECRET
+  );
+}
+
+export async function hmacSha256Hex(secret, message) {
+  const enc = new TextEncoder();
+  const key = await globalThis.crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await globalThis.crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export async function buildSignedUnsubscribeUrl({ baseOrigin, domain, email, secret }) {
+  const normalizedDomain = normalizeDomainSlug(domain);
+  if (!normalizedDomain) {
+    throw new Error(`INVALID_DOMAIN: Cannot sign unsubscribe URL for "${String(domain)}".`);
+  }
+  const normalizedEmail = String(email ?? "").trim().toLowerCase();
+  const cleanOrigin = String(baseOrigin || DEFAULT_PROD_BASE_URL).replace(/\/+$/, "");
+  const payload = `gtm-unsub:v1:${normalizedDomain}:${normalizedEmail}`;
+  const sigHex = await hmacSha256Hex(secret, payload);
+  return `${cleanOrigin}/api/public/unsubscribe?domain=${encodeURIComponent(
+    normalizedDomain
+  )}&email=${encodeURIComponent(normalizedEmail)}&sig=${sigHex}`;
+}
+
+export function buildRfc8058Headers(unsubscribeUrl) {
+  return {
+    "List-Unsubscribe": `<${unsubscribeUrl}>`,
+    "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+  };
+}
+
+function getUtcDayBounds(nowIso) {
+  const d = new Date(nowIso);
+  const startMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0, 0);
+  const endMs = startMs + 86_400_000;
+  return {
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(endMs).toISOString(),
+  };
+}
+
+function resolveVerticalWeight(subVertical, autonomyState) {
+  const vertical = String(subVertical ?? "").trim().toUpperCase();
+  if (vertical === "EBIKE") {
+    return Number(autonomyState?.weight_ebike ?? 100);
+  }
+  if (vertical === "BALCONY_STORAGE") {
+    return Number(autonomyState?.weight_balcony_storage ?? 100);
+  }
+  if (vertical === "PORTABLE_POWER") {
+    return Number(autonomyState?.weight_portable_power ?? 100);
+  }
+  return 100;
+}
+
+function validatePlaintextBodySafety(job) {
+  const body = String(job.text_body ?? "");
+  if (!body.trim()) {
+    return { ok: false, reason: "empty_text_body" };
+  }
+  if (HTML_TAG_RE.test(body) || MARKDOWN_LINK_RE.test(body)) {
+    return { ok: false, reason: "html_or_markdown_detected" };
+  }
+  const urls = body.match(URL_GLOBAL_RE) ?? [];
+  if (urls.length !== 1) {
+    return { ok: false, reason: `invalid_url_count:${urls.length}` };
+  }
+  const codePointLen = Array.from(body).length;
+  if (job.step_type === "INITIAL_CNY_AUDIT" && (body.length >= 180 || codePointLen >= 180)) {
+    return { ok: false, reason: "initial_cny_audit_exceeds_180_chars" };
+  }
+  if (job.step_type === "WARM_NUDGE_DELAYED" && (body.length >= 140 || codePointLen >= 140)) {
+    return { ok: false, reason: "warm_nudge_exceeds_140_chars" };
+  }
+  return { ok: true, reason: null };
+}
+
+function shouldSkipForPaidStatus(outreachStatus, stepType) {
+  const status = String(outreachStatus ?? "").trim().toUpperCase();
+  if (status === "PAID_ANNUAL") {
+    return true;
+  }
+  if (status === "PAID_79" && PRESALE_STEPS.has(stepType)) {
+    return true;
+  }
+  return false;
+}
+
+async function verifyScorecardLive200({
+  domain,
+  prodBaseUrl,
+  scorecardFetchFn,
+  dryRun,
+  auditLiveVerifiedHint,
+}) {
+  const cleanDomain = normalizeDomainSlug(domain);
+  if (!cleanDomain) {
+    return { ok: false, status: 0, reason: "invalid_domain" };
+  }
+
+  const entCheck = checkEnterpriseDenylistSync(cleanDomain);
+  if (entCheck.blocked) {
+    return { ok: false, status: 0, reason: "enterprise_denylisted" };
+  }
+
+  const scorecardUrl = `${prodBaseUrl}/scorecard/eu-audit/${encodeURIComponent(cleanDomain)}`;
+
+  if (dryRun) {
+    if (auditLiveVerifiedHint === 0 || auditLiveVerifiedHint === false) {
+      return { ok: false, status: 404, url: scorecardUrl, reason: "dry_run_unverified_lead" };
+    }
+    return { ok: true, status: 200, url: scorecardUrl, reason: null };
+  }
+
+  if (typeof scorecardFetchFn !== "function") {
+    return { ok: false, status: 0, url: scorecardUrl, reason: "missing_scorecard_fetch" };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const res = await scorecardFetchFn(scorecardUrl, {
+      method: "GET",
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+        "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+
+    if (res.status !== 200) {
+      return {
+        ok: false,
+        status: res.status,
+        url: scorecardUrl,
+        reason: `scorecard_http_${res.status}`,
+      };
+    }
+
+    const html = typeof res.text === "function" ? await res.text() : "";
+    if (html && LIVE_AUDIT_OUT_OF_SCOPE_RE.test(html)) {
+      return {
+        ok: false,
+        status: 200,
+        url: scorecardUrl,
+        reason: "scorecard_enterprise_out_of_scope",
+      };
+    }
+
+    return { ok: true, status: 200, url: scorecardUrl, reason: null };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      url: scorecardUrl,
+      reason: err?.name === "AbortError" ? "scorecard_timeout" : "scorecard_network_error",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Deterministic in-memory fixture backend used ONLY when CLI `--dry-run` is executed
+ * standalone without a local `db` adapter or injected HTTP telemetry mock.
+ */
+function createStandaloneDryRunBackend(nowIso, prodBaseUrl) {
+  const autonomyState = {
+    singleton_id: 1,
+    system_paused: 0,
+    pause_reason: null,
+    warmup_started_at: nowIso,
+    sent_rolling_50: 2,
+    bounced_rolling_50: 0,
+    complaints_total: 0,
+    weight_ebike: 100,
+    weight_balcony_storage: 100,
+    weight_portable_power: 100,
+  };
+
+  const leads = new Map([
+    [
+      "solarbalkon-direkt.de",
+      {
+        domain: "solarbalkon-direkt.de",
+        entity_region: "CN_HK",
+        sub_vertical: "BALCONY_STORAGE",
+        outreach_status: "READY",
+        audit_live_verified: 1,
+      },
+    ],
+    [
+      "rheinvolt-ebike.de",
+      {
+        domain: "rheinvolt-ebike.de",
+        entity_region: "CN_HK",
+        sub_vertical: "EBIKE",
+        outreach_status: "READY",
+        audit_live_verified: 1,
+      },
+    ],
+  ]);
+
+  const queue = [
+    {
+      queue_id: "dryrun_q_solarbalkon_1",
+      domain: "solarbalkon-direkt.de",
+      recipient_email: "product@solarbalkon-direkt.de",
+      step_type: "INITIAL_CNY_AUDIT",
+      subject:
+        "[solarbalkon-direkt.de] SB-2560LFP 2/6春节印厂前 EU Battery QR (3处BFSG缺陷) CMYK K100 锁版",
+      text_body: `3处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR ${prodBaseUrl}/scorecard/eu-audit/solarbalkon-direkt.de?domain=solarbalkon-direkt.de&sku=SB-2560LFP&lock_mode=pre_cny`,
+      scheduled_for: nowIso,
+      status: "QUEUED",
+    },
+    {
+      queue_id: "dryrun_q_rheinvolt_1",
+      domain: "rheinvolt-ebike.de",
+      recipient_email: "b2b@rheinvolt-ebike.de",
+      step_type: "INITIAL_CNY_AUDIT",
+      subject:
+        "[rheinvolt-ebike.de] RV-540WH 2/6春节印厂前 EU Battery QR (4处BFSG缺陷) CMYK K100 锁版",
+      text_body: `RV-540WH:4处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR ${prodBaseUrl}/scorecard/eu-audit/rheinvolt-ebike.de?domain=rheinvolt-ebike.de&sku=RV-540WH&lock_mode=pre_cny`,
+      scheduled_for: nowIso,
+      status: "QUEUED",
+    },
+  ];
+
+  return {
+    mode: "dry_run_fixture",
+    async loadSnapshot() {
+      return {
+        autonomyState,
+        sentTodayCount: 0,
+        dueJobs: queue
+          .filter((q) => q.status === "QUEUED" && q.scheduled_for <= nowIso)
+          .map((q) => ({
+            ...q,
+            ...(leads.get(q.domain) ?? {}),
+          })),
+      };
+    },
+    async inspectLiveJobState(job) {
+      const lead = leads.get(job.domain) ?? null;
+      return {
+        systemPaused: Number(autonomyState.system_paused) === 1,
+        pauseReason: autonomyState.pause_reason,
+        entityRegion: lead?.entity_region ?? job.entity_region ?? "CN_HK",
+        subVertical: lead?.sub_vertical ?? job.sub_vertical ?? "EBIKE",
+        outreachStatus: lead?.outreach_status ?? job.outreach_status ?? "READY",
+        auditLiveVerified: lead?.audit_live_verified ?? 1,
+        suppressed: Boolean(job.suppressed),
+      };
+    },
+    async recordOutcome({ job, outcome, providerMsgId, sentAt }) {
+      const target = queue.find((q) => q.queue_id === job.queue_id);
+      if (target) {
+        target.status = outcome;
+        if (outcome === "SENT") {
+          target.sent_at = sentAt;
+          target.provider_msg_id = providerMsgId;
+        }
+      }
+    },
+  };
+}
+
+function createDbBackend(db, nowIso, env) {
+  return {
+    mode: "db",
+    async loadSnapshot() {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO gtm_autonomy_state (
+            singleton_id, system_paused, pause_reason, warmup_started_at,
+            sent_rolling_50, bounced_rolling_50, complaints_total,
+            weight_ebike, weight_balcony_storage, weight_portable_power, updated_at
+          ) VALUES (1, 0, NULL, ?, 0, 0, 0, 100, 100, 100, ?)`
+        )
+        .bind(env?.GTM_WARMUP_START_ISO ?? null, nowIso)
+        .run();
+
+      const autonomyState = await db
+        .prepare("SELECT * FROM gtm_autonomy_state WHERE singleton_id = 1")
+        .first();
+
+      const { startIso, endIso } = getUtcDayBounds(nowIso);
+      const sentTodayRow = await db
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM gtm_send_queue WHERE status = 'SENT' AND sent_at >= ? AND sent_at < ?"
+        )
+        .bind(startIso, endIso)
+        .first();
+
+      const dueResult = await db
+        .prepare(
+          `SELECT
+             q.queue_id,
+             q.domain,
+             q.recipient_email,
+             q.step_type,
+             q.subject,
+             q.text_body,
+             q.scheduled_for,
+             q.status,
+             l.entity_region,
+             l.sub_vertical,
+             l.outreach_status,
+             l.audit_live_verified
+           FROM gtm_send_queue q
+           LEFT JOIN gtm_leads l ON l.domain = q.domain
+           WHERE q.status = 'QUEUED' AND q.scheduled_for <= ?
+           ORDER BY q.scheduled_for ASC, q.queue_id ASC`
+        )
+        .bind(nowIso)
+        .all();
+
+      return {
+        autonomyState: autonomyState ?? {
+          singleton_id: 1,
+          system_paused: 0,
+          pause_reason: null,
+          warmup_started_at: env?.GTM_WARMUP_START_ISO ?? null,
+          weight_ebike: 100,
+          weight_balcony_storage: 100,
+          weight_portable_power: 100,
+        },
+        sentTodayCount: Number(sentTodayRow?.cnt ?? 0),
+        dueJobs: dueResult?.results ?? [],
+      };
+    },
+
+    async inspectLiveJobState(job) {
+      const stateRow = await db
+        .prepare("SELECT system_paused, pause_reason FROM gtm_autonomy_state WHERE singleton_id = 1")
+        .first();
+
+      const leadRow = await db
+        .prepare(
+          "SELECT entity_region, sub_vertical, outreach_status, audit_live_verified FROM gtm_leads WHERE domain = ?"
+        )
+        .bind(job.domain)
+        .first();
+
+      const normalizedDomain = normalizeDomainSlug(job.domain) ?? String(job.domain).toLowerCase();
+      const normalizedEmail = String(job.recipient_email ?? "").trim().toLowerCase();
+      const emailDomain = normalizedEmail.includes("@")
+        ? normalizedEmail.slice(normalizedEmail.lastIndexOf("@") + 1)
+        : normalizedDomain;
+
+      const supRow = await db
+        .prepare(
+          "SELECT reason FROM gtm_suppressions WHERE email_or_domain IN (?, ?, ?) LIMIT 1"
+        )
+        .bind(normalizedDomain, normalizedEmail, emailDomain)
+        .first();
+
+      return {
+        systemPaused: Number(stateRow?.system_paused ?? 0) === 1,
+        pauseReason: stateRow?.pause_reason ?? null,
+        entityRegion: leadRow?.entity_region ?? job.entity_region ?? "CN_HK",
+        subVertical: leadRow?.sub_vertical ?? job.sub_vertical ?? null,
+        outreachStatus: leadRow?.outreach_status ?? job.outreach_status ?? "NEW",
+        auditLiveVerified:
+          leadRow?.audit_live_verified !== undefined
+            ? Number(leadRow.audit_live_verified)
+            : job.audit_live_verified,
+        suppressed: Boolean(job.suppressed) || Boolean(supRow),
+      };
+    },
+
+    async recordOutcome({ job, outcome, providerMsgId, sentAt }) {
+      if (outcome === "SENT") {
+        await db
+          .prepare(
+            "UPDATE gtm_send_queue SET status = 'SENT', sent_at = ?, provider_msg_id = ? WHERE queue_id = ?"
+          )
+          .bind(sentAt, providerMsgId, job.queue_id)
+          .run();
+
+        await db
+          .prepare(
+            `UPDATE gtm_autonomy_state
+             SET warmup_started_at = COALESCE(warmup_started_at, ?),
+                 sent_rolling_50 = CASE
+                   WHEN COALESCE(sent_rolling_50, 0) >= 50 THEN 50
+                   ELSE COALESCE(sent_rolling_50, 0) + 1
+                 END,
+                 updated_at = ?
+             WHERE singleton_id = 1`
+          )
+          .bind(sentAt, sentAt)
+          .run();
+
+        if (job.step_type === "INITIAL_CNY_AUDIT") {
+          await db
+            .prepare(
+              "UPDATE gtm_leads SET outreach_status = 'SENT', updated_at = ? WHERE domain = ? AND outreach_status IN ('NEW', 'READY')"
+            )
+            .bind(sentAt, job.domain)
+            .run();
+        }
+      } else {
+        await db
+          .prepare("UPDATE gtm_send_queue SET status = ? WHERE queue_id = ?")
+          .bind(outcome, job.queue_id)
+          .run();
+      }
+    },
+  };
+}
+
+function createHttpTelemetryBackend({ prodBaseUrl, gtmAdminToken, telemetryFetchFn, nowIso }) {
+  if (!gtmAdminToken) {
+    throw new Error(
+      "MISSING_GTM_ADMIN_TOKEN: GTM_ADMIN_TOKEN is required for remote HTTP telemetry dispatch."
+    );
+  }
+  if (typeof telemetryFetchFn !== "function") {
+    throw new Error("MISSING_FETCH_FN: No fetch implementation available for HTTP telemetry mode.");
+  }
+
+  let cachedSuppressions = new Set();
+  let cachedState = null;
+
+  return {
+    mode: "http",
+    async loadSnapshot() {
+      const url = `${prodBaseUrl}/api/internal/gtm-telemetry?include_queue=1&now=${encodeURIComponent(
+        nowIso
+      )}`;
+      const res = await telemetryFetchFn(url, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${gtmAdminToken}`,
+          Accept: "application/json",
+          "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`TELEMETRY_FETCH_FAILED: GET ${url} returned HTTP ${res.status}.`);
+      }
+      const payload = await res.json();
+      const autonomyState = payload.autonomy_state ??
+        payload.autonomyState ?? {
+          singleton_id: 1,
+          system_paused: 0,
+          pause_reason: null,
+          warmup_started_at: null,
+          weight_ebike: 100,
+          weight_balcony_storage: 100,
+          weight_portable_power: 100,
+        };
+      cachedState = autonomyState;
+
+      const supList = Array.isArray(payload.suppressions) ? payload.suppressions : [];
+      cachedSuppressions = new Set(
+        supList.map((item) =>
+          typeof item === "string"
+            ? item.trim().toLowerCase()
+            : String(item?.email_or_domain ?? "")
+                .trim()
+                .toLowerCase()
+        )
+      );
+
+      const rawQueue =
+        payload.due_queue ?? payload.queue ?? payload.due_jobs ?? payload.jobs ?? [];
+      const dueJobs = Array.isArray(rawQueue)
+        ? rawQueue.filter(
+            (q) =>
+              (!q.status || q.status === "QUEUED") &&
+              (!q.scheduled_for || String(q.scheduled_for) <= nowIso)
+          )
+        : [];
+
+      const sentTodayCount = Number(
+        payload.sent_today_count ??
+          payload.sentTodayCount ??
+          payload.queue_summary?.sent_today ??
+          0
+      );
+
+      return {
+        autonomyState,
+        sentTodayCount,
+        explicitDailyQuota:
+          typeof (payload.daily_quota ?? payload.dailyQuota) === "number"
+            ? Number(payload.daily_quota ?? payload.dailyQuota)
+            : null,
+        dueJobs,
+      };
+    },
+
+    async inspectLiveJobState(job) {
+      const normDomain = normalizeDomainSlug(job.domain) ?? String(job.domain).toLowerCase();
+      const normEmail = String(job.recipient_email ?? "").trim().toLowerCase();
+      const emailDomain = normEmail.includes("@")
+        ? normEmail.slice(normEmail.lastIndexOf("@") + 1)
+        : normDomain;
+      const isSup =
+        Boolean(job.suppressed) ||
+        cachedSuppressions.has(normDomain) ||
+        cachedSuppressions.has(normEmail) ||
+        cachedSuppressions.has(emailDomain);
+
+      return {
+        systemPaused: Number(cachedState?.system_paused ?? 0) === 1,
+        pauseReason: cachedState?.pause_reason ?? null,
+        entityRegion: job.entity_region ?? "CN_HK",
+        subVertical: job.sub_vertical ?? null,
+        outreachStatus: job.outreach_status ?? "READY",
+        auditLiveVerified: job.audit_live_verified ?? 1,
+        suppressed: isSup,
+      };
+    },
+
+    async recordOutcome({ job, outcome, providerMsgId, sentAt }) {
+      const url = `${prodBaseUrl}/api/internal/gtm-telemetry`;
+      const res = await telemetryFetchFn(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${gtmAdminToken}`,
+          "Content-Type": "application/json",
+          "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+        },
+        body: JSON.stringify({
+          action: "ack_dispatch",
+          queue_id: job.queue_id,
+          outcome,
+          provider_msg_id: providerMsgId ?? null,
+          sent_at: sentAt ?? null,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(
+          `TELEMETRY_ACK_FAILED: POST ${url} (queue_id=${job.queue_id}) returned HTTP ${res.status}.`
+        );
+      }
+    },
+  };
+}
+
+/**
+ * Executes a single self-throttling autonomous drip dispatch pass.
+ */
+export async function runAutoDispatcher(options = {}) {
+  const env = options.env ?? process.env ?? {};
+  const dryRun = Boolean(options.dryRun);
+  const nowIso =
+    typeof options.nowIso === "string" && options.nowIso.trim()
+      ? new Date(options.nowIso).toISOString()
+      : typeof options.now === "string" && options.now.trim()
+        ? new Date(options.now).toISOString()
+        : new Date().toISOString();
+
+  const prodBaseUrl = String(
+    options.prodBaseUrl ?? env.PROD_BASE_URL ?? env.APP_URL ?? DEFAULT_PROD_BASE_URL
+  ).replace(/\/+$/, "");
+
+  const rawFromCandidate =
+    options.fromEmail !== undefined
+      ? options.fromEmail
+      : options.outreachFromEmail !== undefined
+        ? options.outreachFromEmail
+        : env.OUTREACH_FROM_EMAIL !== undefined
+          ? env.OUTREACH_FROM_EMAIL
+          : process.env.OUTREACH_FROM_EMAIL;
+
+  let resolvedFromInput;
+  if (rawFromCandidate !== undefined && String(rawFromCandidate).trim() !== "") {
+    resolvedFromInput = String(rawFromCandidate).trim();
+  } else if (dryRun) {
+    resolvedFromInput = DEFAULT_DRY_RUN_FROM_EMAIL;
+  } else {
+    throw new Error(
+      "MISSING_OUTREACH_FROM_EMAIL: OUTREACH_FROM_EMAIL must be configured for live dispatch."
+    );
+  }
+
+  // Always validate sender (even in --dry-run!) so agiscorecard.com is unconditionally rejected
+  const validatedSender = assertSafeOutreachFromEmail(resolvedFromInput);
+
+  const resendApiKey =
+    options.resendApiKey !== undefined
+      ? String(options.resendApiKey ?? "").trim()
+      : String(env.RESEND_API_KEY ?? "").trim();
+
+  const gtmAdminToken = String(options.gtmAdminToken ?? env.GTM_ADMIN_TOKEN ?? "").trim();
+  const unsubscribeSecret =
+    String(options.unsubscribeSecret ?? "").trim() || resolveUnsubscribeSecret(env);
+
+  const randomFn = typeof options.randomFn === "function" ? options.randomFn : Math.random;
+  const sleepFn =
+    typeof options.sleepFn === "function"
+      ? options.sleepFn
+      : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const logger = typeof options.logger === "function" ? options.logger : () => {};
+
+  const useDryRunSimulation = dryRun || !resendApiKey;
+
+  if (!useDryRunSimulation && process.env.VITEST && typeof options.fetchFn !== "function") {
+    throw new Error(
+      "UNSAFE_TEST_LIVE_DISPATCH_BLOCKED: Vitest must pass a mocked fetchFn or dryRun: true."
+    );
+  }
+
+  const resendFetchFn = options.fetchFn ?? globalThis.fetch;
+  const scorecardFetchFn =
+    options.scorecardFetchFn ??
+    (dryRun ? null : typeof options.fetchFn === "function" ? options.fetchFn : globalThis.fetch);
+  const telemetryFetchFn = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+
+  let backend;
+  if (options.db) {
+    backend = createDbBackend(options.db, nowIso, env);
+  } else if (
+    options.mode === "http" ||
+    (!dryRun && Boolean(gtmAdminToken)) ||
+    (dryRun && Boolean(gtmAdminToken) && typeof (options.telemetryFetchFn ?? options.fetchFn) === "function")
+  ) {
+    backend = createHttpTelemetryBackend({
+      prodBaseUrl,
+      gtmAdminToken,
+      telemetryFetchFn,
+      nowIso,
+    });
+  } else if (dryRun) {
+    backend = createStandaloneDryRunBackend(nowIso, prodBaseUrl);
+  } else {
+    throw new Error(
+      "MISSING_DISPATCH_BACKEND: Provide either options.db or GTM_ADMIN_TOKEN for remote HTTP telemetry mode."
+    );
+  }
+
+  const snapshot = await backend.loadSnapshot();
+  const autonomyState = snapshot.autonomyState ?? {};
+
+  // Guard 1: Global pause / circuit-breaker check
+  if (Number(autonomyState.system_paused ?? 0) === 1 || autonomyState.system_paused === true) {
+    return {
+      ok: true,
+      dryRun,
+      simulatedSend: useDryRunSimulation,
+      backendMode: backend.mode,
+      fromEmail: validatedSender.formattedFrom,
+      nowIso,
+      paused: true,
+      pauseReason: autonomyState.pause_reason ?? "system_paused",
+      dailyQuota: 0,
+      sentTodayCount: snapshot.sentTodayCount ?? 0,
+      remainingQuota: 0,
+      sentCount: 0,
+      skippedAlreadyPaidCount: 0,
+      skippedUnsubCount: 0,
+      blockedNegativeIcpCount: 0,
+      blockedDeEuCount: 0,
+      blockedLive200Count: 0,
+      failedCount: 0,
+      dispatched: [],
+      skipped: [],
+    };
+  }
+
+  // Guard 2: Compute daily warm-up quota and remaining daily capacity
+  const maxDailyCap =
+    options.maxDailyCap ?? env.GTM_MAX_DAILY_CAP ?? process.env.GTM_MAX_DAILY_CAP ?? 40;
+  const computedDailyQuota =
+    typeof snapshot.explicitDailyQuota === "number"
+      ? snapshot.explicitDailyQuota
+      : computeDailyWarmupQuota({
+          warmupStartedAt: autonomyState.warmup_started_at ?? env.GTM_WARMUP_START_ISO ?? null,
+          nowIso,
+          maxDailyCap,
+        });
+
+  const sentTodayCount = Number(snapshot.sentTodayCount ?? 0);
+  const remainingQuota = Math.max(0, computedDailyQuota - sentTodayCount);
+  const explicitLimit =
+    options.limit !== undefined && options.limit !== null
+      ? Math.max(0, Number.parseInt(String(options.limit), 10) || 0)
+      : null;
+  const sendBudget =
+    explicitLimit !== null ? Math.min(remainingQuota, explicitLimit) : remainingQuota;
+
+  if (sendBudget <= 0) {
+    return {
+      ok: true,
+      dryRun,
+      simulatedSend: useDryRunSimulation,
+      backendMode: backend.mode,
+      fromEmail: validatedSender.formattedFrom,
+      nowIso,
+      paused: false,
+      pauseReason: null,
+      dailyQuota: computedDailyQuota,
+      sentTodayCount,
+      remainingQuota,
+      sentCount: 0,
+      skippedAlreadyPaidCount: 0,
+      skippedUnsubCount: 0,
+      blockedNegativeIcpCount: 0,
+      blockedDeEuCount: 0,
+      blockedLive200Count: 0,
+      failedCount: 0,
+      dispatched: [],
+      skipped: [],
+    };
+  }
+
+  // Guard 3: Sort due QUEUED jobs by sub-vertical priority weight DESC, then scheduled_for ASC
+  const sortedDueJobs = [...(snapshot.dueJobs ?? [])]
+    .map((job) => ({
+      ...job,
+      _priorityWeight: resolveVerticalWeight(job.sub_vertical, autonomyState),
+    }))
+    .sort((a, b) => {
+      if (b._priorityWeight !== a._priorityWeight) {
+        return b._priorityWeight - a._priorityWeight;
+      }
+      const schedCmp = String(a.scheduled_for ?? "").localeCompare(String(b.scheduled_for ?? ""));
+      if (schedCmp !== 0) return schedCmp;
+      return String(a.queue_id ?? "").localeCompare(String(b.queue_id ?? ""));
+    });
+
+  let sentCount = 0;
+  let skippedAlreadyPaidCount = 0;
+  let skippedUnsubCount = 0;
+  let blockedNegativeIcpCount = 0;
+  let blockedDeEuCount = 0;
+  let blockedLive200Count = 0;
+  let failedCount = 0;
+  const dispatched = [];
+  const skipped = [];
+
+  for (const job of sortedDueJobs) {
+    if (sentCount >= sendBudget) {
+      break;
+    }
+
+    // Guard 4: Re-verify live state immediately before every send
+    const live = await backend.inspectLiveJobState(job);
+    if (live.systemPaused) {
+      return {
+        ok: true,
+        dryRun,
+        simulatedSend: useDryRunSimulation,
+        backendMode: backend.mode,
+        fromEmail: validatedSender.formattedFrom,
+        nowIso,
+        paused: true,
+        pauseReason: live.pauseReason ?? "system_paused_mid_batch",
+        dailyQuota: computedDailyQuota,
+        sentTodayCount: sentTodayCount + sentCount,
+        remainingQuota: Math.max(0, remainingQuota - sentCount),
+        sentCount,
+        skippedAlreadyPaidCount,
+        skippedUnsubCount,
+        blockedNegativeIcpCount,
+        blockedDeEuCount,
+        blockedLive200Count,
+        failedCount,
+        dispatched,
+        skipped,
+      };
+    }
+
+    // 4a. Negative ICP Enterprise check
+    const domainIcp = checkEnterpriseDenylistSync(job.domain);
+    const recipientEmailStr = String(job.recipient_email ?? "").trim().toLowerCase();
+    const recipientEmailDomain = recipientEmailStr.includes("@")
+      ? recipientEmailStr.slice(recipientEmailStr.lastIndexOf("@") + 1)
+      : "";
+    const emailIcp = recipientEmailDomain
+      ? checkEnterpriseDenylistSync(recipientEmailDomain)
+      : { blocked: false };
+
+    if (domainIcp.blocked || emailIcp.blocked) {
+      blockedNegativeIcpCount += 1;
+      skippedUnsubCount += 1;
+      await backend.recordOutcome({
+        job,
+        outcome: "SKIPPED_UNSUB",
+        providerMsgId: null,
+        sentAt: null,
+      });
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "SKIPPED_UNSUB",
+        reason: "negative_icp_enterprise_blocked",
+      });
+      continue;
+    }
+
+    // 4b. German UWG § 7 DE_EU cold outreach block
+    const entityRegion = String(live.entityRegion ?? "CN_HK").trim().toUpperCase();
+    if (entityRegion === "DE_EU") {
+      blockedDeEuCount += 1;
+      skippedUnsubCount += 1;
+      await backend.recordOutcome({
+        job,
+        outcome: "SKIPPED_UNSUB",
+        providerMsgId: null,
+        sentAt: null,
+      });
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "SKIPPED_UNSUB",
+        reason: "uwg_de_eu_blocked",
+      });
+      continue;
+    }
+
+    // 4c. Suppression check
+    if (live.suppressed) {
+      skippedUnsubCount += 1;
+      await backend.recordOutcome({
+        job,
+        outcome: "SKIPPED_UNSUB",
+        providerMsgId: null,
+        sentAt: null,
+      });
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "SKIPPED_UNSUB",
+        reason: "suppressed",
+      });
+      continue;
+    }
+
+    // 4d. Paid status auto-cancellation check
+    if (shouldSkipForPaidStatus(live.outreachStatus, job.step_type)) {
+      skippedAlreadyPaidCount += 1;
+      await backend.recordOutcome({
+        job,
+        outcome: "SKIPPED_ALREADY_PAID",
+        providerMsgId: null,
+        sentAt: null,
+      });
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "SKIPPED_ALREADY_PAID",
+        reason: `already_${String(live.outreachStatus).toLowerCase()}`,
+      });
+      continue;
+    }
+
+    // 4e. Plain-text & single-link copy hygiene verification
+    const bodyCheck = validatePlaintextBodySafety(job);
+    if (!bodyCheck.ok) {
+      failedCount += 1;
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "BLOCKED_COPY_INVARIANT",
+        reason: bodyCheck.reason,
+      });
+      continue;
+    }
+
+    // 4f. Live-200 Scorecard verification for INITIAL_CNY_AUDIT
+    if (job.step_type === "INITIAL_CNY_AUDIT") {
+      const live200 = await verifyScorecardLive200({
+        domain: job.domain,
+        prodBaseUrl,
+        scorecardFetchFn,
+        dryRun,
+        auditLiveVerifiedHint: live.auditLiveVerified,
+      });
+      if (!live200.ok) {
+        blockedLive200Count += 1;
+        skipped.push({
+          queue_id: job.queue_id,
+          domain: job.domain,
+          step_type: job.step_type,
+          outcome: "DEFERRED_SCORE_NOT_200",
+          reason: live200.reason,
+        });
+        continue;
+      }
+    }
+
+    // Guard 5: Build signed RFC 8058 One-Click Unsubscribe headers & dispatch with jitter
+    const unsubscribeUrl = await buildSignedUnsubscribeUrl({
+      baseOrigin: prodBaseUrl,
+      domain: job.domain,
+      email: recipientEmailStr,
+      secret: unsubscribeSecret,
+    });
+    const rfc8058Headers = buildRfc8058Headers(unsubscribeUrl);
+
+    if (sentCount > 0) {
+      let delayMs = 0;
+      if (typeof options.jitterMs === "number") {
+        delayMs = Math.max(0, options.jitterMs);
+      } else if (!useDryRunSimulation) {
+        const minMs = Math.max(0, Number(options.jitterMinMs ?? 1200));
+        const maxMs = Math.max(minMs, Number(options.jitterMaxMs ?? 3800));
+        delayMs = minMs + Math.floor(randomFn() * (maxMs - minMs + 1));
+      }
+      if (delayMs > 0) {
+        await sleepFn(delayMs);
+      }
+    }
+
+    const sentAt = nowIso;
+    let providerMsgId;
+
+    if (useDryRunSimulation) {
+      providerMsgId = `dryrun_msg_${job.queue_id}`;
+      logger({
+        mode: "dry_run",
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        to: recipientEmailStr,
+        from: validatedSender.formattedFrom,
+        provider_msg_id: providerMsgId,
+        headers: rfc8058Headers,
+      });
+    } else {
+      const resendRes = await resendFetchFn("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: validatedSender.formattedFrom,
+          to: [recipientEmailStr],
+          subject: job.subject,
+          text: job.text_body,
+          headers: rfc8058Headers,
+        }),
+      });
+
+      if (!resendRes.ok) {
+        failedCount += 1;
+        skipped.push({
+          queue_id: job.queue_id,
+          domain: job.domain,
+          step_type: job.step_type,
+          outcome: "RESEND_HTTP_ERROR",
+          reason: `resend_http_${resendRes.status}`,
+        });
+        continue;
+      }
+
+      let resendPayload = {};
+      try {
+        resendPayload = await resendRes.json();
+      } catch {
+        resendPayload = {};
+      }
+      providerMsgId = String(resendPayload?.id || `resend_msg_${job.queue_id}`);
+    }
+
+    await backend.recordOutcome({
+      job,
+      outcome: "SENT",
+      providerMsgId,
+      sentAt,
+    });
+
+    sentCount += 1;
+    dispatched.push({
+      queue_id: job.queue_id,
+      domain: job.domain,
+      recipient_email: recipientEmailStr,
+      step_type: job.step_type,
+      sub_vertical: live.subVertical ?? job.sub_vertical ?? null,
+      priority_weight: job._priorityWeight,
+      provider_msg_id: providerMsgId,
+      sent_at: sentAt,
+      unsubscribe_url: unsubscribeUrl,
+      headers: rfc8058Headers,
+    });
+  }
+
+  return {
+    ok: true,
+    dryRun,
+    simulatedSend: useDryRunSimulation,
+    backendMode: backend.mode,
+    fromEmail: validatedSender.formattedFrom,
+    nowIso,
+    paused: false,
+    pauseReason: null,
+    dailyQuota: computedDailyQuota,
+    sentTodayCount: sentTodayCount + sentCount,
+    remainingQuota: Math.max(0, remainingQuota - sentCount),
+    sentCount,
+    skippedCount: skipped.length,
+    skippedAlreadyPaidCount,
+    skippedUnsubCount,
+    blockedNegativeIcpCount,
+    blockedDeEuCount,
+    blockedLive200Count,
+    failedCount,
+    dispatched,
+    skipped,
+  };
+}
+
+export function parseAutoDispatcherCliArgs(argv = process.argv.slice(2)) {
+  const parsed = {
+    dryRun: false,
+    nowIso: undefined,
+    limit: undefined,
+    outPath: undefined,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--dry-run") {
+      parsed.dryRun = true;
+    } else if (arg === "--now" && argv[i + 1]) {
+      parsed.nowIso = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith("--now=")) {
+      parsed.nowIso = arg.slice("--now=".length);
+    } else if (arg === "--limit" && argv[i + 1]) {
+      parsed.limit = Number.parseInt(argv[i + 1], 10);
+      i += 1;
+    } else if (arg.startsWith("--limit=")) {
+      parsed.limit = Number.parseInt(arg.slice("--limit=".length), 10);
+    } else if (arg === "--out" && argv[i + 1]) {
+      parsed.outPath = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith("--out=")) {
+      parsed.outPath = arg.slice("--out=".length);
+    }
+  }
+
+  return parsed;
+}
+
+const isMainModule =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  (async () => {
+    try {
+      const cliArgs = parseAutoDispatcherCliArgs();
+      const result = await runAutoDispatcher({
+        dryRun: cliArgs.dryRun,
+        nowIso: cliArgs.nowIso,
+        limit: cliArgs.limit,
+      });
+
+      if (cliArgs.outPath) {
+        fs.mkdirSync(path.dirname(path.resolve(cliArgs.outPath)), { recursive: true });
+        fs.writeFileSync(path.resolve(cliArgs.outPath), JSON.stringify(result, null, 2), "utf8");
+      }
+
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[auto-dispatcher] FATAL: ${message}\n`);
+      process.exit(1);
+    }
+  })();
+}

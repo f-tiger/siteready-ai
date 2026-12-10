@@ -1,0 +1,125 @@
+name: Autonomous GTM Engine Loop (06:30 Discovery / 09:00-18:00 Dispatch / 22:00 Self-Pruning UTC+8)
+
+on:
+  schedule:
+    # 06:30 UTC+8 (22:30 UTC previous day) — SMB seed discovery, UWG § 7 partition, CN_HK queue build & IndexNow
+    - cron: "30 22 * * *"
+    # 09:00–18:00 UTC+8 (01:00–10:00 UTC) — Hourly self-throttling warm-up jitter dispatcher
+    - cron: "0 1-10 * * *"
+    # 22:00 UTC+8 (14:00 UTC) — Evening IC stop-loss governance & cohort self-pruning (weight -> 20)
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Operational slot to run (discovery | dispatch | governance | all)"
+        required: false
+        type: choice
+        default: "all"
+        options:
+          - "discovery"
+          - "dispatch"
+          - "governance"
+          - "all"
+      dry_run:
+        description: "Execute in offline zero-network dry-run mode (default: true)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autonomous-gtm-loop-${{ github.event.schedule || inputs.slot || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  autonomous-gtm-cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Execute Autonomous GTM Operational Slot
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_SLOT: ${{ inputs.slot }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
+          PROD_BASE_URL: ${{ vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          OUTREACH_FROM_EMAIL: ${{ vars.OUTREACH_FROM_EMAIL || 'audit@mail.siteready-eu.com' }}
+          GTM_STOPLOSS_SENDS: ${{ vars.GTM_STOPLOSS_SENDS || '40' }}
+          GTM_STOPLOSS_VIEWS: ${{ vars.GTM_STOPLOSS_VIEWS || '25' }}
+          GTM_MAX_DAILY_CAP: ${{ vars.GTM_MAX_DAILY_CAP || '40' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          INDEXNOW_API_KEY: ${{ secrets.INDEXNOW_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          mkdir -p /tmp/autonomous-gtm-artifacts
+
+          SLOT="all"
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            case "${EVENT_SCHEDULE}" in
+              "30 22 * * *")
+                SLOT="discovery"
+                ;;
+              "0 1-10 * * *")
+                SLOT="dispatch"
+                ;;
+              "0 14 * * *")
+                SLOT="governance"
+                ;;
+              *)
+                SLOT="all"
+                ;;
+            esac
+          elif [ -n "${INPUT_SLOT}" ]; then
+            SLOT="${INPUT_SLOT}"
+          fi
+
+          # Default safely to --dry-run unless founder explicitly sets GTM_LIVE_DISPATCH_ENABLED='true'
+          # AND GTM_ADMIN_TOKEN secret is configured (and manual dry_run input is explicitly false)
+          DRY_FLAG="--dry-run"
+          if [ "${GTM_LIVE_DISPATCH_ENABLED}" = "true" ] && [ -n "${GTM_ADMIN_TOKEN}" ]; then
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_DRY_RUN}" != "false" ]; then
+              echo "[autonomous-gtm-loop] workflow_dispatch dry_run=true -> running --dry-run"
+              DRY_FLAG="--dry-run"
+            else
+              echo "[autonomous-gtm-loop] Live dispatch explicitly authorized via GTM_LIVE_DISPATCH_ENABLED=true"
+              DRY_FLAG=""
+            fi
+          else
+            echo "[autonomous-gtm-loop] Safe fallback active (GTM_LIVE_DISPATCH_ENABLED!='true' or GTM_ADMIN_TOKEN unset) -> forcing --dry-run"
+            DRY_FLAG="--dry-run"
+          fi
+
+          node tools/gtm/run-autonomous-cycle.mjs \
+            --slot "${SLOT}" \
+            ${DRY_FLAG} \
+            --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
+
+      - name: Upload Autonomous GTM Cycle Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomous-gtm-cycle-report
+          path: /tmp/autonomous-gtm-artifacts/*.json
+          retention-days: 14

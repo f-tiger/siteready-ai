@@ -97,6 +97,15 @@ export interface DppCloudflareEnv {
   OUTREACH_SENDER_DOMAIN?: string;
   GTM_STOPLOSS_SENDS?: string;
   GTM_STOPLOSS_VIEWS?: string;
+  RESEND_API_KEY?: string;
+  RESEND_WEBHOOK_SECRET?: string;
+  OUTREACH_FROM_EMAIL?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  TELEGRAM_CRO_CHAT_ID?: string;
+  GTM_WARMUP_START_ISO?: string;
+  GTM_MAX_DAILY_CAP?: string;
+  GTM_BOUNCE_BREAKER_PCT?: string;
+  INDEXNOW_API_KEY?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }

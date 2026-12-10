@@ -3,6 +3,11 @@ import {
   resolveDppEnv,
   sha256Hex,
 } from "@/lib/dpp/runtime";
+import { enqueueStepIfEligible } from "@/lib/gtm/autonomy-controller";
+import {
+  buildDripEmailTemplate,
+  computeWarmNudgeScheduledIso,
+} from "@/lib/gtm/drip-templates";
 import {
   type GtmIntentEventType,
   type GtmOutreachStatus,
@@ -22,6 +27,9 @@ interface GtmLeadLookupRow {
   brand_name: string;
   sub_vertical: string;
   entity_region: string;
+  contact_email: string | null;
+  flagship_sku: string | null;
+  wcag_critical_count: number | null;
   outreach_status: GtmOutreachStatus;
 }
 
@@ -132,6 +140,8 @@ export async function handleIntentPingPost(
   deps?: {
     env?: Partial<DppCloudflareEnv>;
     fetchFn?: typeof fetch;
+    nowIso?: string;
+    randomFn?: () => number;
   }
 ): Promise<Response> {
   let rawPayload: unknown;
@@ -236,7 +246,7 @@ export async function handleIntentPingPost(
   }
 
   const env = await resolveDppEnv(deps?.env);
-  const nowIso = new Date().toISOString();
+  const nowIso = deps?.nowIso ?? new Date().toISOString();
   const eventId = `evt_${crypto.randomUUID()}`;
 
   const rawCountry = sanitizeGeoHeader(req.headers.get("cf-ipcountry"), 8);
@@ -267,7 +277,7 @@ export async function handleIntentPingPost(
 
   // 4. Advance gtm_leads.outreach_status strictly monotonically (never downgrading higher states)
   const leadRow = await env.DB_EU.prepare(
-    "SELECT domain, brand_name, sub_vertical, entity_region, outreach_status FROM gtm_leads WHERE domain = ?"
+    "SELECT domain, brand_name, sub_vertical, entity_region, contact_email, flagship_sku, wcag_critical_count, outreach_status FROM gtm_leads WHERE domain = ?"
   )
     .bind(domain)
     .first<GtmLeadLookupRow>();
@@ -305,7 +315,75 @@ export async function handleIntentPingPost(
     }
   }
 
-  // 5. 6-hour KV sniper alert deduplication (`gtm_sniper:${domain}:${event_type}`, TTL = 21600s)
+  // 5. Round-3 Autonomous Warm Nudge Hook:
+  // When an unpaid CN_HK lead triggers SAMPLE_CMYK_DOWNLOAD OR (HUMAN_DWELL_20S + PREVIEW_DPP_CLICK),
+  // schedule idempotent WARM_NUDGE_DELAYED at `now + random(95, 120) minutes` (max 1 nudge per domain).
+  let warmNudgeEnqueued = false;
+  let warmNudgeScheduledFor: string | null = null;
+
+  if (
+    leadRow &&
+    leadRow.entity_region === "CN_HK" &&
+    leadRow.contact_email &&
+    currentLeadStatus !== "PAID_79" &&
+    currentLeadStatus !== "PAID_ANNUAL"
+  ) {
+    let qualifiesForWarmNudge = eventType === "SAMPLE_CMYK_DOWNLOAD";
+    if (
+      !qualifiesForWarmNudge &&
+      (eventType === "HUMAN_DWELL_20S" || eventType === "PREVIEW_DPP_CLICK")
+    ) {
+      const complementaryType =
+        eventType === "HUMAN_DWELL_20S" ? "PREVIEW_DPP_CLICK" : "HUMAN_DWELL_20S";
+      const pairHit = await env.DB_EU.prepare(
+        "SELECT 1 AS hit FROM gtm_intent_events WHERE domain = ? AND event_type = ? LIMIT 1"
+      )
+        .bind(domain, complementaryType)
+        .first<{ hit: number }>();
+      qualifiesForWarmNudge = Boolean(pairHit);
+    }
+
+    if (qualifiesForWarmNudge) {
+      try {
+        const parsedNowMs = Date.parse(nowIso);
+        const schedule = computeWarmNudgeScheduledIso(
+          Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now(),
+          deps?.randomFn
+        );
+        const tpl = await buildDripEmailTemplate({
+          stepType: "WARM_NUDGE_DELAYED",
+          domain,
+          recipientEmail: leadRow.contact_email,
+          entityRegion: leadRow.entity_region,
+          brandName: leadRow.brand_name,
+          flagshipSku: leadRow.flagship_sku,
+          wcagCriticalCount: leadRow.wcag_critical_count,
+          env,
+        });
+        const enqueueRes = await enqueueStepIfEligible(
+          env.DB_EU,
+          {
+            domain,
+            recipientEmail: leadRow.contact_email,
+            stepType: "WARM_NUDGE_DELAYED",
+            subject: tpl.subject,
+            textBody: tpl.textBody,
+            scheduledFor: schedule.scheduledForIso,
+            nowIso,
+          },
+          env
+        );
+        if (enqueueRes.enqueued) {
+          warmNudgeEnqueued = true;
+          warmNudgeScheduledFor = schedule.scheduledForIso;
+        }
+      } catch {
+        // Non-fatal if `gtm_send_queue` is absent in an isolated migration-0002-only test DB
+      }
+    }
+  }
+
+  // 6. 6-hour KV sniper alert deduplication (`gtm_sniper:${domain}:${event_type}`, TTL = 21600s)
   const dedupKey = `gtm_sniper:${domain}:${eventType}`;
   const existingDedup = await env.KV_LICENSES.get(dedupKey);
   let sniperDeduplicated = false;
@@ -340,6 +418,8 @@ export async function handleIntentPingPost(
       leadStatus: currentLeadStatus,
       sniperDeduplicated,
       sniperAlertSent,
+      warmNudgeEnqueued,
+      warmNudgeScheduledFor,
     },
     200
   );

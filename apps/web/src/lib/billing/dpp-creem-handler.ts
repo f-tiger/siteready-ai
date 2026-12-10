@@ -15,6 +15,15 @@ import {
   sha256Hex,
 } from "@/lib/dpp/runtime";
 import {
+  cancelPendingStepsForPaidTier,
+  enqueueStepIfEligible,
+} from "@/lib/gtm/autonomy-controller";
+import {
+  GTM_TRANSIT_UPGRADE_STEP_TYPES,
+  buildDripEmailTemplate,
+  computeTransitUpgradeScheduleIsos,
+} from "@/lib/gtm/drip-templates";
+import {
   attributeGtmLeadPayment,
   checkGtmNegativeIcp,
 } from "@/lib/gtm/human-intent-guard";
@@ -1142,6 +1151,7 @@ export async function handleDppCreemWebhook(
       env,
       sku,
       metadata,
+      customerEmail: event.object?.customer?.email,
       tenantCustomHostname: updatedKv.custom_hostname,
       nowIso,
     });
@@ -1272,6 +1282,7 @@ export async function handleDppCreemWebhook(
     env,
     sku,
     metadata,
+    customerEmail: event.object?.customer?.email,
     tenantCustomHostname: kvRecord.custom_hostname ?? customHostname,
     nowIso,
   });
@@ -1313,6 +1324,7 @@ async function attributeWebhookPaymentToGtmLead(params: {
   env: DppCloudflareEnv;
   sku: DppSkuCode;
   metadata: Record<string, string | undefined>;
+  customerEmail?: string | null;
   tenantCustomHostname: string | null | undefined;
   nowIso: string;
 }): Promise<void> {
@@ -1320,17 +1332,25 @@ async function attributeWebhookPaymentToGtmLead(params: {
   const rawCandidates = [
     params.metadata.lead_domain,
     params.metadata.domain,
-    params.tenantCustomHostname ?? undefined,
     params.tenantCustomHostname
       ? params.tenantCustomHostname.replace(/^(?:id|dpp|gs1)\./i, "")
       : undefined,
+    params.tenantCustomHostname ?? undefined,
   ];
+
+  let matchedDomain: string | null = null;
+  let fallbackNormalizedDomain: string | null = null;
 
   const tried = new Set<string>();
   for (const raw of rawCandidates) {
     const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : "";
     if (!trimmed || tried.has(trimmed)) continue;
     tried.add(trimmed);
+
+    if (!fallbackNormalizedDomain && !checkGtmNegativeIcp(trimmed).outOfScope) {
+      fallbackNormalizedDomain = normalizeDomainSlug(trimmed);
+    }
+
     try {
       const res = await attributeGtmLeadPayment(params.env.DB_EU, {
         leadDomain: trimmed,
@@ -1338,11 +1358,77 @@ async function attributeWebhookPaymentToGtmLead(params: {
         nowIso: params.nowIso,
       });
       if (res.updated || res.previousStatus !== null) {
+        matchedDomain = res.domain;
         break;
       }
     } catch {
       // Non-fatal if `gtm_leads` table is not present in an isolated Round-1 migration-only test DB.
       break;
     }
+  }
+
+  const targetDomain = matchedDomain ?? fallbackNormalizedDomain;
+  if (!targetDomain) return;
+
+  try {
+    await cancelPendingStepsForPaidTier(params.env.DB_EU, {
+      domain: targetDomain,
+      paidTier,
+    });
+
+    if (paidTier === "PAID_79") {
+      const leadRow = await params.env.DB_EU.prepare(
+        "SELECT brand_name, entity_region, contact_email, flagship_sku, wcag_critical_count FROM gtm_leads WHERE domain = ?"
+      )
+        .bind(targetDomain)
+        .first<{
+          brand_name: string;
+          entity_region: string;
+          contact_email: string | null;
+          flagship_sku: string | null;
+          wcag_critical_count: number | null;
+        }>();
+
+      const recipientEmail =
+        params.customerEmail?.trim().toLowerCase() ||
+        leadRow?.contact_email?.trim().toLowerCase() ||
+        "";
+
+      if (recipientEmail && leadRow?.entity_region !== "DE_EU") {
+        const paidAtMs = Date.parse(params.nowIso);
+        const schedules = computeTransitUpgradeScheduleIsos(
+          Number.isFinite(paidAtMs) ? paidAtMs : Date.now()
+        );
+
+        for (const stepType of GTM_TRANSIT_UPGRADE_STEP_TYPES) {
+          const tpl = await buildDripEmailTemplate({
+            stepType,
+            domain: targetDomain,
+            recipientEmail,
+            entityRegion: leadRow?.entity_region ?? "CN_HK",
+            brandName: leadRow?.brand_name ?? params.metadata.eu_operator_name ?? targetDomain,
+            flagshipSku: params.metadata.model_sku ?? leadRow?.flagship_sku ?? null,
+            wcagCriticalCount: leadRow?.wcag_critical_count ?? null,
+            env: params.env,
+          });
+
+          await enqueueStepIfEligible(
+            params.env.DB_EU,
+            {
+              domain: targetDomain,
+              recipientEmail,
+              stepType,
+              subject: tpl.subject,
+              textBody: tpl.textBody,
+              scheduledFor: schedules[stepType],
+              nowIso: params.nowIso,
+            },
+            params.env
+          );
+        }
+      }
+    }
+  } catch {
+    // Non-fatal if `gtm_send_queue` is absent in an isolated Round-1/Round-2 migration-only test DB.
   }
 }

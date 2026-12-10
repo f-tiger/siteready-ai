@@ -15,4 +15,16 @@ GTM_STOPLOSS_VIEWS=25
 # Optional Founder Sniper Alerts & Server-Side GA4
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
+TELEGRAM_CRO_CHAT_ID=
+TELEGRAM_WEBHOOK_SECRET=
 GA4_API_SECRET=
+
+# Round-3 Autonomous GTM Engine (Falls back to deterministic dry-run logger when RESEND_API_KEY is unset)
+RESEND_API_KEY=
+RESEND_WEBHOOK_SECRET=
+# Dedicated sender address — MUST NOT use @agiscorecard.com
+OUTREACH_FROM_EMAIL=audit@mail.siteready-eu.com
+GTM_WARMUP_START_ISO=
+GTM_MAX_DAILY_CAP=40
+GTM_BOUNCE_BREAKER_PCT=6
+INDEXNOW_API_KEY=

@@ -5,6 +5,14 @@ import {
   timingSafeStringEqual,
 } from "@/lib/dpp/runtime";
 import {
+  computeDailyWarmupQuota,
+  enqueueStepIfEligible,
+  getOrInitAutonomyState,
+  isGtmDripStepType,
+  isGtmQueueStatus,
+  recordOutboundSendInAutonomyState,
+} from "@/lib/gtm/autonomy-controller";
+import {
   GTM_OUTREACH_STATUSES,
   type GtmOutreachStatus,
   checkGtmNegativeIcp,
@@ -249,6 +257,15 @@ export async function handleGtmTelemetryPost(
 
   let rawItems: unknown[];
   let globalForceStatus = false;
+
+  if (
+    rawBody &&
+    typeof rawBody === "object" &&
+    !Array.isArray(rawBody) &&
+    typeof (rawBody as Record<string, unknown>).action === "string"
+  ) {
+    return handleGtmTelemetryActionPost(rawBody as Record<string, unknown>, env);
+  }
 
   if (Array.isArray(rawBody)) {
     rawItems = rawBody;
@@ -631,6 +648,89 @@ export async function handleGtmTelemetryGet(
     }
   }
 
+  const includeQueue =
+    url.searchParams.get("include_queue") === "1" ||
+    url.searchParams.get("include_queue") === "true";
+
+  let queueExtras: Record<string, unknown> = {};
+  if (includeQueue) {
+    const rawNowParam = url.searchParams.get("now")?.trim();
+    const parsedNowMs = rawNowParam ? Date.parse(rawNowParam) : Number.NaN;
+    const effectiveNowIso = Number.isFinite(parsedNowMs)
+      ? new Date(parsedNowMs).toISOString()
+      : generatedAt;
+
+    const autonomyState = await getOrInitAutonomyState(
+      env.DB_EU,
+      env,
+      effectiveNowIso
+    );
+    const warmup = computeDailyWarmupQuota({
+      warmupStartedAt: autonomyState.warmup_started_at,
+      nowIso: effectiveNowIso,
+      maxDailyCap: env.GTM_MAX_DAILY_CAP,
+    });
+
+    const refDate = new Date(effectiveNowIso);
+    const dayStartMs = Date.UTC(
+      refDate.getUTCFullYear(),
+      refDate.getUTCMonth(),
+      refDate.getUTCDate(),
+      0,
+      0,
+      0,
+      0
+    );
+    const dayStartIso = new Date(dayStartMs).toISOString();
+    const dayEndIso = new Date(dayStartMs + 86_400_000).toISOString();
+
+    const [sentTodayRow, dueQueueRes, supRes] = await Promise.all([
+      env.DB_EU.prepare(
+        "SELECT COUNT(*) AS cnt FROM gtm_send_queue WHERE status = 'SENT' AND sent_at >= ? AND sent_at < ?"
+      )
+        .bind(dayStartIso, dayEndIso)
+        .first<{ cnt: number }>(),
+      env.DB_EU.prepare(
+        `SELECT
+          q.queue_id,
+          q.domain,
+          q.recipient_email,
+          q.step_type,
+          q.subject,
+          q.text_body,
+          q.scheduled_for,
+          q.sent_at,
+          q.provider_msg_id,
+          q.status,
+          q.created_at,
+          l.brand_name,
+          l.entity_region,
+          l.sub_vertical,
+          l.outreach_status,
+          l.audit_live_verified
+        FROM gtm_send_queue q
+        LEFT JOIN gtm_leads l ON l.domain = q.domain
+        WHERE q.status = 'QUEUED' AND q.scheduled_for <= ?
+        ORDER BY q.scheduled_for ASC
+        LIMIT 200`
+      )
+        .bind(effectiveNowIso)
+        .all<Record<string, unknown>>(),
+      env.DB_EU.prepare(
+        "SELECT email_or_domain, reason FROM gtm_suppressions LIMIT 5000"
+      ).all<{ email_or_domain: string; reason: string }>(),
+    ]);
+
+    queueExtras = {
+      autonomy_state: autonomyState,
+      daily_quota: warmup.dailyQuota,
+      warmup_day: warmup.dayNumber,
+      sent_today_count: Number(sentTodayRow?.cnt ?? 0),
+      due_queue: dueQueueRes.results ?? [],
+      suppressions: supRes.results ?? [],
+    };
+  }
+
   return jsonNoCookie(
     {
       generated_at: generatedAt,
@@ -665,8 +765,274 @@ export async function handleGtmTelemetryGet(
         last_intent_at: r.last_intent_at ? String(r.last_intent_at) : null,
       })),
       ...(queryDomain !== undefined ? { lead: singleLead } : {}),
+      ...queueExtras,
     },
     200
+  );
+}
+
+function clampWeightValue(raw: unknown, fallback: number): number {
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(500, Math.round(num)));
+}
+
+async function handleGtmTelemetryActionPost(
+  obj: Record<string, unknown>,
+  env: DppCloudflareEnv
+): Promise<Response> {
+  const action = String(obj.action ?? "").trim();
+  const nowIso = new Date().toISOString();
+
+  if (action === "enqueue_steps") {
+    if (!Array.isArray(obj.jobs) || obj.jobs.length === 0 || obj.jobs.length > 500) {
+      return jsonNoCookie(
+        {
+          error: "enqueue_steps requires a non-empty jobs array (max 500).",
+          code: "INVALID_JOBS_ARRAY",
+        },
+        400
+      );
+    }
+
+    let enqueuedCount = 0;
+    let skippedCount = 0;
+    const results: Array<Record<string, unknown>> = [];
+
+    for (const rawJob of obj.jobs) {
+      if (!rawJob || typeof rawJob !== "object" || Array.isArray(rawJob)) {
+        skippedCount += 1;
+        results.push({ enqueued: false, reason: "invalid_job_object" });
+        continue;
+      }
+      const j = rawJob as Record<string, unknown>;
+      const stepTypeCandidate = j.step_type ?? j.stepType;
+      if (!isGtmDripStepType(stepTypeCandidate)) {
+        skippedCount += 1;
+        results.push({ enqueued: false, reason: "invalid_step_type" });
+        continue;
+      }
+
+      const res = await enqueueStepIfEligible(
+        env.DB_EU,
+        {
+          queueId:
+            typeof (j.queue_id ?? j.queueId) === "string"
+              ? String(j.queue_id ?? j.queueId)
+              : undefined,
+          domain: String(j.domain ?? ""),
+          recipientEmail: String(j.recipient_email ?? j.recipientEmail ?? ""),
+          stepType: stepTypeCandidate,
+          subject: String(j.subject ?? ""),
+          textBody: String(j.text_body ?? j.textBody ?? ""),
+          scheduledFor:
+            typeof (j.scheduled_for ?? j.scheduledFor) === "string" &&
+            String(j.scheduled_for ?? j.scheduledFor).trim()
+              ? String(j.scheduled_for ?? j.scheduledFor).trim()
+              : nowIso,
+          fromEmail:
+            typeof (j.from_email ?? j.fromEmail) === "string"
+              ? String(j.from_email ?? j.fromEmail)
+              : undefined,
+          nowIso,
+        },
+        env
+      );
+
+      if (res.enqueued) {
+        enqueuedCount += 1;
+      } else {
+        skippedCount += 1;
+      }
+      results.push({ ...res });
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "enqueue_steps",
+        enqueuedCount,
+        skippedCount,
+        results,
+      },
+      200
+    );
+  }
+
+  if (action === "ack_dispatch") {
+    const queueId =
+      typeof (obj.queue_id ?? obj.queueId) === "string"
+        ? String(obj.queue_id ?? obj.queueId).trim()
+        : "";
+    const outcome = obj.outcome;
+
+    if (!queueId || !isGtmQueueStatus(outcome)) {
+      return jsonNoCookie(
+        {
+          error: "ack_dispatch requires valid queue_id and outcome status.",
+          code: "INVALID_ACK_PAYLOAD",
+        },
+        400
+      );
+    }
+
+    const existingJob = await env.DB_EU.prepare(
+      "SELECT queue_id, domain, step_type, status FROM gtm_send_queue WHERE queue_id = ?"
+    )
+      .bind(queueId)
+      .first<{
+        queue_id: string;
+        domain: string;
+        step_type: string;
+        status: string;
+      }>();
+
+    if (!existingJob) {
+      return jsonNoCookie(
+        {
+          error: `Queue item "${queueId}" not found.`,
+          code: "QUEUE_ITEM_NOT_FOUND",
+        },
+        404
+      );
+    }
+
+    if (outcome === "SENT") {
+      const sentAt =
+        typeof (obj.sent_at ?? obj.sentAt) === "string" &&
+        String(obj.sent_at ?? obj.sentAt).trim()
+          ? String(obj.sent_at ?? obj.sentAt).trim()
+          : nowIso;
+      const providerMsgId =
+        typeof (obj.provider_msg_id ?? obj.providerMsgId) === "string" &&
+        String(obj.provider_msg_id ?? obj.providerMsgId).trim()
+          ? String(obj.provider_msg_id ?? obj.providerMsgId).trim()
+          : null;
+
+      await env.DB_EU.prepare(
+        "UPDATE gtm_send_queue SET status = 'SENT', sent_at = ?, provider_msg_id = ? WHERE queue_id = ?"
+      )
+        .bind(sentAt, providerMsgId, queueId)
+        .run();
+
+      await recordOutboundSendInAutonomyState(env.DB_EU, {
+        env,
+        nowIso: sentAt,
+      });
+
+      if (existingJob.step_type === "INITIAL_CNY_AUDIT") {
+        await env.DB_EU.prepare(
+          "UPDATE gtm_leads SET outreach_status = 'SENT', updated_at = ? WHERE domain = ? AND outreach_status IN ('NEW', 'READY')"
+        )
+          .bind(sentAt, existingJob.domain)
+          .run();
+      }
+    } else {
+      await env.DB_EU.prepare(
+        "UPDATE gtm_send_queue SET status = ? WHERE queue_id = ?"
+      )
+        .bind(outcome, queueId)
+        .run();
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "ack_dispatch",
+        queue_id: queueId,
+        outcome,
+      },
+      200
+    );
+  }
+
+  if (action === "update_weights") {
+    const current = await getOrInitAutonomyState(env.DB_EU, env, nowIso);
+    const nestedWeights =
+      obj.weights && typeof obj.weights === "object" && !Array.isArray(obj.weights)
+        ? (obj.weights as Record<string, unknown>)
+        : {};
+
+    const nextWeightEbike =
+      obj.weight_ebike !== undefined || nestedWeights.weight_ebike !== undefined
+        ? clampWeightValue(
+            obj.weight_ebike ?? nestedWeights.weight_ebike,
+            current.weight_ebike
+          )
+        : current.weight_ebike;
+
+    const nextWeightBalcony =
+      obj.weight_balcony_storage !== undefined ||
+      nestedWeights.weight_balcony_storage !== undefined
+        ? clampWeightValue(
+            obj.weight_balcony_storage ?? nestedWeights.weight_balcony_storage,
+            current.weight_balcony_storage
+          )
+        : current.weight_balcony_storage;
+
+    const nextWeightPortable =
+      obj.weight_portable_power !== undefined ||
+      nestedWeights.weight_portable_power !== undefined
+        ? clampWeightValue(
+            obj.weight_portable_power ?? nestedWeights.weight_portable_power,
+            current.weight_portable_power
+          )
+        : current.weight_portable_power;
+
+    const nextSystemPaused =
+      obj.system_paused !== undefined
+        ? obj.system_paused === true || obj.system_paused === 1
+          ? 1
+          : 0
+        : current.system_paused;
+
+    const nextPauseReason =
+      obj.pause_reason !== undefined
+        ? obj.pause_reason === null
+          ? null
+          : String(obj.pause_reason)
+        : nextSystemPaused === 0
+          ? null
+          : current.pause_reason;
+
+    await env.DB_EU.prepare(
+      `UPDATE gtm_autonomy_state
+       SET weight_ebike = ?,
+           weight_balcony_storage = ?,
+           weight_portable_power = ?,
+           system_paused = ?,
+           pause_reason = ?,
+           updated_at = ?
+       WHERE singleton_id = 1`
+    )
+      .bind(
+        nextWeightEbike,
+        nextWeightBalcony,
+        nextWeightPortable,
+        nextSystemPaused,
+        nextPauseReason,
+        nowIso
+      )
+      .run();
+
+    const updatedState = await getOrInitAutonomyState(env.DB_EU, env, nowIso);
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "update_weights",
+        autonomy_state: updatedState,
+      },
+      200
+    );
+  }
+
+  return jsonNoCookie(
+    {
+      error: `Unsupported telemetry action "${action}".`,
+      code: "UNSUPPORTED_TELEMETRY_ACTION",
+    },
+    400
   );
 }
 
