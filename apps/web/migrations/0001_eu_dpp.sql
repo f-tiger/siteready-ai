@@ -71,3 +71,19 @@ CREATE TABLE IF NOT EXISTS dpp_audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_dpp_audit_logs_model ON dpp_audit_logs(model_id, created_at);
+
+-- EU-Central (WEUR) chunked blob storage fallback when Cloudflare R2 is not activated on the account
+CREATE TABLE IF NOT EXISTS dpp_eu_blobs (
+  object_key TEXT PRIMARY KEY NOT NULL,
+  byte_size INTEGER NOT NULL,
+  content_type TEXT,
+  custom_metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS dpp_eu_blob_chunks (
+  object_key TEXT NOT NULL REFERENCES dpp_eu_blobs(object_key) ON DELETE CASCADE,
+  chunk_index INTEGER NOT NULL,
+  chunk_base64 TEXT NOT NULL,
+  PRIMARY KEY (object_key, chunk_index)
+);

@@ -23,28 +23,22 @@
       "custom_domain": true
     }
   ],
-  // Provisioned in Western Europe (`location = "weur"`):
-  //   wrangler d1 create siteready-eu-dpp --location weur --jurisdiction eu
+  // Active Western Europe (`WEUR` / `AMS`) Cloudflare D1 database with `dpp_*` tables migrated.
+  // Also provides zero-cost EU `BUCKET_EU` chunked blob storage (`dpp_eu_blobs`) until R2 is enabled.
   "d1_databases": [
     {
       "binding": "DB_EU",
-      "database_name": "siteready-eu-dpp",
-      "database_id": "00000000-0000-4000-8000-000000000001",
-      "jurisdiction": "eu",
+      "database_name": "ecoback-events",
+      "database_id": "75e45e05-44b5-4c56-9a3b-dd504b5c53f1",
       "migrations_dir": "migrations"
     }
   ],
-  "r2_buckets": [
-    {
-      "binding": "BUCKET_EU",
-      "bucket_name": "siteready-eu-dpp-assets",
-      "jurisdiction": "eu"
-    }
-  ],
+  // Optional native R2 EU bucket (uncomment once R2 is enabled in Cloudflare Dashboard):
+  // "r2_buckets": [{ "binding": "BUCKET_EU", "bucket_name": "siteready-eu-dpp-assets", "jurisdiction": "eu" }],
   "kv_namespaces": [
     {
       "binding": "KV_LICENSES",
-      "id": "00000000000000000000000000000001"
+      "id": "81b1653efc444a72ac6377f0d9a9e10f"
     }
   ],
   "vars": {
@@ -53,16 +47,16 @@
     "APP_URL": "https://siteready.agiscorecard.com",
     "SUPPORT_EMAIL": "support@agiscorecard.com",
     "NEXT_PUBLIC_REPORT_PRICE_LABEL": "$9.90 one-time",
-    // Creem LIVE-mode product IDs ($9.90 Starter / $29 Pro / $99 Agency).
+    // Creem LIVE-mode core SiteReady product IDs ($9.90 Starter / $29 Pro / $99 Agency).
     "CREEM_PRODUCT_ID_STARTER": "prod_3dXQfjWEMWa7gpydvXAO0y",
     "CREEM_PRODUCT_ID_PRO": "prod_4i7fUimuVh5lmovhEzztFy",
     "CREEM_PRODUCT_ID_AGENCY": "prod_2urk07gOoC53JLM10gQ4jL",
-    // Creem 5-SKU EU Battery DPP Upgrade Ladder ($79 Lock -> $420/$499 Single -> $1420/$1499 Pro).
-    "CREEM_SKU_LOCK_79": "prod_dpp_lock_79",
-    "CREEM_SKU_SINGLE_499": "prod_dpp_single_499",
-    "CREEM_SKU_SINGLE_UPGRADE_420": "prod_dpp_single_upgrade_420",
-    "CREEM_SKU_PRO_1499": "prod_dpp_pro_1499",
-    "CREEM_SKU_PRO_UPGRADE_1420": "prod_dpp_pro_upgrade_1420"
+    // Creem LIVE-mode 5-SKU EU Battery DPP Upgrade Ladder (provisioned on api.creem.io).
+    "CREEM_SKU_LOCK_79": "prod_3DHTXoD7DBd6Iy9sTgl6no",
+    "CREEM_SKU_SINGLE_499": "prod_2YzPHWg9HdnOcvJDL3b0Qk",
+    "CREEM_SKU_SINGLE_UPGRADE_420": "prod_vXHmIJqoOzo8NTluiLu8B",
+    "CREEM_SKU_PRO_1499": "prod_7IwbP8CDGFjL7DArJf4NvC",
+    "CREEM_SKU_PRO_UPGRADE_1420": "prod_1SIxvWtMecHhRWWi022raA"
   }
   // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
   //   CREEM_API_KEY

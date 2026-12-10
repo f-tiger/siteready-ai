@@ -562,6 +562,172 @@ export function createInMemoryDppEnv(overrides: Partial<DppCloudflareEnv> = {}):
 }
 
 /**
+ * EU-Central (WEUR) D1-backed chunked object bucket (`dpp_eu_blobs` + `dpp_eu_blob_chunks`).
+ * Automatically activates when Cloudflare R2 is not enabled on the Cloudflare account,
+ * keeping 25MB PDF uploads inside Western Europe (WEUR) D1 jurisdiction at $0 recurring cost.
+ */
+export class D1BackedEuBucket implements R2BucketLike {
+  private static readonly CHUNK_BYTES = 256 * 1024; // 256 KB raw (~341 KB base64 per D1 statement)
+
+  constructor(private readonly db: D1DatabaseLike) {}
+
+  private static encodeBase64(bytes: Uint8Array): string {
+    const step = 0x4000;
+    const parts: string[] = [];
+    for (let i = 0; i < bytes.byteLength; i += step) {
+      parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.byteLength))));
+    }
+    return btoa(parts.join(""));
+  }
+
+  private static decodeBase64(b64: string): Uint8Array {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  async put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | ReadableStream | string,
+    options?: R2PutOptionsLike
+  ): Promise<{ key: string; size: number }> {
+    let bytes: Uint8Array;
+    if (typeof value === "string") {
+      bytes = new TextEncoder().encode(value);
+    } else if (value instanceof Uint8Array) {
+      bytes = value;
+    } else if (value instanceof ArrayBuffer) {
+      bytes = new Uint8Array(value);
+    } else {
+      const reader = value.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        const arr = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        chunks.push(arr);
+        total += arr.byteLength;
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        bytes.set(c, offset);
+        offset += c.byteLength;
+      }
+    }
+
+    await this.db
+      .prepare("DELETE FROM dpp_eu_blob_chunks WHERE object_key = ?")
+      .bind(key)
+      .run();
+    await this.db
+      .prepare(
+        "INSERT OR REPLACE INTO dpp_eu_blobs (object_key, byte_size, content_type, custom_metadata_json, created_at) VALUES (?, ?, ?, ?, ?)"
+      )
+      .bind(
+        key,
+        bytes.byteLength,
+        options?.httpMetadata?.contentType ?? "application/octet-stream",
+        JSON.stringify(options?.customMetadata ?? {}),
+        new Date().toISOString()
+      )
+      .run();
+
+    const stmts: D1PreparedStatement[] = [];
+    let chunkIndex = 0;
+    for (let offset = 0; offset < bytes.byteLength; offset += D1BackedEuBucket.CHUNK_BYTES) {
+      const slice = bytes.subarray(
+        offset,
+        Math.min(offset + D1BackedEuBucket.CHUNK_BYTES, bytes.byteLength)
+      );
+      stmts.push(
+        this.db
+          .prepare(
+            "INSERT INTO dpp_eu_blob_chunks (object_key, chunk_index, chunk_base64) VALUES (?, ?, ?)"
+          )
+          .bind(key, chunkIndex++, D1BackedEuBucket.encodeBase64(slice))
+      );
+    }
+    if (stmts.length > 0) {
+      await this.db.batch(stmts);
+    }
+    return { key, size: bytes.byteLength };
+  }
+
+  async get(key: string): Promise<R2ObjectBodyLike | null> {
+    const meta = await this.db
+      .prepare(
+        "SELECT object_key, byte_size, content_type, custom_metadata_json FROM dpp_eu_blobs WHERE object_key = ?"
+      )
+      .bind(key)
+      .first<{
+        object_key: string;
+        byte_size: number;
+        content_type: string | null;
+        custom_metadata_json: string;
+      }>();
+    if (!meta) return null;
+
+    const chunksRes = await this.db
+      .prepare(
+        "SELECT chunk_base64 FROM dpp_eu_blob_chunks WHERE object_key = ? ORDER BY chunk_index ASC"
+      )
+      .bind(key)
+      .all<{ chunk_base64: string }>();
+
+    const decodedChunks = (chunksRes.results ?? []).map((r) =>
+      D1BackedEuBucket.decodeBase64(r.chunk_base64)
+    );
+    const full = new Uint8Array(
+      decodedChunks.reduce((acc, c) => acc + c.byteLength, 0)
+    );
+    let offset = 0;
+    for (const c of decodedChunks) {
+      full.set(c, offset);
+      offset += c.byteLength;
+    }
+
+    let customMetadata: Record<string, string> = {};
+    try {
+      customMetadata = JSON.parse(meta.custom_metadata_json) as Record<string, string>;
+    } catch {
+      customMetadata = {};
+    }
+
+    return {
+      key,
+      size: full.byteLength,
+      httpMetadata: meta.content_type ? { contentType: meta.content_type } : undefined,
+      customMetadata,
+      async arrayBuffer() {
+        return full.buffer.slice(full.byteOffset, full.byteOffset + full.byteLength) as ArrayBuffer;
+      },
+      async text() {
+        return new TextDecoder().decode(full);
+      },
+    };
+  }
+
+  async head(key: string): Promise<{ key: string; size: number } | null> {
+    const meta = await this.db
+      .prepare("SELECT byte_size FROM dpp_eu_blobs WHERE object_key = ?")
+      .bind(key)
+      .first<{ byte_size: number }>();
+    if (!meta) return null;
+    return { key, size: Number(meta.byte_size) };
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.db.prepare("DELETE FROM dpp_eu_blob_chunks WHERE object_key = ?").bind(key).run();
+    await this.db.prepare("DELETE FROM dpp_eu_blobs WHERE object_key = ?").bind(key).run();
+  }
+}
+
+/**
  * Resolves Cloudflare EU bindings (`DB_EU`, `BUCKET_EU`, `KV_LICENSES`) from:
  * 1. Explicit `overrideEnv` parameter
  * 2. Injected `globalThis.__DPP_TEST_ENV__` (Vitest real SQLite / D1 harness)
@@ -571,8 +737,11 @@ export function createInMemoryDppEnv(overrides: Partial<DppCloudflareEnv> = {}):
 export async function resolveDppEnv(
   overrideEnv?: Partial<DppCloudflareEnv>
 ): Promise<DppCloudflareEnv> {
-  if (overrideEnv?.DB_EU && overrideEnv?.BUCKET_EU && overrideEnv?.KV_LICENSES) {
-    return createInMemoryDppEnv(overrideEnv);
+  if (overrideEnv?.DB_EU && overrideEnv?.KV_LICENSES) {
+    return createInMemoryDppEnv({
+      ...overrideEnv,
+      BUCKET_EU: overrideEnv.BUCKET_EU ?? new D1BackedEuBucket(overrideEnv.DB_EU),
+    });
   }
   if (globalThis.__DPP_TEST_ENV__) {
     return {
@@ -587,10 +756,11 @@ export async function resolveDppEnv(
   try {
     const ctx = await getCloudflareContext({ async: true });
     const cfEnv = ctx.env as unknown as Partial<DppCloudflareEnv>;
-    if (cfEnv?.DB_EU && cfEnv?.BUCKET_EU && cfEnv?.KV_LICENSES) {
+    if (cfEnv?.DB_EU && cfEnv?.KV_LICENSES) {
       return {
         ...createInMemoryDppEnv(),
         ...cfEnv,
+        BUCKET_EU: cfEnv.BUCKET_EU ?? new D1BackedEuBucket(cfEnv.DB_EU),
         ...overrideEnv,
       };
     }
