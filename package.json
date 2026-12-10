@@ -5,15 +5,21 @@
   "packageManager": "pnpm@10.0.0",
   "scripts": {
     "dev": "pnpm --filter @siteready/web dev",
-    "build": "pnpm --filter @siteready/core-audit build && pnpm --filter @siteready/mcp-server build && pnpm --filter @siteready/web build",
-    "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @siteready/core-audit build && pnpm --filter @siteready/mcp-server build && pnpm --filter @siteready/web build && pnpm --filter @siteready/web build:cf && ln -sfn apps/web/.open-next .open-next",
+    "test": "pnpm --filter \"./packages/*\" --filter \"./apps/*\" test",
+    "typecheck": "tsc --noEmit && pnpm --filter \"./packages/*\" --filter \"./apps/*\" typecheck",
     "license-check": "node scripts/check-licenses.mjs",
     "growth:run": "node scripts/run-autonomous-growth.mjs",
-    "test:e2e": "vitest run --config tests/e2e/vitest.config.ts"
+    "test:e2e": "vitest run --config tests/e2e/vitest.config.ts",
+    "test:a11y-and-cookies": "vitest run tests/a11y-and-cookies.test.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.15.0",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.1.0",
+    "playwright": "^1.65.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vitest": "^3.1.2"

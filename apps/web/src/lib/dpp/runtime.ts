@@ -1,0 +1,651 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+
+/**
+ * Cloudflare-Native EU Storage Bindings & Edge-Safe Runtime Resolver
+ *
+ * - DB_EU: Cloudflare D1 (`location = "weur"` Western Europe jurisdiction)
+ * - BUCKET_EU: Cloudflare R2 (`jurisdiction = "eu"`)
+ * - KV_LICENSES: Cloudflare KV (License Key & 5-SKU quota registry)
+ *
+ * Zero native Node/C++ modules: safe for Cloudflare Workers (`.open-next/worker.js`)
+ * and deterministic in local Wrangler / Vitest environments.
+ */
+
+export interface D1RunMeta {
+  changes?: number;
+  last_row_id?: number;
+  duration?: number;
+}
+
+export interface D1Result<T = Record<string, unknown>> {
+  results: T[];
+  success: boolean;
+  meta?: D1RunMeta;
+}
+
+export interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>>;
+  run(): Promise<D1Result>;
+}
+
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatement;
+  batch<T = Record<string, unknown>>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
+  exec?(query: string): Promise<{ count: number; duration: number }>;
+}
+
+export interface R2ObjectBodyLike {
+  key: string;
+  size: number;
+  httpMetadata?: { contentType?: string };
+  customMetadata?: Record<string, string>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  text(): Promise<string>;
+}
+
+export interface R2PutOptionsLike {
+  httpMetadata?: { contentType?: string; contentDisposition?: string };
+  customMetadata?: Record<string, string>;
+}
+
+export interface R2BucketLike {
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | ReadableStream | string,
+    options?: R2PutOptionsLike
+  ): Promise<{ key: string; size: number }>;
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  head?(key: string): Promise<{ key: string; size: number } | null>;
+  delete(key: string): Promise<void>;
+}
+
+export interface KVNamespaceLike {
+  get(key: string, type?: "text"): Promise<string | null>;
+  put(
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number; metadata?: Record<string, unknown> }
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface DppCloudflareEnv {
+  DB_EU: D1DatabaseLike;
+  BUCKET_EU: R2BucketLike;
+  KV_LICENSES: KVNamespaceLike;
+  APP_URL?: string;
+  CREEM_API_KEY?: string;
+  CREEM_TEST_MODE?: string;
+  CREEM_MOCK_MODE?: string;
+  CREEM_WEBHOOK_SECRET?: string;
+  CREEM_SKU_LOCK_79?: string;
+  CREEM_SKU_SINGLE_499?: string;
+  CREEM_SKU_SINGLE_UPGRADE_420?: string;
+  CREEM_SKU_PRO_1499?: string;
+  CREEM_SKU_PRO_UPGRADE_1420?: string;
+  DPP_MAGIC_LINK_SECRET?: string;
+  VIES_MOCK_MODE?: string;
+  GEMINI_API_KEY?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+  GA4_MEASUREMENT_ID?: string;
+  GA4_API_SECRET?: string;
+  NODE_ENV?: string;
+  [key: string]: unknown;
+}
+
+declare global {
+  // Optional test harness hook populated in Vitest without polluting Worker runtime bundle
+  // eslint-disable-next-line no-var
+  var __DPP_TEST_ENV__: DppCloudflareEnv | undefined;
+}
+
+class MemoryKvNamespace implements KVNamespaceLike {
+  private readonly store = new Map<string, { value: string; expiresAt: number | null }>();
+
+  async get(key: string): Promise<string | null> {
+    const entry = this.store.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt !== null && Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  async put(
+    key: string,
+    value: string,
+    options?: { expirationTtl?: number }
+  ): Promise<void> {
+    const expiresAt =
+      options?.expirationTtl && options.expirationTtl > 0
+        ? Date.now() + options.expirationTtl * 1000
+        : null;
+    this.store.set(key, { value, expiresAt });
+  }
+
+  async delete(key: string): Promise<void> {
+    this.store.delete(key);
+  }
+}
+
+class MemoryR2Bucket implements R2BucketLike {
+  private readonly objects = new Map<
+    string,
+    {
+      bytes: Uint8Array;
+      httpMetadata?: { contentType?: string };
+      customMetadata?: Record<string, string>;
+    }
+  >();
+
+  async put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | ReadableStream | string,
+    options?: R2PutOptionsLike
+  ): Promise<{ key: string; size: number }> {
+    let bytes: Uint8Array;
+    if (typeof value === "string") {
+      bytes = new TextEncoder().encode(value);
+    } else if (value instanceof Uint8Array) {
+      bytes = new Uint8Array(value);
+    } else if (value instanceof ArrayBuffer) {
+      bytes = new Uint8Array(value);
+    } else {
+      const reader = value.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        const arr = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        chunks.push(arr);
+        total += arr.byteLength;
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        bytes.set(c, offset);
+        offset += c.byteLength;
+      }
+    }
+
+    this.objects.set(key, {
+      bytes,
+      httpMetadata: options?.httpMetadata,
+      customMetadata: options?.customMetadata,
+    });
+    return { key, size: bytes.byteLength };
+  }
+
+  async get(key: string): Promise<R2ObjectBodyLike | null> {
+    const found = this.objects.get(key);
+    if (!found) return null;
+    const copy = found.bytes;
+    return {
+      key,
+      size: copy.byteLength,
+      httpMetadata: found.httpMetadata,
+      customMetadata: found.customMetadata,
+      async arrayBuffer() {
+        return copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength) as ArrayBuffer;
+      },
+      async text() {
+        return new TextDecoder().decode(copy);
+      },
+    };
+  }
+
+  async head(key: string): Promise<{ key: string; size: number } | null> {
+    const found = this.objects.get(key);
+    if (!found) return null;
+    return { key, size: found.bytes.byteLength };
+  }
+
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+}
+
+export interface DppTenantRow {
+  tenant_id: string;
+  license_key_hash: string;
+  tier: "LOCK_79" | "SINGLE_499" | "PRO_1499";
+  custom_hostname: string | null;
+  eu_operator_name: string;
+  eu_operator_impressum_url: string;
+  upgrade_credit_used: number;
+  created_at: string;
+}
+
+export interface DppModelRow {
+  model_id: string;
+  tenant_id: string;
+  gtin14: string;
+  regulatory_mode: "ITEM_DPP" | "BATCH_QR";
+  public_json: string;
+  restricted_json: string;
+  authority_json: string;
+  manual_wcag_html: string | null;
+  operator_confirmed: number;
+  status: "LOCKED_PRE_SHIPMENT" | "PUBLISHED";
+  updated_at: string;
+}
+
+export interface DppUnitRow {
+  unit_id: string;
+  model_id: string;
+  gtin14: string;
+  identifier_type: "SERIAL" | "BATCH";
+  identifier_value: string;
+  lifecycle_status: string;
+  updated_at: string;
+}
+
+export interface DppRepairerGrantRow {
+  grant_id: string;
+  model_id: string;
+  requester_email: string;
+  vat_id: string | null;
+  verification_mode: "VIES_VERIFIED" | "PROVISIONAL_24H" | "OWNER_APPROVED";
+  expires_at: string;
+  revoked: number;
+}
+
+export interface DppAuditLogRow {
+  log_id: string;
+  model_id: string;
+  actor: string;
+  action: string;
+  payload_sha256: string;
+  prev_hash: string | null;
+  created_at: string;
+}
+
+/**
+ * Pure-JS fallback D1 store used only when Next.js runs outside Wrangler/Cloudflare context
+ * (e.g., `next build` static SSR checks) and no `__DPP_TEST_ENV__` SQLite harness is injected.
+ */
+class FallbackMemoryD1 implements D1DatabaseLike {
+  readonly tenants = new Map<string, DppTenantRow>();
+  readonly models = new Map<string, DppModelRow>();
+  readonly units = new Map<string, DppUnitRow>();
+  readonly grants = new Map<string, DppRepairerGrantRow>();
+  readonly logs: DppAuditLogRow[] = [];
+
+  prepare(query: string): D1PreparedStatement {
+    const db = this;
+    let bound: unknown[] = [];
+    const normalized = query.replace(/\s+/g, " ").trim();
+
+    const execute = (): { rows: Record<string, unknown>[]; changes: number } => {
+      const upper = normalized.toUpperCase();
+
+      if (upper.startsWith("INSERT INTO DPP_TENANTS") || upper.startsWith("INSERT OR REPLACE INTO DPP_TENANTS")) {
+        const [
+          tenant_id,
+          license_key_hash,
+          tier,
+          custom_hostname,
+          eu_operator_name,
+          eu_operator_impressum_url,
+          upgrade_credit_used,
+          created_at,
+        ] = bound;
+        const row: DppTenantRow = {
+          tenant_id: String(tenant_id),
+          license_key_hash: String(license_key_hash),
+          tier: String(tier) as DppTenantRow["tier"],
+          custom_hostname: custom_hostname ? String(custom_hostname) : null,
+          eu_operator_name: String(eu_operator_name ?? "EU Operator"),
+          eu_operator_impressum_url: String(eu_operator_impressum_url ?? "https://example.de/impressum"),
+          upgrade_credit_used: Number(upgrade_credit_used ?? 0),
+          created_at: String(created_at ?? new Date().toISOString()),
+        };
+        db.tenants.set(row.tenant_id, row);
+        return { rows: [], changes: 1 };
+      }
+
+      if (upper.startsWith("UPDATE DPP_TENANTS SET")) {
+        let changes = 0;
+        if (upper.includes("UPGRADE_CREDIT_USED = 1") && upper.includes("UPGRADE_CREDIT_USED = 0")) {
+          const targetKeyOrId = String(bound[bound.length - 1]);
+          for (const t of db.tenants.values()) {
+            if (
+              (t.license_key_hash === targetKeyOrId || t.tenant_id === targetKeyOrId) &&
+              t.upgrade_credit_used === 0
+            ) {
+              t.upgrade_credit_used = 1;
+              if (upper.includes("TIER = ?")) {
+                t.tier = String(bound[0]) as DppTenantRow["tier"];
+              }
+              changes++;
+            }
+          }
+        } else if (upper.includes("TIER = ?")) {
+          const newTier = String(bound[0]) as DppTenantRow["tier"];
+          const key = String(bound[bound.length - 1]);
+          for (const t of db.tenants.values()) {
+            if (t.license_key_hash === key || t.tenant_id === key) {
+              t.tier = newTier;
+              changes++;
+            }
+          }
+        }
+        return { rows: [], changes };
+      }
+
+      if (upper.includes("FROM DPP_MODELS") && upper.includes("JOIN DPP_TENANTS")) {
+        const results: Record<string, unknown>[] = [];
+        for (const m of db.models.values()) {
+          const t = db.tenants.get(m.tenant_id);
+          if (!t) continue;
+          const combined: Record<string, unknown> = { ...t, ...m };
+          if (upper.includes("WHERE M.GTIN14 = ?") || upper.includes("WHERE DPP_MODELS.GTIN14 = ?") || upper.includes("GTIN14 = ?")) {
+            if (m.gtin14 !== String(bound[0])) continue;
+          }
+          if (upper.includes("M.STATUS = 'PUBLISHED'") && m.status !== "PUBLISHED") continue;
+          if (upper.includes("M.OPERATOR_CONFIRMED = 1") && m.operator_confirmed !== 1) continue;
+          if (upper.includes("T.TIER = 'PRO_1499'") && t.tier !== "PRO_1499") continue;
+          results.push(combined);
+        }
+        return { rows: results, changes: 0 };
+      }
+
+      if (upper.includes("FROM DPP_TENANTS")) {
+        const results: Record<string, unknown>[] = [];
+        for (const t of db.tenants.values()) {
+          if (upper.includes("LICENSE_KEY_HASH = ?") && t.license_key_hash !== String(bound[0])) continue;
+          if (upper.includes("TENANT_ID = ?") && t.tenant_id !== String(bound[0])) continue;
+          if (upper.includes("CUSTOM_HOSTNAME = ?") && t.custom_hostname !== String(bound[0])) continue;
+          results.push({ ...t });
+        }
+        return { rows: results, changes: 0 };
+      }
+
+      if (upper.startsWith("INSERT INTO DPP_MODELS") || upper.startsWith("INSERT OR REPLACE INTO DPP_MODELS")) {
+        const [
+          model_id,
+          tenant_id,
+          gtin14,
+          regulatory_mode,
+          public_json,
+          restricted_json,
+          authority_json,
+          manual_wcag_html,
+          operator_confirmed,
+          status,
+          updated_at,
+        ] = bound;
+        const row: DppModelRow = {
+          model_id: String(model_id),
+          tenant_id: String(tenant_id),
+          gtin14: String(gtin14),
+          regulatory_mode: String(regulatory_mode) as DppModelRow["regulatory_mode"],
+          public_json: String(public_json),
+          restricted_json: String(restricted_json ?? "{}"),
+          authority_json: String(authority_json ?? "{}"),
+          manual_wcag_html: manual_wcag_html ? String(manual_wcag_html) : null,
+          operator_confirmed: Number(operator_confirmed ?? 0),
+          status: String(status ?? "LOCKED_PRE_SHIPMENT") as DppModelRow["status"],
+          updated_at: String(updated_at ?? new Date().toISOString()),
+        };
+        db.models.set(row.model_id, row);
+        return { rows: [], changes: 1 };
+      }
+
+      if (upper.includes("FROM DPP_MODELS")) {
+        const results: Record<string, unknown>[] = [];
+        for (const m of db.models.values()) {
+          if (upper.includes("GTIN14 = ?") && m.gtin14 !== String(bound[0])) continue;
+          if (upper.includes("MODEL_ID = ?") && m.model_id !== String(bound[0])) continue;
+          if (upper.includes("STATUS = 'PUBLISHED'") && m.status !== "PUBLISHED") continue;
+          results.push({ ...m });
+        }
+        return { rows: results, changes: 0 };
+      }
+
+      if (upper.startsWith("INSERT INTO DPP_UNITS") || upper.startsWith("INSERT OR REPLACE INTO DPP_UNITS")) {
+        const [unit_id, model_id, gtin14, identifier_type, identifier_value, lifecycle_status, updated_at] = bound;
+        const compositeKey = `${gtin14}:${identifier_type}:${identifier_value}`;
+        if (upper.startsWith("INSERT INTO") && db.units.has(compositeKey)) {
+          throw new Error("UNIQUE constraint failed: dpp_units.gtin14, dpp_units.identifier_type, dpp_units.identifier_value");
+        }
+        db.units.set(compositeKey, {
+          unit_id: String(unit_id),
+          model_id: String(model_id),
+          gtin14: String(gtin14),
+          identifier_type: String(identifier_type) as DppUnitRow["identifier_type"],
+          identifier_value: String(identifier_value),
+          lifecycle_status: String(lifecycle_status ?? "ORIGINAL"),
+          updated_at: String(updated_at ?? new Date().toISOString()),
+        });
+        return { rows: [], changes: 1 };
+      }
+
+      if (upper.includes("FROM DPP_UNITS")) {
+        const results: Record<string, unknown>[] = [];
+        for (const u of db.units.values()) {
+          if (
+            upper.includes("GTIN14 = ?") &&
+            upper.includes("IDENTIFIER_TYPE = ?") &&
+            upper.includes("IDENTIFIER_VALUE = ?")
+          ) {
+            if (
+              u.gtin14 !== String(bound[0]) ||
+              u.identifier_type !== String(bound[1]) ||
+              u.identifier_value !== String(bound[2])
+            ) {
+              continue;
+            }
+          }
+          results.push({ ...u });
+        }
+        return { rows: results, changes: 0 };
+      }
+
+      if (upper.startsWith("INSERT INTO DPP_REPAIRER_GRANTS")) {
+        const [grant_id, model_id, requester_email, vat_id, verification_mode, expires_at, revoked] = bound;
+        db.grants.set(String(grant_id), {
+          grant_id: String(grant_id),
+          model_id: String(model_id),
+          requester_email: String(requester_email),
+          vat_id: vat_id ? String(vat_id) : null,
+          verification_mode: String(verification_mode) as DppRepairerGrantRow["verification_mode"],
+          expires_at: String(expires_at),
+          revoked: Number(revoked ?? 0),
+        });
+        return { rows: [], changes: 1 };
+      }
+
+      if (upper.startsWith("UPDATE DPP_REPAIRER_GRANTS SET REVOKED = 1")) {
+        const id = String(bound[0]);
+        const g = db.grants.get(id);
+        if (g) {
+          g.revoked = 1;
+          return { rows: [], changes: 1 };
+        }
+        return { rows: [], changes: 0 };
+      }
+
+      if (upper.includes("FROM DPP_REPAIRER_GRANTS")) {
+        const id = String(bound[0]);
+        const g = db.grants.get(id);
+        return { rows: g ? [{ ...g }] : [], changes: 0 };
+      }
+
+      if (upper.startsWith("INSERT INTO DPP_AUDIT_LOGS")) {
+        const [log_id, model_id, actor, action, payload_sha256, prev_hash, created_at] = bound;
+        db.logs.push({
+          log_id: String(log_id),
+          model_id: String(model_id),
+          actor: String(actor),
+          action: String(action),
+          payload_sha256: String(payload_sha256),
+          prev_hash: prev_hash ? String(prev_hash) : null,
+          created_at: String(created_at ?? new Date().toISOString()),
+        });
+        return { rows: [], changes: 1 };
+      }
+
+      return { rows: [], changes: 0 };
+    };
+
+    const stmt: D1PreparedStatement = {
+      bind(...values: unknown[]) {
+        bound = values;
+        return stmt;
+      },
+      async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
+        const { rows } = execute();
+        const firstRow = rows[0];
+        if (!firstRow) return null;
+        if (colName) return (firstRow[colName] as T) ?? null;
+        return firstRow as unknown as T;
+      },
+      async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+        const { rows, changes } = execute();
+        return { results: rows as unknown as T[], success: true, meta: { changes } };
+      },
+      async run(): Promise<D1Result> {
+        const { changes } = execute();
+        return { results: [], success: true, meta: { changes } };
+      },
+    };
+    return stmt;
+  }
+
+  async batch<T = Record<string, unknown>>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+    const out: D1Result<T>[] = [];
+    for (const s of statements) {
+      out.push(await s.all<T>());
+    }
+    return out;
+  }
+}
+
+let singletonFallbackEnv: DppCloudflareEnv | null = null;
+
+export function createInMemoryDppEnv(overrides: Partial<DppCloudflareEnv> = {}): DppCloudflareEnv {
+  return {
+    DB_EU: new FallbackMemoryD1(),
+    BUCKET_EU: new MemoryR2Bucket(),
+    KV_LICENSES: new MemoryKvNamespace(),
+    APP_URL: process.env.APP_URL ?? "https://siteready.agiscorecard.com",
+    CREEM_API_KEY: process.env.CREEM_API_KEY,
+    CREEM_TEST_MODE: process.env.CREEM_TEST_MODE,
+    CREEM_MOCK_MODE: process.env.CREEM_MOCK_MODE,
+    CREEM_WEBHOOK_SECRET: process.env.CREEM_WEBHOOK_SECRET,
+    CREEM_SKU_LOCK_79: process.env.CREEM_SKU_LOCK_79 ?? "prod_dpp_lock_79",
+    CREEM_SKU_SINGLE_499: process.env.CREEM_SKU_SINGLE_499 ?? "prod_dpp_single_499",
+    CREEM_SKU_SINGLE_UPGRADE_420:
+      process.env.CREEM_SKU_SINGLE_UPGRADE_420 ?? "prod_dpp_single_upgrade_420",
+    CREEM_SKU_PRO_1499: process.env.CREEM_SKU_PRO_1499 ?? "prod_dpp_pro_1499",
+    CREEM_SKU_PRO_UPGRADE_1420:
+      process.env.CREEM_SKU_PRO_UPGRADE_1420 ?? "prod_dpp_pro_upgrade_1420",
+    DPP_MAGIC_LINK_SECRET:
+      process.env.DPP_MAGIC_LINK_SECRET ??
+      process.env.CREEM_WEBHOOK_SECRET ??
+      "siteready-dpp-local-hmac-secret",
+    VIES_MOCK_MODE: process.env.VIES_MOCK_MODE,
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID: process.env.TELEGRAM_CHAT_ID,
+    GA4_MEASUREMENT_ID: process.env.GA4_MEASUREMENT_ID ?? "G-FZXLMBB5QB",
+    GA4_API_SECRET: process.env.GA4_API_SECRET,
+    NODE_ENV: process.env.NODE_ENV,
+    ...overrides,
+  };
+}
+
+/**
+ * Resolves Cloudflare EU bindings (`DB_EU`, `BUCKET_EU`, `KV_LICENSES`) from:
+ * 1. Explicit `overrideEnv` parameter
+ * 2. Injected `globalThis.__DPP_TEST_ENV__` (Vitest real SQLite / D1 harness)
+ * 3. Active Cloudflare Worker context (`getCloudflareContext({ async: true })`)
+ * 4. Process-local pure-JS fallback (for `next build` static generation)
+ */
+export async function resolveDppEnv(
+  overrideEnv?: Partial<DppCloudflareEnv>
+): Promise<DppCloudflareEnv> {
+  if (overrideEnv?.DB_EU && overrideEnv?.BUCKET_EU && overrideEnv?.KV_LICENSES) {
+    return createInMemoryDppEnv(overrideEnv);
+  }
+  if (globalThis.__DPP_TEST_ENV__) {
+    return {
+      ...globalThis.__DPP_TEST_ENV__,
+      ...overrideEnv,
+      VIES_MOCK_MODE:
+        overrideEnv?.VIES_MOCK_MODE ??
+        process.env.VIES_MOCK_MODE ??
+        globalThis.__DPP_TEST_ENV__.VIES_MOCK_MODE,
+    };
+  }
+  try {
+    const ctx = await getCloudflareContext({ async: true });
+    const cfEnv = ctx.env as unknown as Partial<DppCloudflareEnv>;
+    if (cfEnv?.DB_EU && cfEnv?.BUCKET_EU && cfEnv?.KV_LICENSES) {
+      return {
+        ...createInMemoryDppEnv(),
+        ...cfEnv,
+        ...overrideEnv,
+      };
+    }
+  } catch {
+    // Outside OpenNext / Cloudflare request context
+  }
+  if (!singletonFallbackEnv) {
+    singletonFallbackEnv = createInMemoryDppEnv();
+  }
+  return {
+    ...singletonFallbackEnv,
+    ...overrideEnv,
+  };
+}
+
+/**
+ * Computes SHA-256 hex digest using standard Web Crypto (`crypto.subtle`) so it runs
+ * identically in Cloudflare Workers Edge Runtime and Node 22.
+ */
+export async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Computes HMAC-SHA256 hex signature using standard Web Crypto (`crypto.subtle`).
+ */
+export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sig))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Constant-time hex signature comparison safe for Cloudflare Workers without Buffer.
+ */
+export function timingSafeHexEqual(a: string, b: string): boolean {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}

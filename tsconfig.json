@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": false,
+    "noEmit": true,
+    "incremental": true,
+    "jsx": "react-jsx",
+    "declaration": false,
+    "declarationMap": false,
+    "paths": {
+      "@/*": ["./apps/web/src/*"],
+      "@siteready/core-audit": ["./packages/core-audit/src/index.ts"],
+      "@siteready/core-audit/*": ["./packages/core-audit/src/*"]
+    }
+  },
+  "include": [
+    "apps/web/next-env.d.ts",
+    "apps/web/src/**/*.ts",
+    "apps/web/src/**/*.tsx",
+    "packages/core-audit/src/**/*.ts",
+    "packages/mcp-server/src/**/*.ts",
+    "mcp/**/*.ts",
+    "tests/*.ts",
+    "tests/*.tsx",
+    "tests/helpers/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "apps/web/node_modules",
+    "apps/web/.next",
+    "apps/web/.open-next",
+    "apps/web/worker-configuration.d.ts"
+  ]
+}

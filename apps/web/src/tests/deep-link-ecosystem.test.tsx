@@ -12,7 +12,7 @@ import { runInitialDeepLinkAutoScan } from "@/components/AuditScannerWidget";
 import { BUILDER_TOOLKIT_CARDS, BuilderToolkitStrip } from "@/components/BuilderToolkitStrip";
 import { ECOSYSTEM_NAV_LINKS, SiteFooter, SiteHeader } from "@/components/SiteChrome";
 import { PreviewResultView } from "@/components/PreviewResultView";
-import HomePage, { metadata as homeMetadata } from "@/app/page";
+import HomePage, { metadata as homeMetadata } from "@/app/(marketing)/page";
 import type { TruncatedAuditPreview } from "@/lib/preview";
 
 const SAMPLE_PREVIEW: TruncatedAuditPreview = {

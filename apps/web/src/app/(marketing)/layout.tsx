@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getSiteOrigin } from "@/lib/site-config";
-import "./globals.css";
+import "../globals.css";
 
 const siteOrigin = getSiteOrigin();
 

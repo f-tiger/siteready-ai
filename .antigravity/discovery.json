@@ -1,0 +1,66 @@
+{
+  "discovered_at": "2026-12-10T12:08:00Z",
+  "workspace_root": "/home/antigravity/f-tiger/siteready-ai",
+  "root_package_name": "siteready-ai",
+  "web_package_root": "apps/web",
+  "web_package_name": "@siteready/web",
+  "app_root": "apps/web/src/app",
+  "lib_root": "apps/web/src/lib",
+  "wrangler_config_path": "apps/web/wrangler.jsonc",
+  "d1_migrations_dir": "apps/web/migrations",
+  "cloudflare_adapter": {
+    "package": "@opennextjs/cloudflare",
+    "version": "^1.2.1",
+    "build_command": "opennextjs-cloudflare build",
+    "worker_bundle_path": "apps/web/.open-next/worker.js"
+  },
+  "package_manager": "pnpm@10.0.0",
+  "wcag_scanner_exports": {
+    "package": "@siteready/core-audit",
+    "entry": "packages/core-audit/src/index.ts",
+    "exports": [
+      "auditWcagHtml",
+      "runSiteAudit",
+      "guardedFetchHtml",
+      "UrlGuardError",
+      "WCAG_AUTOMATED_DISCLAIMER",
+      "generateAccessibilityStatement"
+    ]
+  },
+  "llms_generator_exports": {
+    "package": "@siteready/core-audit",
+    "entry": "packages/core-audit/src/llms-generator.ts",
+    "exports": [
+      "generateLlmsTxt"
+    ]
+  },
+  "mcp_server_entries": {
+    "stdio_index": "packages/mcp-server/src/index.ts",
+    "stdio_tools": "packages/mcp-server/src/tools.ts",
+    "web_http_route": "apps/web/src/app/api/mcp/route.ts",
+    "dpp_tool_path": "mcp/tools/search-eu-energy-skus.ts"
+  },
+  "creem_webhook_route": {
+    "path": "apps/web/src/app/api/webhooks/creem/route.ts",
+    "handler_signature": "export async function POST(req: Request): Promise<NextResponse>",
+    "signature_header": "creem-signature",
+    "secret_env": "CREEM_WEBHOOK_SECRET",
+    "verifier_import": "@/lib/creem#verifyCreemWebhookSignature"
+  },
+  "ga4_integration": {
+    "property_id": "G-FZXLMBB5QB",
+    "property_label": "OPC 真实变现雷达（agiscorecard）",
+    "bridge_component": "apps/web/src/components/FleetGa4Bridge.tsx",
+    "marketing_layout": "apps/web/src/app/(marketing)/layout.tsx",
+    "dpp_cookie_free_layout": "apps/web/src/app/(dpp)/layout.tsx"
+  },
+  "agi_site_mounted": true,
+  "agi_site_root": "/home/antigravity/f-tiger/agi-site",
+  "agi_site_paths": {
+    "getecoback_root": "/home/antigravity/f-tiger/agi-site/sites/getecoback",
+    "ecoback_shorts_dir": "/home/antigravity/f-tiger/agi-site/ecoback_shorts",
+    "ecoback_shorts_runner": "/home/antigravity/f-tiger/agi-site/ecoback_shorts/run_daily_short.py",
+    "lead_radar_dir": "/home/antigravity/f-tiger/agi-site/tools/siteready-lead-radar",
+    "lead_radar_scan": "/home/antigravity/f-tiger/agi-site/tools/siteready-lead-radar/scan.mjs"
+  }
+}
