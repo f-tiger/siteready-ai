@@ -3,6 +3,7 @@ import { CreemApiError } from "@/lib/creem";
 import {
   DppCheckoutError,
   createDppCreemCheckoutSession,
+  isDppSkuCode,
 } from "@/lib/billing/dpp-creem-handler";
 
 /**
@@ -11,7 +12,7 @@ import {
  * Creates a server-side Creem checkout session (`POST /v1/checkouts` via `x-api-key`,
  * or deterministic signed mock checkout URL in non-production mock mode) for the 5
  * EU Battery DPP SKUs:
- * - LOCK_79 ($79 one-time Pre-Shipment CMYK K100 QR Lock)
+ * - LOCK_79 ($79 one-time Pre-Shipment CMYK K100 QR Lock; supports `lock_mode: "pre_cny"` GTIN-optional slot reservation)
  * - SINGLE_499 ($499/yr 1 battery line)
  * - SINGLE_UPGRADE_420 ($420/yr net upgrade — requires unredeemed LOCK_79 licenseKey)
  * - PRO_1499 ($1,499/yr Multi-SKU Pro + EcoBack DE channel perk)
@@ -28,8 +29,32 @@ export async function POST(req: Request): Promise<NextResponse> {
     );
   }
 
+  let normalizedBody = rawBody;
+  if (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)) {
+    const rec = { ...(rawBody as Record<string, unknown>) };
+    const lockMode =
+      typeof rec.lock_mode === "string"
+        ? rec.lock_mode.trim()
+        : typeof rec.lockMode === "string"
+          ? rec.lockMode.trim()
+          : "";
+    if (lockMode === "pre_cny") {
+      if (rec.sku === undefined || rec.sku === null || rec.sku === "") {
+        rec.sku = "LOCK_79";
+      } else if (typeof rec.sku === "string" && !isDppSkuCode(rec.sku)) {
+        // Outreach links pass `?domain=brand.de&sku=MODEL-SKU&lock_mode=pre_cny`:
+        // preserve customer model SKU in `model_sku` while billing `LOCK_79` ($79).
+        if (!rec.model_sku && !rec.modelSku) {
+          rec.model_sku = rec.sku.trim();
+        }
+        rec.sku = "LOCK_79";
+      }
+    }
+    normalizedBody = rec;
+  }
+
   try {
-    const session = await createDppCreemCheckoutSession(rawBody);
+    const session = await createDppCreemCheckoutSession(normalizedBody);
     return NextResponse.json(
       {
         checkoutId: session.checkoutId,
@@ -40,6 +65,7 @@ export async function POST(req: Request): Promise<NextResponse> {
         priceUsd: session.priceUsd,
         mode: session.mode,
         metadata: session.metadata,
+        reservedSlot: session.reservedSlot ?? null,
       },
       {
         status: 200,

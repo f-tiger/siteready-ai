@@ -83,6 +83,8 @@ export function EuBatteryCheckoutForm() {
   const [gtin, setGtin] = useState("");
   const [email, setEmail] = useState("");
   const [referralDomain, setReferralDomain] = useState("");
+  const [lockMode, setLockMode] = useState<"" | "pre_cny">("");
+  const [modelSku, setModelSku] = useState("");
   const [tosAccepted, setTosAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -98,9 +100,15 @@ export function EuBatteryCheckoutForm() {
         setCustomHostname(`id.${domainParam.toLowerCase().replace(/^www\./, "")}`);
       }
     }
-    const skuParam = params.get("sku")?.trim() as SelectableSku | null;
+    const lockModeParam = params.get("lock_mode")?.trim();
+    if (lockModeParam === "pre_cny") {
+      setLockMode("pre_cny");
+    }
+    const skuParam = params.get("sku")?.trim() ?? "";
     if (skuParam && SKU_OPTIONS.some((o) => o.sku === skuParam)) {
-      setSelectedSku(skuParam);
+      setSelectedSku(skuParam as SelectableSku);
+    } else if (skuParam) {
+      setModelSku(skuParam.slice(0, 120));
     }
     if (params.get("checkout") === "success") {
       setCheckoutNotice(
@@ -149,7 +157,16 @@ export function EuBatteryCheckoutForm() {
       if (customHostname.trim()) payload.customHostname = customHostname.trim();
       if (gtin.trim()) payload.gtin = gtin.trim();
       if (email.trim()) payload.email = email.trim();
-      if (referralDomain.trim()) payload.domain = referralDomain.trim();
+      if (referralDomain.trim()) {
+        payload.domain = referralDomain.trim();
+        payload.lead_domain = referralDomain.trim();
+      }
+      if (selectedSku === "LOCK_79" && lockMode === "pre_cny") {
+        payload.lock_mode = "pre_cny";
+      }
+      if (modelSku.trim()) {
+        payload.model_sku = modelSku.trim();
+      }
 
       const res = await fetch("/api/dpp/checkout", {
         method: "POST",

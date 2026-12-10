@@ -1,0 +1,48 @@
+{
+  "version": "1.0.0",
+  "description": "Third-Party EU Authorized Representative ('欧代') domains, non-buyer local-part prefixes, and commercial buyer role priority ranking for SiteReady AI Round-2 GTM.",
+  "blocked_eu_rep_domains": [
+    "apex-ce.com",
+    "apexcespecialists.com",
+    "prolinx.eu",
+    "prolinx-global.com",
+    "euhob.com",
+    "sun-gmbh.de",
+    "sungmbh.com",
+    "vishtec.com",
+    "ecrep.eu",
+    "ce-marking.eu",
+    "kingsmead-service.com",
+    "bellacocool.de",
+    "cstar-eu.com",
+    "vatglobal.com",
+    "avaskgroup.com"
+  ],
+  "blocked_local_prefixes": [
+    "datenschutz@",
+    "privacy@",
+    "gdpr@",
+    "dpo@",
+    "legal@",
+    "abuse@",
+    "noreply@",
+    "no-reply@",
+    "jobs@",
+    "careers@",
+    "returns@"
+  ],
+  "prioritized_buyer_roles": [
+    "b2b@",
+    "dealer@",
+    "partner@",
+    "wholesale@",
+    "product@",
+    "compliance@",
+    "ce@",
+    "founder@",
+    "ceo@",
+    "info@",
+    "kontakt@",
+    "support@"
+  ]
+}

@@ -238,8 +238,10 @@ export interface DppPreviewSlotView {
 export interface ThreeCutSmbDiagnosticData {
   domain: string;
   liveFetchSucceeded: boolean;
+  syncedSnapshotApplied?: boolean;
   scanNotice: string | null;
   lock79Href: string;
+  modelSku: string;
   cut1: {
     passedChecks: number;
     totalChecks: number;
@@ -267,6 +269,26 @@ export interface ThreeCutSmbDiagnosticData {
   };
 }
 
+export interface SyncedGtmLeadAuditRow {
+  domain?: string;
+  brand_name?: string | null;
+  flagship_sku?: string | null;
+  sub_vertical?: string | null;
+  wcag_critical_count?: number | null;
+  audit_snapshot_json?: string | null;
+}
+
+export function buildPreCnyLock79Href(domain: string, modelSku?: string | null): string {
+  const cleanSku = (modelSku ?? "").trim();
+  const params = new URLSearchParams();
+  params.set("domain", domain);
+  if (cleanSku) {
+    params.set("sku", cleanSku);
+  }
+  params.set("lock_mode", "pre_cny");
+  return `/eu-battery?${params.toString()}`;
+}
+
 function parseNumberToken(raw: string | undefined): number | null {
   if (!raw) return null;
   const n = Number.parseFloat(raw.replace(",", "."));
@@ -277,7 +299,6 @@ export async function buildThreeCutSmbDiagnostic(
   domain: string,
   deps?: { fetchFn?: typeof fetch; lookupFn?: DnsLookupFn }
 ): Promise<{ enterpriseBlocked: EnterpriseScopeCheck | null; diagnostic: ThreeCutSmbDiagnosticData | null }> {
-  const lock79Href = `/eu-battery?domain=${encodeURIComponent(domain)}`;
   let html = "";
   let finalUrl = `https://${domain}`;
   let liveFetchSucceeded = false;
@@ -364,6 +385,13 @@ export async function buildThreeCutSmbDiagnostic(
     (h1Match && stripTags(h1Match[1]).slice(0, 80)) ||
     (titleMatch && stripTags(titleMatch[1]).split(/[—|–-]/)[0]?.trim().slice(0, 80)) ||
     `${brandName} EU-Batteriemodell`;
+  const modelSku =
+    modelName
+      .toUpperCase()
+      .replace(/[^A-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "EU-BATTERY-SKU";
+  const lock79Href = `/eu-battery?domain=${encodeURIComponent(domain)}`;
 
   const kwhMatch = plainText.match(/\b(\d{1,3}(?:[.,]\d{1,3})?)\s*kwh\b/i);
   const whMatch = plainText.match(/\b(\d{2,5}(?:[.,]\d{1,2})?)\s*wh\b/i);
@@ -509,6 +537,7 @@ export async function buildThreeCutSmbDiagnostic(
       liveFetchSucceeded,
       scanNotice,
       lock79Href,
+      modelSku,
       cut1: {
         passedChecks: wcag.passedChecks,
         totalChecks: wcag.totalChecks,
@@ -534,6 +563,167 @@ export async function buildThreeCutSmbDiagnostic(
         missingAiProcurementSignals,
         ecobackTariffEurPerKwh: 0.34,
       },
+    },
+  };
+}
+
+/**
+ * Fallback & enrichment layer hydrating `/scorecard/eu-audit/[domain]` from
+ * `DB_EU.gtm_leads.audit_snapshot_json` (synced via `POST /api/internal/gtm-telemetry`
+ * by CLI runners) when static artifacts or live storefront fetches are unavailable,
+ * while preserving truthful `null` lab metrics (`GEMINI.md` §6).
+ */
+export function applySyncedGtmAuditSnapshot(
+  base: ThreeCutSmbDiagnosticData,
+  leadRow: SyncedGtmLeadAuditRow | null | undefined,
+  querySkuOverride?: string | null
+): ThreeCutSmbDiagnosticData {
+  const overrideSku = (querySkuOverride ?? "").trim();
+  if (!leadRow && !overrideSku) {
+    return {
+      ...base,
+      lock79Href: buildPreCnyLock79Href(base.domain, base.modelSku),
+    };
+  }
+
+  let parsedSnapshot: Record<string, unknown> | null = null;
+  if (typeof leadRow?.audit_snapshot_json === "string" && leadRow.audit_snapshot_json.trim()) {
+    try {
+      const candidate = JSON.parse(leadRow.audit_snapshot_json) as unknown;
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+        parsedSnapshot = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsedSnapshot = null;
+    }
+  }
+
+  const syncedBrand =
+    (typeof leadRow?.brand_name === "string" && leadRow.brand_name.trim()) ||
+    base.cut2.brandName;
+  const syncedFlagshipSku =
+    overrideSku ||
+    (typeof leadRow?.flagship_sku === "string" && leadRow.flagship_sku.trim()) ||
+    base.modelSku;
+
+  const syncedFindings: Array<{
+    area: string;
+    criterion: string;
+    severity: "error" | "warning";
+    detail: string;
+  }> = [];
+
+  if (parsedSnapshot) {
+    // Format A: `eu-energy-runner.mjs` 3-Cut report (`cut1_bfsg_eaa.views.*`)
+    const cut1Obj = parsedSnapshot.cut1_bfsg_eaa as Record<string, unknown> | undefined;
+    const views = cut1Obj?.views as Record<string, { violations?: Array<Record<string, unknown>> }> | undefined;
+    if (views && typeof views === "object") {
+      const viewEntries: Array<[string, string]> = [
+        ["homepage", "Storefront & Produkt-DOM"],
+        ["cookieModal", "Cookie-Consent-Modal"],
+        ["productView", "Variantenwahl & Checkout"],
+      ];
+      for (const [viewKey, areaLabel] of viewEntries) {
+        const list = views[viewKey]?.violations;
+        if (!Array.isArray(list)) continue;
+        for (const v of list.slice(0, 3)) {
+          const detail =
+            (typeof v.help === "string" && v.help.trim()) ||
+            (typeof v.description === "string" && v.description.trim()) ||
+            (typeof v.id === "string" && `Befund: ${v.id}`) ||
+            "";
+          if (!detail) continue;
+          const criterion =
+            (typeof v.id === "string" && v.id.trim()) || "WCAG 2.2 AA / BFSG";
+          const impact = typeof v.impact === "string" ? v.impact : "serious";
+          syncedFindings.push({
+            area: areaLabel,
+            criterion,
+            severity: impact === "minor" || impact === "moderate" ? "warning" : "error",
+            detail,
+          });
+        }
+      }
+    }
+
+    // Format B: Direct `storefrontFindings` or `violations` array in synced telemetry snapshot
+    const flatList = Array.isArray(parsedSnapshot.storefrontFindings)
+      ? parsedSnapshot.storefrontFindings
+      : Array.isArray(parsedSnapshot.violations)
+        ? parsedSnapshot.violations
+        : [];
+    for (const item of flatList.slice(0, 5)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const detail =
+        (typeof rec.detail === "string" && rec.detail.trim()) ||
+        (typeof rec.message === "string" && rec.message.trim()) ||
+        (typeof rec.help === "string" && rec.help.trim()) ||
+        "";
+      if (!detail) continue;
+      syncedFindings.push({
+        area:
+          (typeof rec.area === "string" && rec.area.trim()) ||
+          "Synchronisierter BFSG / WCAG-Befund",
+        criterion:
+          (typeof rec.criterion === "string" && rec.criterion.trim()) ||
+          (typeof rec.id === "string" && rec.id.trim()) ||
+          "WCAG 2.2 AA",
+        severity: rec.severity === "warning" ? "warning" : "error",
+        detail,
+      });
+    }
+  }
+
+  const useSyncedFindings =
+    (!base.liveFetchSucceeded || base.cut1.storefrontFindings.length === 0) &&
+    syncedFindings.length > 0;
+  const effectiveFindings = useSyncedFindings
+    ? syncedFindings.slice(0, 6)
+    : base.cut1.storefrontFindings;
+
+  const syncedCriticalCount =
+    typeof leadRow?.wcag_critical_count === "number" && leadRow.wcag_critical_count > 0
+      ? leadRow.wcag_critical_count
+      : 0;
+  const effectiveErrorCount =
+    base.cut1.errorCount > 0
+      ? base.cut1.errorCount
+      : Math.max(
+          syncedCriticalCount,
+          effectiveFindings.filter((f) => f.severity === "error").length
+        );
+
+  const effectiveModelName =
+    !base.liveFetchSucceeded && leadRow?.flagship_sku?.trim()
+      ? `${syncedBrand} — ${leadRow.flagship_sku.trim()}`
+      : base.cut2.modelName;
+
+  const snapshotApplied = Boolean(
+    parsedSnapshot && (!base.liveFetchSucceeded || useSyncedFindings)
+  );
+
+  return {
+    ...base,
+    syncedSnapshotApplied: snapshotApplied,
+    scanNotice: snapshotApplied
+      ? "Synchronisierter CLI-Audit-Snapshot (DB_EU) aktiv — verifizierte Storefront-Befunde geladen; Laborpflichtwerte (CO2 / Rezyklate) bleiben wahrheitsgemäß null."
+      : base.scanNotice,
+    modelSku: syncedFlagshipSku,
+    lock79Href: buildPreCnyLock79Href(base.domain, syncedFlagshipSku),
+    cut1: {
+      ...base.cut1,
+      errorCount: effectiveErrorCount,
+      passedChecks:
+        !base.liveFetchSucceeded && effectiveErrorCount > 0
+          ? Math.max(0, base.cut1.totalChecks - Math.min(base.cut1.totalChecks, effectiveErrorCount))
+          : base.cut1.passedChecks,
+      storefrontFindings: effectiveFindings,
+    },
+    cut2: {
+      ...base.cut2,
+      brandName: syncedBrand,
+      modelName: effectiveModelName,
     },
   };
 }

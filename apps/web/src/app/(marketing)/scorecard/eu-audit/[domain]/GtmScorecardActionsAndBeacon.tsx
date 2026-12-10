@@ -1,0 +1,262 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
+  Download,
+  ExternalLink,
+  FileArchive,
+  QrCode,
+} from "lucide-react";
+import type { GtmIntentEventType } from "@/lib/gtm/human-intent-guard";
+
+export interface GtmScorecardActionsAndBeaconProps {
+  domain: string;
+  lock79Href: string;
+  modelSku: string;
+}
+
+/**
+ * Cookie-free human-intent telemetry beacon & conversion proof bar for `/scorecard/eu-audit/[domain]`:
+ * - Zero cookies (`document.cookie` untouched), zero `localStorage`, zero PII.
+ * - Filters automated headless sandboxes client-side and sends raw interaction proof
+ *   (`webdriver`, `viewport_width`, `pointer_moves`, `scroll_pct`, `explicit_click`)
+ *   for server-side verification in `POST /api/scorecard/intent-ping`.
+ * - Provides 1-click zero-email-gate Sample CMYK K100 Preflight download (`0 0 0 1 setcmykcolor`),
+ *   Escape Hatch `.zip` architecture inspection, and pre-filled `$79` `pre_cny` checkout CTA
+ *   with WorldFirst / PingPong / Airwallex corporate virtual card & instant HK/EU Commercial Invoice copy.
+ */
+export function GtmScorecardActionsAndBeacon({
+  domain,
+  lock79Href,
+  modelSku,
+}: GtmScorecardActionsAndBeaconProps) {
+  const [escapeHatchOpen, setEscapeHatchOpen] = useState(false);
+
+  const pointerMovesRef = useRef(0);
+  const maxScrollPctRef = useRef(0);
+  const dwellElapsedRef = useRef(false);
+  const sentEventsRef = useRef<Set<GtmIntentEventType>>(new Set());
+
+  const fireIntentPing = useCallback(
+    (eventType: GtmIntentEventType, explicitClick: boolean) => {
+      if (typeof window === "undefined" || typeof navigator === "undefined") return;
+      if (sentEventsRef.current.has(eventType)) return;
+
+      const isWebdriver = Boolean(navigator.webdriver);
+      const viewportWidth = window.innerWidth || 0;
+      const pointerMoves = pointerMovesRef.current;
+      const scrollPct = maxScrollPctRef.current;
+
+      if (isWebdriver || viewportWidth <= 300) {
+        return;
+      }
+      if (
+        eventType === "HUMAN_DWELL_20S" &&
+        pointerMoves < 3 &&
+        scrollPct < 15
+      ) {
+        return;
+      }
+
+      sentEventsRef.current.add(eventType);
+
+      const payload = JSON.stringify({
+        domain,
+        event_type: eventType,
+        webdriver: isWebdriver,
+        viewport_width: viewportWidth,
+        pointer_moves: pointerMoves,
+        scroll_pct: scrollPct,
+        explicit_click: explicitClick,
+      });
+
+      try {
+        void fetch("/api/scorecard/intent-ping", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+          credentials: "omit",
+        }).catch(() => {
+          // Non-blocking telemetry
+        });
+      } catch {
+        // Non-blocking telemetry
+      }
+    },
+    [domain]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const maybeFlushDwell = () => {
+      if (!dwellElapsedRef.current) return;
+      if (pointerMovesRef.current >= 3 || maxScrollPctRef.current >= 15) {
+        fireIntentPing("HUMAN_DWELL_20S", false);
+      }
+    };
+
+    const handlePointerMove = () => {
+      pointerMovesRef.current = Math.min(pointerMovesRef.current + 1, 500);
+      maybeFlushDwell();
+    };
+
+    const handleScroll = () => {
+      const docEl = document.documentElement;
+      const scrollable = Math.max(docEl.scrollHeight - window.innerHeight, 1);
+      const pct = Math.min(
+        100,
+        Math.max(0, Math.round((window.scrollY / scrollable) * 100))
+      );
+      if (pct > maxScrollPctRef.current) {
+        maxScrollPctRef.current = pct;
+      }
+      maybeFlushDwell();
+    };
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("scroll", handleScroll, { passive: true });
+
+    const dwellTimer = window.setTimeout(() => {
+      dwellElapsedRef.current = true;
+      maybeFlushDwell();
+    }, 20_000);
+
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("scroll", handleScroll);
+      window.clearTimeout(dwellTimer);
+    };
+  }, [fireIntentPing]);
+
+  const samplePdfHref = `/api/scorecard/sample-cmyk?domain=${encodeURIComponent(domain)}&format=pdf`;
+  const sampleEpsHref = `/api/scorecard/sample-cmyk?domain=${encodeURIComponent(domain)}&format=eps`;
+  const demoDppHref = "/01/06291041500213/21/DEMO01";
+
+  const handleToggleEscapeHatch = () => {
+    const next = !escapeHatchOpen;
+    setEscapeHatchOpen(next);
+    if (next) {
+      fireIntentPing("ESCAPE_HATCH_EXPAND", true);
+    }
+  };
+
+  return (
+    <div className="relative z-10 rounded-2xl border border-emerald-400/40 bg-slate-950/95 p-5 sm:p-6 space-y-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="space-y-1.5 max-w-2xl">
+          <h3 className="text-base sm:text-lg font-bold text-white">
+            Karton- &amp; Typenschild-Druck vor CNY-Werksschluss sichern — ohne auf Labor-PDFs zu warten
+          </h3>
+          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Reservieren Sie Ihre unveränderliche GS1 Digital Link Route für{" "}
+            <strong className="text-white">{modelSku}</strong> im{" "}
+            <code>LOCKED_PRE_SHIPMENT</code>-Modus (GTIN optional nachreichbar) inkl.{" "}
+            <strong className="text-white">
+              CMYK K100 Vektor-EPS (<code>0 0 0 1 setcmykcolor</code>) &amp; PDF-Druckbogen
+            </strong>
+            . Die $79 werden zu 100 % auf Ihr späteres $499 / $1.499 Jahres-Release angerechnet.
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-stretch sm:items-center gap-3 shrink-0">
+          <a
+            href={samplePdfHref}
+            onClick={() => fireIntentPing("SAMPLE_CMYK_DOWNLOAD", true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 font-semibold px-4 py-3 text-xs sm:text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+          >
+            <Download className="h-4 w-4 text-indigo-300 shrink-0" aria-hidden="true" />
+            <span>1-Click Sample CMYK K100 Preflight (PDF)</span>
+          </a>
+
+          <Link
+            href={lock79Href}
+            onClick={() => fireIntentPing("CHECKOUT_79_CLICK", true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold px-5 py-3 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200"
+          >
+            <QrCode className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>$79 Pre-Shipment CMYK K100 QR Lock</span>
+            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Exporter Virtual Card & Instant HK/EU Commercial Invoice Micro-Copy + Secondary Proof Links */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-t border-slate-800 pt-4 text-xs text-slate-300">
+        <p className="flex items-start sm:items-center gap-2 leading-relaxed">
+          <CreditCard className="h-4 w-4 text-emerald-300 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+          <span>
+            <strong className="text-white">Cross-Border Checkout Ready:</strong> Supports{" "}
+            <strong className="text-emerald-200">
+              WorldFirst, PingPong &amp; Airwallex corporate virtual cards
+            </strong>{" "}
+            (Visa / Mastercard) with{" "}
+            <strong className="text-emerald-200">
+              instant HK / EU Commercial Invoice
+            </strong>{" "}
+            generation &amp; zero email gate on pre-press CMYK samples.
+          </span>
+        </p>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <a
+            href={sampleEpsHref}
+            onClick={() => fireIntentPing("SAMPLE_CMYK_DOWNLOAD", true)}
+            className="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200 underline underline-offset-4"
+          >
+            <span>Raw K100 .EPS Specimen</span>
+          </a>
+
+          <Link
+            href={demoDppHref}
+            onClick={() => fireIntentPing("PREVIEW_DPP_CLICK", true)}
+            className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 underline underline-offset-4"
+          >
+            <span>Live Cookie-Free GS1 Demo</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+
+          <button
+            type="button"
+            aria-expanded={escapeHatchOpen}
+            aria-controls="escape-hatch-spec-panel"
+            onClick={handleToggleEscapeHatch}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-slate-200 font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+          >
+            <FileArchive className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+            <span>Offline Worker .ZIP Escape Hatch</span>
+            {escapeHatchOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {escapeHatchOpen && (
+        <div
+          id="escape-hatch-spec-panel"
+          className="rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-xs text-slate-200 space-y-2 leading-relaxed"
+        >
+          <p className="font-semibold text-white">
+            Zero-Lock-In BYOC CNAME + Self-Custody Cloudflare Worker <code>.zip</code> Escape Hatch:
+          </p>
+          <p>
+            Point <code>id.{domain}</code> via CNAME from day one. At any point during the 10-year
+            statutory EU battery lifecycle, export a zero-dependency standalone{" "}
+            <code>worker.js</code> + WCAG 2.2 AA HTML + GS1 <code>application/ld+json</code> +{" "}
+            <code>/llms.txt</code> archive deployable directly to your own Cloudflare account in one
+            command — ensuring physical battery QR codes printed before shipment never break.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

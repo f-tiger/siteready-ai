@@ -13,8 +13,12 @@ import {
 } from "lucide-react";
 import { WCAG_AUTOMATED_DISCLAIMER } from "@siteready/core-audit";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { resolveDppEnv } from "@/lib/dpp/runtime";
 import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
+import { GtmScorecardActionsAndBeacon } from "./GtmScorecardActionsAndBeacon";
 import {
+  type SyncedGtmLeadAuditRow,
+  applySyncedGtmAuditSnapshot,
   buildThreeCutSmbDiagnostic,
   checkEnterpriseScopeSync,
 } from "./eu-audit-model";
@@ -22,6 +26,7 @@ import {
 export const dynamic = "force-dynamic";
 
 type RouteParams = Promise<{ domain: string }>;
+type RouteSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export async function generateMetadata({
   params,
@@ -110,10 +115,26 @@ function EnterpriseOutOfScopeNotice({
   );
 }
 
+async function loadSyncedGtmLeadRow(domain: string): Promise<SyncedGtmLeadAuditRow | null> {
+  try {
+    const env = await resolveDppEnv();
+    const row = await env.DB_EU.prepare(
+      "SELECT domain, brand_name, flagship_sku, sub_vertical, wcag_critical_count, audit_snapshot_json FROM gtm_leads WHERE domain = ?"
+    )
+      .bind(domain)
+      .first<SyncedGtmLeadAuditRow>();
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function EuSmbAuditScorecardPage({
   params,
+  searchParams,
 }: {
   params: RouteParams;
+  searchParams?: RouteSearchParams;
 }) {
   const { domain: rawDomain } = await params;
 
@@ -159,8 +180,14 @@ export default async function EuSmbAuditScorecardPage({
     );
   }
 
-  const { enterpriseBlocked, diagnostic } = await buildThreeCutSmbDiagnostic(domain);
-  if (enterpriseBlocked?.outOfScope || !diagnostic) {
+  const [{ enterpriseBlocked, diagnostic: baseDiagnostic }, syncedGtmRow, resolvedQuery] =
+    await Promise.all([
+      buildThreeCutSmbDiagnostic(domain),
+      loadSyncedGtmLeadRow(domain),
+      searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+
+  if (enterpriseBlocked?.outOfScope || !baseDiagnostic) {
     return (
       <EnterpriseOutOfScopeNotice
         rawDomain={domain}
@@ -171,6 +198,14 @@ export default async function EuSmbAuditScorecardPage({
       />
     );
   }
+
+  const querySkuRaw = resolvedQuery?.sku;
+  const querySkuOverride = Array.isArray(querySkuRaw) ? querySkuRaw[0] : querySkuRaw;
+  const diagnostic = applySyncedGtmAuditSnapshot(
+    baseDiagnostic,
+    syncedGtmRow,
+    querySkuOverride
+  );
 
   const paybackSampleKwh = diagnostic.cut2.detectedCapacityKwh ?? 2.56;
   const annualSavingsSampleEur = Math.round(
@@ -386,31 +421,12 @@ export default async function EuSmbAuditScorecardPage({
             })}
           </div>
 
-          {/* $79 Pre-Shipment CMYK K100 QR Lock CTA */}
-          <div className="relative z-10 rounded-2xl border border-emerald-400/40 bg-slate-950/95 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
-            <div className="space-y-1.5 max-w-2xl">
-              <h3 className="text-base sm:text-lg font-bold text-white">
-                Karton- &amp; Typenschild-Druck steht an, aber Laborberichte dauern noch Wochen?
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Reservieren Sie jetzt Ihre unveränderliche GS1 Digital Link URI (
-                <code>/01/&#123;gtin14&#125;/21/&#123;serial&#125;</code>) inkl. reinem{" "}
-                <strong className="text-white">CMYK K100 Vektor-EPS &amp; PDF-Druckbogen</strong>{" "}
-                vor Verschiffung. Pflichtlaborwerte bleiben rechtssicher im{" "}
-                <code>LOCKED_PRE_SHIPMENT</code>-Status gesperrt, bis Ihr Ingenieurteam sie vor
-                Zollfreigabe bestätigt ($79 werden zu 100 % auf das $499 / $1.499 Live-Release
-                angerechnet).
-              </p>
-            </div>
-            <Link
-              href={diagnostic.lock79Href}
-              className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold px-5 py-3 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200"
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-              $79 Pre-Shipment CMYK K100 QR Lock
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          </div>
+          {/* Cookie-Free Human Intent Beacon + 1-Click Sample CMYK K100 + Pre-Filled $79 Checkout + Virtual Card / Invoice Copy */}
+          <GtmScorecardActionsAndBeacon
+            domain={diagnostic.domain}
+            lock79Href={diagnostic.lock79Href}
+            modelSku={diagnostic.modelSku}
+          />
         </section>
 
         {/* CUT 3: /llms.txt v2.1 AI Procurement Gap + getecoback.com Live Calculator Badge Preview */}

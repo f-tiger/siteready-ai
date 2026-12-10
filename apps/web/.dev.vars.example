@@ -1,0 +1,18 @@
+# Cloudflare Wrangler Local Dev Variables (copy to .dev.vars for local testing; NEVER commit real secrets)
+CREEM_API_KEY=creem_test_replace_me
+CREEM_TEST_MODE=true
+CREEM_WEBHOOK_SECRET=whsec_replace_me
+DPP_MAGIC_LINK_SECRET=dpp_hmac_replace_me
+
+# Round-2 GTM & First-Revenue Telemetry Configuration
+PROD_BASE_URL=https://siteready.agiscorecard.com
+GTM_ADMIN_TOKEN=gtm_admin_replace_me
+# Dedicated outreach sender domain — MUST NOT equal agiscorecard.com
+OUTREACH_SENDER_DOMAIN=mail.siteready-eu.com
+GTM_STOPLOSS_SENDS=40
+GTM_STOPLOSS_VIEWS=25
+
+# Optional Founder Sniper Alerts & Server-Side GA4
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+GA4_API_SECRET=

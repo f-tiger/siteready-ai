@@ -1,0 +1,87 @@
+name: GTM Funnel Governance & Stop-Loss Digest (07:00 CRO / 22:00 IC)
+
+on:
+  schedule:
+    # 07:00 UTC — Morning CRO warm unpaid sniper queue + top-20 founder-review outreach packs
+    - cron: "0 7 * * *"
+    # 22:00 UTC — Evening IC cohort stop-loss governance (EBIKE / BALCONY_STORAGE / PORTABLE_POWER)
+    - cron: "0 22 * * *"
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Governance digest slot to execute"
+        required: false
+        type: choice
+        default: "morning-cro"
+        options:
+          - "morning-cro"
+          - "evening-ic"
+      dry_run:
+        description: "Force deterministic dry-run mode (no remote API or Telegram call)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gtm-funnel-governance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run GTM Morning CRO / Evening IC Stop-Loss Digest (Zero External Cold Email)
+        env:
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_SLOT: ${{ inputs.slot }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PROD_BASE_URL: ${{ vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
+          OUTREACH_SENDER_DOMAIN: ${{ vars.OUTREACH_SENDER_DOMAIN }}
+          GTM_STOPLOSS_SENDS: ${{ vars.GTM_STOPLOSS_SENDS || '40' }}
+          GTM_STOPLOSS_VIEWS: ${{ vars.GTM_STOPLOSS_VIEWS || '25' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          mkdir -p /tmp/gtm-governance-artifacts
+          SLOT="morning-cro"
+          if [ "${EVENT_SCHEDULE}" = "0 22 * * *" ]; then
+            SLOT="evening-ic"
+          elif [ -n "${INPUT_SLOT}" ]; then
+            SLOT="${INPUT_SLOT}"
+          fi
+
+          DRY_FLAG=""
+          if [ "${INPUT_DRY_RUN}" = "true" ] || [ -z "${GTM_ADMIN_TOKEN}" ]; then
+            echo "[gtm-governance-cron] GTM_ADMIN_TOKEN unconfigured or dry_run=true -> falling back safely to --dry-run"
+            DRY_FLAG="--dry-run"
+          fi
+
+          node tools/gtm/daily-funnel-digest.mjs \
+            --slot "${SLOT}" \
+            ${DRY_FLAG} \
+            --out "/tmp/gtm-governance-artifacts/${SLOT}-digest.json"
+
+      - name: Upload Founder Governance Digest Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtm-governance-digest
+          path: /tmp/gtm-governance-artifacts/*.json
+          retention-days: 14

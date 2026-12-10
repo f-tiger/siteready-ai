@@ -21,9 +21,18 @@ export class SqliteD1Adapter implements D1DatabaseLike {
   constructor(migrationSql?: string) {
     this.sqlite = new DatabaseSync(":memory:");
     this.sqlite.exec("PRAGMA foreign_keys = ON;");
-    const sqlPath = path.resolve(__dirname, "../../apps/web/migrations/0001_eu_dpp.sql");
-    const sql = migrationSql ?? fs.readFileSync(sqlPath, "utf8");
-    this.sqlite.exec(sql);
+    if (migrationSql) {
+      this.sqlite.exec(migrationSql);
+    } else {
+      const migrationsDir = path.resolve(__dirname, "../../apps/web/migrations");
+      const files = fs
+        .readdirSync(migrationsDir)
+        .filter((f) => f.endsWith(".sql"))
+        .sort();
+      for (const file of files) {
+        this.sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
+      }
+    }
   }
 
   prepare(query: string): D1PreparedStatement {

@@ -92,6 +92,11 @@ export interface DppCloudflareEnv {
   TELEGRAM_CHAT_ID?: string;
   GA4_MEASUREMENT_ID?: string;
   GA4_API_SECRET?: string;
+  PROD_BASE_URL?: string;
+  GTM_ADMIN_TOKEN?: string;
+  OUTREACH_SENDER_DOMAIN?: string;
+  GTM_STOPLOSS_SENDS?: string;
+  GTM_STOPLOSS_VIEWS?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }
@@ -816,6 +821,23 @@ export function timingSafeHexEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Constant-time arbitrary UTF-8 token comparison safe for Cloudflare Workers without Buffer.
+ * Avoids early-exit timing side channels even on length mismatch by padding against a dummy buffer.
+ */
+export function timingSafeStringEqual(a: string, b: string): boolean {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const enc = new TextEncoder();
+  const aBytes = enc.encode(a);
+  const bBytes = enc.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
   }
   return diff === 0;
 }

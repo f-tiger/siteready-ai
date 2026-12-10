@@ -14,6 +14,11 @@ import {
   resolveDppEnv,
   sha256Hex,
 } from "@/lib/dpp/runtime";
+import {
+  attributeGtmLeadPayment,
+  checkGtmNegativeIcp,
+} from "@/lib/gtm/human-intent-guard";
+import { normalizeDomainSlug } from "@/lib/site-config";
 
 /**
  * Deterministic 5-SKU Creem Upgrade State Machine for SiteReady AI EU Battery DPP
@@ -255,6 +260,11 @@ export const DppCheckoutRequestSchema = z.object({
   gtin: z.string().trim().min(1).max(32).optional(),
   email: z.string().trim().email().optional(),
   domain: z.string().trim().max(253).optional(),
+  lead_domain: z.string().trim().max(253).optional(),
+  lock_mode: z.enum(["standard", "pre_cny"]).optional(),
+  lockMode: z.enum(["standard", "pre_cny"]).optional(),
+  model_sku: z.string().trim().max(120).optional(),
+  modelSku: z.string().trim().max(120).optional(),
 });
 
 export type DppCheckoutRequestInput = z.infer<typeof DppCheckoutRequestSchema>;
@@ -270,6 +280,15 @@ export class DppCheckoutError extends Error {
   }
 }
 
+export interface DppPreCnyReservedSlot {
+  slotKey: string;
+  domain: string;
+  modelSku: string;
+  status: "LOCKED_PRE_SHIPMENT";
+  lockMode: "pre_cny";
+  reservedAt: string;
+}
+
 export interface DppCheckoutSessionResult {
   checkoutId: string;
   checkoutUrl: string;
@@ -279,6 +298,7 @@ export interface DppCheckoutSessionResult {
   priceUsd: number;
   mode: "mock" | "test" | "live";
   metadata: Record<string, string>;
+  reservedSlot?: DppPreCnyReservedSlot | null;
 }
 
 function toCreemEnv(env: DppCloudflareEnv): CreemEnv {
@@ -433,6 +453,89 @@ export async function createDppCreemCheckoutSession(
     }
   }
 
+  const effectiveLockMode = input.lock_mode ?? input.lockMode ?? "standard";
+  const effectiveModelSku = (input.model_sku ?? input.modelSku ?? "").trim();
+  const rawLeadDomain = (input.lead_domain ?? input.domain ?? "").trim();
+
+  if (rawLeadDomain) {
+    const icpCheck = checkGtmNegativeIcp(rawLeadDomain);
+    if (icpCheck.outOfScope) {
+      throw new DppCheckoutError(
+        icpCheck.reason ?? "Enterprise domain is outside SiteReady AI SMB scope.",
+        403,
+        "ENTERPRISE_OUT_OF_SCOPE"
+      );
+    }
+  }
+  if (inheritedCustomHostname) {
+    const hostIcpCheck = checkGtmNegativeIcp(inheritedCustomHostname);
+    if (hostIcpCheck.outOfScope) {
+      throw new DppCheckoutError(
+        hostIcpCheck.reason ?? "Enterprise customHostname is outside SiteReady AI SMB scope.",
+        403,
+        "ENTERPRISE_OUT_OF_SCOPE"
+      );
+    }
+  }
+
+  const normalizedLeadDomain = rawLeadDomain
+    ? normalizeDomainSlug(rawLeadDomain)
+    : "";
+
+  let reservedSlot: DppPreCnyReservedSlot | null = null;
+  if (effectiveLockMode === "pre_cny") {
+    if (input.sku !== "LOCK_79") {
+      throw new DppCheckoutError(
+        "lock_mode='pre_cny' GTIN-optional reservation is exclusively valid for CREEM_SKU_LOCK_79.",
+        400,
+        "INVALID_PRE_CNY_SKU"
+      );
+    }
+    const slotDomain =
+      normalizedLeadDomain ||
+      (inheritedCustomHostname
+        ? normalizeDomainSlug(inheritedCustomHostname.replace(/^id\./i, ""))
+        : "");
+    if (!slotDomain) {
+      throw new DppCheckoutError(
+        "lock_mode='pre_cny' requires a valid SMB storefront domain.",
+        400,
+        "MISSING_PRE_CNY_DOMAIN"
+      );
+    }
+    if (!inheritedCustomHostname && HOSTNAME_RE.test(`id.${slotDomain}`)) {
+      inheritedCustomHostname = `id.${slotDomain}`;
+    }
+
+    const resolvedModelSku = effectiveModelSku || "FLAGSHIP-PRE-CNY";
+    const safeSkuToken = resolvedModelSku
+      .toUpperCase()
+      .replace(/[^A-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64) || "FLAGSHIP-PRE-CNY";
+    const slotKey = `pre_cny_slot:${slotDomain}:${safeSkuToken}`;
+    const reservedAt = new Date().toISOString();
+
+    reservedSlot = {
+      slotKey,
+      domain: slotDomain,
+      modelSku: resolvedModelSku,
+      status: "LOCKED_PRE_SHIPMENT",
+      lockMode: "pre_cny",
+      reservedAt,
+    };
+
+    await env.KV_LICENSES.put(
+      slotKey,
+      JSON.stringify({
+        ...reservedSlot,
+        custom_hostname: inheritedCustomHostname || null,
+        gtin14: normalizedGtin14,
+      }),
+      { expirationTtl: 15_552_000 }
+    );
+  }
+
   const metadata: Record<string, string> = {
     dpp_sku: input.sku,
     target_tier: skuDef.targetTier,
@@ -446,6 +549,21 @@ export async function createDppCreemCheckoutSession(
   }
   if (input.domain) {
     metadata.domain = input.domain;
+  }
+  const metadataLeadDomain = reservedSlot?.domain || normalizedLeadDomain;
+  if (metadataLeadDomain) {
+    metadata.lead_domain = metadataLeadDomain;
+  }
+  if (effectiveModelSku) {
+    metadata.model_sku = effectiveModelSku;
+  }
+  if (reservedSlot) {
+    metadata.lock_mode = "pre_cny";
+    metadata.reserved_slot_status = "LOCKED_PRE_SHIPMENT";
+    metadata.reserved_slot_key = reservedSlot.slotKey;
+    if (!metadata.model_sku) {
+      metadata.model_sku = reservedSlot.modelSku;
+    }
   }
 
   const creemEnv = toCreemEnv(env);
@@ -478,6 +596,7 @@ export async function createDppCreemCheckoutSession(
       priceUsd: skuDef.priceUsd,
       mode: "mock",
       metadata,
+      ...(reservedSlot ? { reservedSlot } : {}),
     };
   }
 
@@ -549,6 +668,7 @@ export async function createDppCreemCheckoutSession(
     priceUsd: skuDef.priceUsd,
     mode: getCreemMode(creemEnv),
     metadata,
+    ...(reservedSlot ? { reservedSlot } : {}),
   };
 }
 
@@ -1018,6 +1138,14 @@ export async function handleDppCreemWebhook(
       nowIso,
     });
 
+    await attributeWebhookPaymentToGtmLead({
+      env,
+      sku,
+      metadata,
+      tenantCustomHostname: updatedKv.custom_hostname,
+      nowIso,
+    });
+
     const ga4Sent = await sendDppGa4PurchaseEvent({
       event,
       skuDef,
@@ -1068,18 +1196,42 @@ export async function handleDppCreemWebhook(
     .bind(licenseKeyHash)
     .first<DppTenantRow>();
 
+  const existingByHostname =
+    !existingTenant && customHostname
+      ? await env.DB_EU.prepare(
+          "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE custom_hostname = ?"
+        )
+          .bind(customHostname)
+          .first<DppTenantRow>()
+      : null;
+
   let tenantId: string;
   let upgradeCreditUsed = 0;
+  let effectiveCustomHostname: string | null = customHostname;
+  let matchedBaseTenant: DppTenantRow | null = existingTenant ?? null;
 
   if (existingTenant) {
     tenantId = existingTenant.tenant_id;
     upgradeCreditUsed = Number(existingTenant.upgrade_credit_used ?? 0);
+    effectiveCustomHostname = existingTenant.custom_hostname ?? customHostname;
     if (existingTenant.tier !== skuDef.targetTier) {
       await env.DB_EU.prepare("UPDATE dpp_tenants SET tier = ? WHERE license_key_hash = ?")
         .bind(skuDef.targetTier, licenseKeyHash)
         .run();
     }
+  } else if (existingByHostname && existingByHostname.tier === "LOCK_79" && skuDef.targetTier !== "LOCK_79") {
+    matchedBaseTenant = existingByHostname;
+    tenantId = existingByHostname.tenant_id;
+    upgradeCreditUsed = Number(existingByHostname.upgrade_credit_used ?? 0);
+    effectiveCustomHostname = existingByHostname.custom_hostname;
+    await env.DB_EU.prepare("UPDATE dpp_tenants SET tier = ? WHERE tenant_id = ?")
+      .bind(skuDef.targetTier, tenantId)
+      .run();
   } else {
+    if (existingByHostname) {
+      // Another active tenant already bound this custom_hostname; avoid UNIQUE constraint crash
+      effectiveCustomHostname = null;
+    }
     tenantId = `tnt_${licenseKeyHash.slice(0, 16)}`;
     await env.DB_EU.prepare(
       "INSERT INTO dpp_tenants (tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
@@ -1088,7 +1240,7 @@ export async function handleDppCreemWebhook(
         tenantId,
         licenseKeyHash,
         skuDef.targetTier,
-        customHostname,
+        effectiveCustomHostname,
         euOperatorName,
         euOperatorImpressumUrl,
         0,
@@ -1106,15 +1258,23 @@ export async function handleDppCreemWebhook(
     max_models_quota: skuDef.maxModelsQuota,
     upgrade_credit_used: upgradeCreditUsed === 1,
     includes_ecoback_de_perk: skuDef.includesEcoBackDePerk,
-    eu_operator_name: existingTenant?.eu_operator_name ?? euOperatorName,
+    eu_operator_name: matchedBaseTenant?.eu_operator_name ?? euOperatorName,
     eu_operator_impressum_url:
-      existingTenant?.eu_operator_impressum_url ?? euOperatorImpressumUrl,
-    custom_hostname: existingTenant?.custom_hostname ?? customHostname,
+      matchedBaseTenant?.eu_operator_impressum_url ?? euOperatorImpressumUrl,
+    custom_hostname: effectiveCustomHostname,
     reserved_gtin14: metadata.gtin14?.trim() || null,
     updated_at: nowIso,
   };
 
   await env.KV_LICENSES.put(`license:${licenseKeyHash}`, JSON.stringify(kvRecord));
+
+  await attributeWebhookPaymentToGtmLead({
+    env,
+    sku,
+    metadata,
+    tenantCustomHostname: kvRecord.custom_hostname ?? customHostname,
+    nowIso,
+  });
 
   const ga4Sent = await sendDppGa4PurchaseEvent({
     event,
@@ -1147,4 +1307,42 @@ export async function handleDppCreemWebhook(
     ga4Sent,
     telegramSent,
   };
+}
+
+async function attributeWebhookPaymentToGtmLead(params: {
+  env: DppCloudflareEnv;
+  sku: DppSkuCode;
+  metadata: Record<string, string | undefined>;
+  tenantCustomHostname: string | null | undefined;
+  nowIso: string;
+}): Promise<void> {
+  const paidTier = params.sku === "LOCK_79" ? "PAID_79" : "PAID_ANNUAL";
+  const rawCandidates = [
+    params.metadata.lead_domain,
+    params.metadata.domain,
+    params.tenantCustomHostname ?? undefined,
+    params.tenantCustomHostname
+      ? params.tenantCustomHostname.replace(/^(?:id|dpp|gs1)\./i, "")
+      : undefined,
+  ];
+
+  const tried = new Set<string>();
+  for (const raw of rawCandidates) {
+    const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!trimmed || tried.has(trimmed)) continue;
+    tried.add(trimmed);
+    try {
+      const res = await attributeGtmLeadPayment(params.env.DB_EU, {
+        leadDomain: trimmed,
+        paidTier,
+        nowIso: params.nowIso,
+      });
+      if (res.updated || res.previousStatus !== null) {
+        break;
+      }
+    } catch {
+      // Non-fatal if `gtm_leads` table is not present in an isolated Round-1 migration-only test DB.
+      break;
+    }
+  }
 }

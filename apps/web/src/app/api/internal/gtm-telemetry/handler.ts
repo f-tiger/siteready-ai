@@ -1,0 +1,679 @@
+import { z } from "zod";
+import {
+  type DppCloudflareEnv,
+  resolveDppEnv,
+  timingSafeStringEqual,
+} from "@/lib/dpp/runtime";
+import {
+  GTM_OUTREACH_STATUSES,
+  type GtmOutreachStatus,
+  checkGtmNegativeIcp,
+  computeMonotonicOutreachStatus,
+} from "@/lib/gtm/human-intent-guard";
+import { normalizeDomainSlug } from "@/lib/site-config";
+
+export const dynamic = "force-dynamic";
+
+const ENTITY_REGIONS = ["CN_HK", "DE_EU", "OTHER"] as const;
+const SUB_VERTICALS = ["EBIKE", "BALCONY_STORAGE", "PORTABLE_POWER"] as const;
+const OUTREACH_CHANNELS = ["EMAIL_AND_LINKEDIN", "LINKEDIN_ONLY", "BLOCKED"] as const;
+
+export type GtmEntityRegion = (typeof ENTITY_REGIONS)[number];
+export type GtmSubVertical = (typeof SUB_VERTICALS)[number];
+export type GtmOutreachChannel = (typeof OUTREACH_CHANNELS)[number];
+
+export interface GtmLeadDbRow {
+  domain: string;
+  brand_name: string;
+  legal_entity: string | null;
+  entity_region: GtmEntityRegion;
+  sub_vertical: GtmSubVertical;
+  contact_email: string | null;
+  email_role: string | null;
+  linkedin_url: string | null;
+  flagship_sku: string | null;
+  wcag_critical_count: number;
+  mx_valid: number;
+  audit_snapshot_json: string | null;
+  audit_live_verified: number;
+  outreach_channel: GtmOutreachChannel;
+  outreach_status: GtmOutreachStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+const BinaryFlagSchema = z
+  .union([z.boolean(), z.literal(0), z.literal(1)])
+  .transform((v) => (v === true || v === 1 ? 1 : 0));
+
+const AuditSnapshotInputSchema = z
+  .union([z.string(), z.record(z.string(), z.unknown()), z.null()])
+  .transform((val, ctx): string | null => {
+    if (val === null) return null;
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (!trimmed) return null;
+      try {
+        JSON.parse(trimmed);
+        return trimmed;
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "audit_snapshot_json string must be valid JSON.",
+        });
+        return z.NEVER;
+      }
+    }
+    return JSON.stringify(val);
+  });
+
+const GtmLeadUpsertItemSchema = z.object({
+  domain: z.string().trim().min(1).max(253),
+  brand_name: z.string().trim().min(1).max(200).optional(),
+  legal_entity: z.string().trim().max(240).nullable().optional(),
+  entity_region: z.enum(ENTITY_REGIONS).optional(),
+  sub_vertical: z.enum(SUB_VERTICALS).optional(),
+  contact_email: z.string().trim().max(254).nullable().optional(),
+  email_role: z.string().trim().max(120).nullable().optional(),
+  linkedin_url: z.string().trim().max(500).nullable().optional(),
+  flagship_sku: z.string().trim().max(240).nullable().optional(),
+  wcag_critical_count: z.number().int().min(0).max(10_000).optional(),
+  mx_valid: BinaryFlagSchema.optional(),
+  audit_snapshot_json: AuditSnapshotInputSchema.optional(),
+  audit_live_verified: BinaryFlagSchema.optional(),
+  outreach_channel: z.enum(OUTREACH_CHANNELS).optional(),
+  outreach_status: z.enum(GTM_OUTREACH_STATUSES).optional(),
+  force_status: z.boolean().optional(),
+});
+
+type GtmLeadUpsertItem = z.infer<typeof GtmLeadUpsertItemSchema>;
+
+function jsonNoCookie(body: unknown, status: number): Response {
+  const headers = new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  headers.delete("set-cookie");
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function deriveDefaultBrandName(domain: string): string {
+  const prefix = domain.split(".")[0] ?? domain;
+  return prefix
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+/**
+ * Verifies `Authorization: Bearer <GTM_ADMIN_TOKEN>` in constant time (`timingSafeStringEqual`).
+ * Returns `null` when authorized, or an HTTP `401` / `503` Response when denied.
+ */
+async function verifyGtmAdminBearer(
+  req: Request,
+  env: DppCloudflareEnv
+): Promise<Response | null> {
+  const expectedToken =
+    typeof env.GTM_ADMIN_TOKEN === "string" ? env.GTM_ADMIN_TOKEN.trim() : "";
+
+  if (!expectedToken) {
+    return jsonNoCookie(
+      {
+        error: "GTM_ADMIN_TOKEN is not configured on the server.",
+        code: "GTM_ADMIN_TOKEN_UNCONFIGURED",
+      },
+      503
+    );
+  }
+
+  const authHeader = req.headers.get("authorization") ?? "";
+  const isBearer = authHeader.slice(0, 7).toLowerCase() === "bearer ";
+  const candidateToken = isBearer ? authHeader.slice(7).trim() : "";
+
+  const tokenMatches = timingSafeStringEqual(candidateToken, expectedToken);
+  if (!isBearer || !candidateToken || !tokenMatches) {
+    return jsonNoCookie(
+      {
+        error: "Unauthorized. Valid Bearer GTM_ADMIN_TOKEN required.",
+        code: "UNAUTHORIZED",
+      },
+      401
+    );
+  }
+
+  return null;
+}
+
+export interface GtmCohortFunnelRow {
+  sub_vertical: string;
+  entity_region: string;
+  total_leads: number;
+  sent_leads: number;
+  human_dwell_20s: number;
+  preview_dpp_click: number;
+  sample_cmyk_download: number;
+  escape_hatch_expand: number;
+  checkout_79_click: number;
+  paid_79: number;
+  paid_annual: number;
+}
+
+interface SqlLeadCohortAgg {
+  sub_vertical: string;
+  entity_region: string;
+  total_leads: number;
+  sent_leads: number;
+  paid_79: number;
+  paid_annual: number;
+}
+
+interface SqlIntentCohortAgg {
+  sub_vertical: string;
+  entity_region: string;
+  human_dwell_20s: number;
+  preview_dpp_click: number;
+  sample_cmyk_download: number;
+  escape_hatch_expand: number;
+  checkout_79_click: number;
+}
+
+function mergeCohortAggregations(
+  leadRows: SqlLeadCohortAgg[],
+  intentRows: SqlIntentCohortAgg[]
+): GtmCohortFunnelRow[] {
+  const map = new Map<string, GtmCohortFunnelRow>();
+
+  const ensureEntry = (subVertical: string, entityRegion: string): GtmCohortFunnelRow => {
+    const key = `${subVertical}::${entityRegion}`;
+    let row = map.get(key);
+    if (!row) {
+      row = {
+        sub_vertical: subVertical,
+        entity_region: entityRegion,
+        total_leads: 0,
+        sent_leads: 0,
+        human_dwell_20s: 0,
+        preview_dpp_click: 0,
+        sample_cmyk_download: 0,
+        escape_hatch_expand: 0,
+        checkout_79_click: 0,
+        paid_79: 0,
+        paid_annual: 0,
+      };
+      map.set(key, row);
+    }
+    return row;
+  };
+
+  for (const l of leadRows) {
+    const entry = ensureEntry(l.sub_vertical, l.entity_region);
+    entry.total_leads = Number(l.total_leads ?? 0);
+    entry.sent_leads = Number(l.sent_leads ?? 0);
+    entry.paid_79 = Number(l.paid_79 ?? 0);
+    entry.paid_annual = Number(l.paid_annual ?? 0);
+  }
+
+  for (const i of intentRows) {
+    const entry = ensureEntry(i.sub_vertical, i.entity_region);
+    entry.human_dwell_20s = Number(i.human_dwell_20s ?? 0);
+    entry.preview_dpp_click = Number(i.preview_dpp_click ?? 0);
+    entry.sample_cmyk_download = Number(i.sample_cmyk_download ?? 0);
+    entry.escape_hatch_expand = Number(i.escape_hatch_expand ?? 0);
+    entry.checkout_79_click = Number(i.checkout_79_click ?? 0);
+  }
+
+  return Array.from(map.values()).sort((a, b) =>
+    a.sub_vertical === b.sub_vertical
+      ? a.entity_region.localeCompare(b.entity_region)
+      : a.sub_vertical.localeCompare(b.sub_vertical)
+  );
+}
+
+export async function handleGtmTelemetryPost(
+  req: Request,
+  overrideEnv?: Partial<DppCloudflareEnv>
+): Promise<Response> {
+  const env = await resolveDppEnv(overrideEnv);
+  const authDenied = await verifyGtmAdminBearer(req, env);
+  if (authDenied) return authDenied;
+
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return jsonNoCookie(
+      { error: "Malformed JSON request body.", code: "MALFORMED_JSON" },
+      400
+    );
+  }
+
+  let rawItems: unknown[];
+  let globalForceStatus = false;
+
+  if (Array.isArray(rawBody)) {
+    rawItems = rawBody;
+  } else if (rawBody && typeof rawBody === "object") {
+    const obj = rawBody as Record<string, unknown>;
+    globalForceStatus = obj.force_status === true;
+    if (Array.isArray(obj.leads)) {
+      rawItems = obj.leads;
+    } else {
+      rawItems = [obj];
+    }
+  } else {
+    return jsonNoCookie(
+      {
+        error: "Expected a lead object, an array of leads, or { leads: [...] }.",
+        code: "INVALID_PAYLOAD",
+      },
+      400
+    );
+  }
+
+  if (rawItems.length === 0 || rawItems.length > 500) {
+    return jsonNoCookie(
+      {
+        error: "Batch size must be between 1 and 500 leads per request.",
+        code: "INVALID_BATCH_SIZE",
+      },
+      400
+    );
+  }
+
+  // First pass: check Negative ICP Enterprise Denylist BEFORE any Zod fallback or DB writes
+  for (const candidate of rawItems) {
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      const rawDom = (candidate as Record<string, unknown>).domain;
+      if (typeof rawDom === "string" && rawDom.trim()) {
+        const icpCheck = checkGtmNegativeIcp(rawDom);
+        if (icpCheck.outOfScope) {
+          return jsonNoCookie(
+            {
+              error:
+                icpCheck.reason ??
+                "Excluded Tier-1 enterprise domain under SiteReady AI Negative ICP Mandate.",
+              code: "ENTERPRISE_OUT_OF_SCOPE",
+              domain: rawDom,
+              matchedRule: icpCheck.matchedRule,
+            },
+            403
+          );
+        }
+      }
+    }
+  }
+
+  const parsedItems: Array<{ normalizedDomain: string; item: GtmLeadUpsertItem }> = [];
+  for (let idx = 0; idx < rawItems.length; idx++) {
+    const parsed = GtmLeadUpsertItemSchema.safeParse(rawItems[idx]);
+    if (!parsed.success) {
+      return jsonNoCookie(
+        {
+          error: parsed.error.issues
+            .map((iss) => `leads[${idx}].${iss.path.join(".") || "item"}: ${iss.message}`)
+            .join("; "),
+          code: "INVALID_LEAD_SCHEMA",
+        },
+        400
+      );
+    }
+
+    const normalizedDomain = normalizeDomainSlug(parsed.data.domain);
+    if (!normalizedDomain) {
+      return jsonNoCookie(
+        {
+          error: `leads[${idx}].domain "${parsed.data.domain}" is not a valid public hostname.`,
+          code: "INVALID_DOMAIN",
+        },
+        400
+      );
+    }
+
+    // Re-check normalized domain against Negative ICP
+    const normalizedIcp = checkGtmNegativeIcp(normalizedDomain);
+    if (normalizedIcp.outOfScope) {
+      return jsonNoCookie(
+        {
+          error:
+            normalizedIcp.reason ??
+            "Excluded Tier-1 enterprise domain under SiteReady AI Negative ICP Mandate.",
+          code: "ENTERPRISE_OUT_OF_SCOPE",
+          domain: normalizedDomain,
+          matchedRule: normalizedIcp.matchedRule,
+        },
+        403
+      );
+    }
+
+    parsedItems.push({ normalizedDomain, item: parsed.data });
+  }
+
+  const nowIso = new Date().toISOString();
+  const upsertedLeads: Array<{
+    domain: string;
+    outreach_status: GtmOutreachStatus;
+    audit_live_verified: number;
+    has_audit_snapshot: boolean;
+  }> = [];
+
+  for (const { normalizedDomain, item } of parsedItems) {
+    const existing = await env.DB_EU.prepare(
+      "SELECT * FROM gtm_leads WHERE domain = ?"
+    )
+      .bind(normalizedDomain)
+      .first<GtmLeadDbRow>();
+
+    const forceStatus = globalForceStatus || item.force_status === true;
+    let resolvedStatus: GtmOutreachStatus;
+
+    if (!existing) {
+      resolvedStatus = item.outreach_status ?? "NEW";
+    } else if (!item.outreach_status) {
+      resolvedStatus = existing.outreach_status;
+    } else if (forceStatus) {
+      resolvedStatus = item.outreach_status;
+    } else {
+      // Never downgrade PAID_79 / PAID_ANNUAL (or warm engagement states) unless force_status is true
+      resolvedStatus = computeMonotonicOutreachStatus(
+        existing.outreach_status,
+        item.outreach_status
+      );
+    }
+
+    const brandName =
+      item.brand_name ?? existing?.brand_name ?? deriveDefaultBrandName(normalizedDomain);
+    const legalEntity =
+      item.legal_entity !== undefined ? item.legal_entity : (existing?.legal_entity ?? null);
+    const entityRegion: GtmEntityRegion =
+      item.entity_region ?? existing?.entity_region ?? "DE_EU";
+    const subVertical: GtmSubVertical =
+      item.sub_vertical ?? existing?.sub_vertical ?? "BALCONY_STORAGE";
+    const contactEmail =
+      item.contact_email !== undefined
+        ? item.contact_email
+        : (existing?.contact_email ?? null);
+    const emailRole =
+      item.email_role !== undefined ? item.email_role : (existing?.email_role ?? null);
+    const linkedinUrl =
+      item.linkedin_url !== undefined
+        ? item.linkedin_url
+        : (existing?.linkedin_url ?? null);
+    const flagshipSku =
+      item.flagship_sku !== undefined
+        ? item.flagship_sku
+        : (existing?.flagship_sku ?? null);
+    const wcagCriticalCount =
+      item.wcag_critical_count ?? existing?.wcag_critical_count ?? 0;
+    const mxValid = item.mx_valid ?? existing?.mx_valid ?? 0;
+    const auditSnapshotJson =
+      item.audit_snapshot_json !== undefined
+        ? item.audit_snapshot_json
+        : (existing?.audit_snapshot_json ?? null);
+    const auditLiveVerified =
+      item.audit_live_verified ?? existing?.audit_live_verified ?? 0;
+    const outreachChannel: GtmOutreachChannel =
+      item.outreach_channel ?? existing?.outreach_channel ?? "LINKEDIN_ONLY";
+    const createdAt = existing?.created_at ?? nowIso;
+
+    await env.DB_EU.prepare(
+      `INSERT INTO gtm_leads (
+        domain,
+        brand_name,
+        legal_entity,
+        entity_region,
+        sub_vertical,
+        contact_email,
+        email_role,
+        linkedin_url,
+        flagship_sku,
+        wcag_critical_count,
+        mx_valid,
+        audit_snapshot_json,
+        audit_live_verified,
+        outreach_channel,
+        outreach_status,
+        created_at,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(domain) DO UPDATE SET
+        brand_name = excluded.brand_name,
+        legal_entity = excluded.legal_entity,
+        entity_region = excluded.entity_region,
+        sub_vertical = excluded.sub_vertical,
+        contact_email = excluded.contact_email,
+        email_role = excluded.email_role,
+        linkedin_url = excluded.linkedin_url,
+        flagship_sku = excluded.flagship_sku,
+        wcag_critical_count = excluded.wcag_critical_count,
+        mx_valid = excluded.mx_valid,
+        audit_snapshot_json = excluded.audit_snapshot_json,
+        audit_live_verified = excluded.audit_live_verified,
+        outreach_channel = excluded.outreach_channel,
+        outreach_status = excluded.outreach_status,
+        updated_at = excluded.updated_at`
+    )
+      .bind(
+        normalizedDomain,
+        brandName,
+        legalEntity,
+        entityRegion,
+        subVertical,
+        contactEmail,
+        emailRole,
+        linkedinUrl,
+        flagshipSku,
+        wcagCriticalCount,
+        mxValid,
+        auditSnapshotJson,
+        auditLiveVerified,
+        outreachChannel,
+        resolvedStatus,
+        createdAt,
+        nowIso
+      )
+      .run();
+
+    upsertedLeads.push({
+      domain: normalizedDomain,
+      outreach_status: resolvedStatus,
+      audit_live_verified: auditLiveVerified,
+      has_audit_snapshot: Boolean(auditSnapshotJson),
+    });
+  }
+
+  return jsonNoCookie(
+    {
+      ok: true,
+      upsertedCount: upsertedLeads.length,
+      leads: upsertedLeads,
+    },
+    200
+  );
+}
+
+export async function handleGtmTelemetryGet(
+  req: Request,
+  overrideEnv?: Partial<DppCloudflareEnv>
+): Promise<Response> {
+  const env = await resolveDppEnv(overrideEnv);
+  const authDenied = await verifyGtmAdminBearer(req, env);
+  if (authDenied) return authDenied;
+
+  const nowMs = Date.now();
+  const generatedAt = new Date(nowMs).toISOString();
+  const cutoff24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+
+  // 1. Cumulative cohort funnel grouped by (sub_vertical, entity_region)
+  const cumulativeLeadsRes = await env.DB_EU.prepare(
+    `SELECT
+      sub_vertical,
+      entity_region,
+      COUNT(*) AS total_leads,
+      SUM(CASE WHEN outreach_status IN ('SENT', 'WARM_VISITED', 'SAMPLE_DOWNLOADED', 'PAID_79', 'PAID_ANNUAL') THEN 1 ELSE 0 END) AS sent_leads,
+      SUM(CASE WHEN outreach_status = 'PAID_79' THEN 1 ELSE 0 END) AS paid_79,
+      SUM(CASE WHEN outreach_status = 'PAID_ANNUAL' THEN 1 ELSE 0 END) AS paid_annual
+    FROM gtm_leads
+    GROUP BY sub_vertical, entity_region`
+  ).all<SqlLeadCohortAgg>();
+
+  const cumulativeIntentsRes = await env.DB_EU.prepare(
+    `SELECT
+      l.sub_vertical AS sub_vertical,
+      l.entity_region AS entity_region,
+      SUM(CASE WHEN e.event_type = 'HUMAN_DWELL_20S' THEN 1 ELSE 0 END) AS human_dwell_20s,
+      SUM(CASE WHEN e.event_type = 'PREVIEW_DPP_CLICK' THEN 1 ELSE 0 END) AS preview_dpp_click,
+      SUM(CASE WHEN e.event_type = 'SAMPLE_CMYK_DOWNLOAD' THEN 1 ELSE 0 END) AS sample_cmyk_download,
+      SUM(CASE WHEN e.event_type = 'ESCAPE_HATCH_EXPAND' THEN 1 ELSE 0 END) AS escape_hatch_expand,
+      SUM(CASE WHEN e.event_type = 'CHECKOUT_79_CLICK' THEN 1 ELSE 0 END) AS checkout_79_click
+    FROM gtm_intent_events e
+    JOIN gtm_leads l ON l.domain = e.domain
+    GROUP BY l.sub_vertical, l.entity_region`
+  ).all<SqlIntentCohortAgg>();
+
+  // 2. 24-hour rolling window cohort funnel grouped by (sub_vertical, entity_region)
+  const window24hLeadsRes = await env.DB_EU.prepare(
+    `SELECT
+      sub_vertical,
+      entity_region,
+      COUNT(*) AS total_leads,
+      SUM(CASE WHEN outreach_status IN ('SENT', 'WARM_VISITED', 'SAMPLE_DOWNLOADED', 'PAID_79', 'PAID_ANNUAL') THEN 1 ELSE 0 END) AS sent_leads,
+      SUM(CASE WHEN outreach_status = 'PAID_79' THEN 1 ELSE 0 END) AS paid_79,
+      SUM(CASE WHEN outreach_status = 'PAID_ANNUAL' THEN 1 ELSE 0 END) AS paid_annual
+    FROM gtm_leads
+    WHERE created_at >= ? OR updated_at >= ?
+    GROUP BY sub_vertical, entity_region`
+  )
+    .bind(cutoff24hIso, cutoff24hIso)
+    .all<SqlLeadCohortAgg>();
+
+  const window24hIntentsRes = await env.DB_EU.prepare(
+    `SELECT
+      l.sub_vertical AS sub_vertical,
+      l.entity_region AS entity_region,
+      SUM(CASE WHEN e.event_type = 'HUMAN_DWELL_20S' THEN 1 ELSE 0 END) AS human_dwell_20s,
+      SUM(CASE WHEN e.event_type = 'PREVIEW_DPP_CLICK' THEN 1 ELSE 0 END) AS preview_dpp_click,
+      SUM(CASE WHEN e.event_type = 'SAMPLE_CMYK_DOWNLOAD' THEN 1 ELSE 0 END) AS sample_cmyk_download,
+      SUM(CASE WHEN e.event_type = 'ESCAPE_HATCH_EXPAND' THEN 1 ELSE 0 END) AS escape_hatch_expand,
+      SUM(CASE WHEN e.event_type = 'CHECKOUT_79_CLICK' THEN 1 ELSE 0 END) AS checkout_79_click
+    FROM gtm_intent_events e
+    JOIN gtm_leads l ON l.domain = e.domain
+    WHERE e.created_at >= ?
+    GROUP BY l.sub_vertical, l.entity_region`
+  )
+    .bind(cutoff24hIso)
+    .all<SqlIntentCohortAgg>();
+
+  // 3. Top 10 unpaid warm domains ranked by verified human engagement
+  const topUnpaidWarmRes = await env.DB_EU.prepare(
+    `SELECT
+      l.domain AS domain,
+      l.brand_name AS brand_name,
+      l.sub_vertical AS sub_vertical,
+      l.entity_region AS entity_region,
+      l.contact_email AS contact_email,
+      l.linkedin_url AS linkedin_url,
+      l.outreach_channel AS outreach_channel,
+      l.outreach_status AS outreach_status,
+      l.updated_at AS updated_at,
+      COUNT(e.event_id) AS total_intent_events,
+      COALESCE(SUM(CASE WHEN e.created_at >= ? THEN 1 ELSE 0 END), 0) AS recent_24h_events,
+      COALESCE(SUM(CASE WHEN e.event_type = 'CHECKOUT_79_CLICK' THEN 1 ELSE 0 END), 0) AS checkout_79_clicks,
+      COALESCE(SUM(CASE WHEN e.event_type = 'SAMPLE_CMYK_DOWNLOAD' THEN 1 ELSE 0 END), 0) AS sample_cmyk_downloads,
+      COALESCE(SUM(CASE WHEN e.event_type = 'ESCAPE_HATCH_EXPAND' THEN 1 ELSE 0 END), 0) AS escape_hatch_expands,
+      COALESCE(SUM(CASE WHEN e.event_type = 'PREVIEW_DPP_CLICK' THEN 1 ELSE 0 END), 0) AS preview_dpp_clicks,
+      COALESCE(SUM(CASE WHEN e.event_type = 'HUMAN_DWELL_20S' THEN 1 ELSE 0 END), 0) AS human_dwell_20s,
+      MAX(e.created_at) AS last_intent_at,
+      (
+        SELECT e2.event_type
+        FROM gtm_intent_events e2
+        WHERE e2.domain = l.domain
+        ORDER BY e2.created_at DESC, e2.rowid DESC
+        LIMIT 1
+      ) AS last_event_type,
+      (
+        (CASE
+          WHEN l.outreach_status = 'SAMPLE_DOWNLOADED' THEN 40
+          WHEN l.outreach_status = 'WARM_VISITED' THEN 15
+          ELSE 0
+        END)
+        + COALESCE(SUM(CASE WHEN e.event_type = 'CHECKOUT_79_CLICK' THEN 50 ELSE 0 END), 0)
+        + COALESCE(SUM(CASE WHEN e.event_type = 'SAMPLE_CMYK_DOWNLOAD' THEN 30 ELSE 0 END), 0)
+        + COALESCE(SUM(CASE WHEN e.event_type = 'ESCAPE_HATCH_EXPAND' THEN 15 ELSE 0 END), 0)
+        + COALESCE(SUM(CASE WHEN e.event_type = 'PREVIEW_DPP_CLICK' THEN 10 ELSE 0 END), 0)
+        + COALESCE(SUM(CASE WHEN e.event_type = 'HUMAN_DWELL_20S' THEN 5 ELSE 0 END), 0)
+        + COALESCE(SUM(CASE WHEN e.created_at >= ? THEN 8 ELSE 0 END), 0)
+      ) AS engagement_score
+    FROM gtm_leads l
+    LEFT JOIN gtm_intent_events e ON e.domain = l.domain
+    WHERE l.outreach_status NOT IN ('PAID_79', 'PAID_ANNUAL')
+    GROUP BY l.domain
+    HAVING l.outreach_status IN ('WARM_VISITED', 'SAMPLE_DOWNLOADED') OR COUNT(e.event_id) > 0
+    ORDER BY
+      engagement_score DESC,
+      COALESCE(MAX(e.created_at), l.updated_at) DESC,
+      l.domain ASC
+    LIMIT 10`
+  )
+    .bind(cutoff24hIso, cutoff24hIso)
+    .all<Record<string, unknown>>();
+
+  const url = new URL(req.url);
+  const queryDomain = url.searchParams.get("domain")?.trim();
+  let singleLead: GtmLeadDbRow | null = null;
+  if (queryDomain) {
+    const normalized = normalizeDomainSlug(queryDomain);
+    if (normalized) {
+      singleLead = await env.DB_EU.prepare(
+        "SELECT * FROM gtm_leads WHERE domain = ?"
+      )
+        .bind(normalized)
+        .first<GtmLeadDbRow>();
+    }
+  }
+
+  return jsonNoCookie(
+    {
+      generated_at: generatedAt,
+      window_24h_since: cutoff24hIso,
+      window_24h: mergeCohortAggregations(
+        window24hLeadsRes.results ?? [],
+        window24hIntentsRes.results ?? []
+      ),
+      cumulative: mergeCohortAggregations(
+        cumulativeLeadsRes.results ?? [],
+        cumulativeIntentsRes.results ?? []
+      ),
+      top_unpaid_warm_domains: (topUnpaidWarmRes.results ?? []).map((r) => ({
+        domain: String(r.domain),
+        brand_name: String(r.brand_name),
+        sub_vertical: String(r.sub_vertical),
+        entity_region: String(r.entity_region),
+        contact_email: r.contact_email ? String(r.contact_email) : null,
+        linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
+        outreach_channel: String(r.outreach_channel),
+        outreach_status: String(r.outreach_status),
+        intent_event_count: Number(r.total_intent_events ?? 0),
+        total_intent_events: Number(r.total_intent_events ?? 0),
+        recent_24h_events: Number(r.recent_24h_events ?? 0),
+        checkout_79_clicks: Number(r.checkout_79_clicks ?? 0),
+        sample_cmyk_downloads: Number(r.sample_cmyk_downloads ?? 0),
+        escape_hatch_expands: Number(r.escape_hatch_expands ?? 0),
+        preview_dpp_clicks: Number(r.preview_dpp_clicks ?? 0),
+        human_dwell_20s: Number(r.human_dwell_20s ?? 0),
+        engagement_score: Number(r.engagement_score ?? 0),
+        last_event_type: r.last_event_type ? String(r.last_event_type) : null,
+        last_intent_at: r.last_intent_at ? String(r.last_intent_at) : null,
+      })),
+      ...(queryDomain !== undefined ? { lead: singleLead } : {}),
+    },
+    200
+  );
+}
+
+export async function POST(req: Request): Promise<Response> {
+  return handleGtmTelemetryPost(req);
+}
+
+export async function GET(req: Request): Promise<Response> {
+  return handleGtmTelemetryGet(req);
+}
