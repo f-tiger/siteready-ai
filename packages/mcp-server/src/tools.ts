@@ -141,7 +141,10 @@ export async function handleSearchVerifiedEuEnergySkusTool(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 6000);
     const res = await fetchImpl(feedUrl, {
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "FleetAnalyticsProbe/1.0 (SiteReady-MCP-Stdio/1.0)",
+      },
       signal: controller.signal,
     }).finally(() => clearTimeout(timer));
 
