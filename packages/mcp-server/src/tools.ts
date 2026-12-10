@@ -124,3 +124,95 @@ export async function handleGetFixPackOptionsTool(args: { url?: string }) {
     ],
   };
 }
+
+export async function handleSearchVerifiedEuEnergySkusTool(
+  args: {
+    category?: "LMT_EBIKE" | "INDUSTRIAL_OVER_2KWH" | "PORTABLE_UNDER_2KWH" | "SLI";
+    min_capacity_kwh?: number;
+    chemistry?: string;
+  } = {},
+  deps?: McpToolDeps & { feedUrl?: string }
+) {
+  const feedUrl =
+    deps?.feedUrl ?? "https://siteready.agiscorecard.com/api/public/verified-dpp-feed";
+  const fetchImpl = deps?.fetchFn ?? globalThis.fetch;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetchImpl(feedUrl, {
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timer));
+
+    if (!res.ok) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text" as const,
+            text: `Verified EU DPP feed returned HTTP ${res.status}`,
+          },
+        ],
+      };
+    }
+
+    const data = (await res.json()) as {
+      items?: Array<{
+        brand: string;
+        model: string;
+        gtin14: string;
+        category?: string;
+        capacity_kwh: number;
+        cycle_life: number;
+        chemistry: string;
+        dpp_public_url: string;
+        de_store_utm_url?: string | null;
+      }>;
+    };
+
+    const chemNeedle = args.chemistry?.trim().toLowerCase() ?? null;
+    const filtered = (data.items ?? []).filter((item) => {
+      if (args.category && item.category && item.category !== args.category) return false;
+      if (
+        typeof args.min_capacity_kwh === "number" &&
+        Number.isFinite(args.min_capacity_kwh) &&
+        item.capacity_kwh < args.min_capacity_kwh
+      ) {
+        return false;
+      }
+      if (chemNeedle && !String(item.chemistry ?? "").toLowerCase().includes(chemNeedle)) {
+        return false;
+      }
+      return true;
+    });
+
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify(
+            {
+              ok: true,
+              regulation: "Regulation (EU) 2023/1542",
+              total: filtered.length,
+              items: filtered,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  } catch (err) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text" as const,
+          text: `Failed to search verified EU energy SKUs: ${err instanceof Error ? err.message : "Unknown error"}`,
+        },
+      ],
+    };
+  }
+}

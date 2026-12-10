@@ -1,0 +1,418 @@
+"use client";
+
+import { useEffect, useId, useState } from "react";
+import { ArrowRight, CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
+import { trackConversion } from "@/lib/analytics";
+
+type SelectableSku =
+  | "LOCK_79"
+  | "SINGLE_UPGRADE_420"
+  | "SINGLE_499"
+  | "PRO_UPGRADE_1420"
+  | "PRO_1499";
+
+interface SkuOption {
+  sku: SelectableSku;
+  title: string;
+  priceUsd: number;
+  priceDisplay: string;
+  badge?: string;
+  requiresLock79Key: boolean;
+  description: string;
+}
+
+const SKU_OPTIONS: readonly SkuOption[] = [
+  {
+    sku: "LOCK_79",
+    title: "Pre-Shipment CMYK K100 QR Lock",
+    priceUsd: 79,
+    priceDisplay: "$79 one-time",
+    badge: "Most Popular Pre-Freight",
+    requiresLock79Key: false,
+    description:
+      "Reserve GS1 GTIN-14 route, bind BYOC CNAME (id.yourbrand.de), and export 0 0 0 1 setcmykcolor EPS/PDF carton vectors before ocean freight. 100% credited later.",
+  },
+  {
+    sku: "SINGLE_UPGRADE_420",
+    title: "Single Line Net Upgrade ($79 Credited)",
+    priceUsd: 420,
+    priceDisplay: "$420 / yr",
+    badge: "Save $79 with Lock Key",
+    requiresLock79Key: true,
+    description:
+      "Redeem your unredeemed $79 LOCK_79 license key when lab reports arrive to unlock full Annex XIII 3-Tier RBAC publishing for 1 battery line.",
+  },
+  {
+    sku: "SINGLE_499",
+    title: "Standard Single Battery Line",
+    priceUsd: 499,
+    priceDisplay: "$499 / yr",
+    requiresLock79Key: false,
+    description:
+      "Direct annual activation for 1 battery SKU line with GS1 Digital Link, VIES repairer gate, and standalone Cloudflare Worker .zip Escape Hatch.",
+  },
+  {
+    sku: "PRO_UPGRADE_1420",
+    title: "Multi-SKU Pro Net Upgrade ($79 Credited)",
+    priceUsd: 1420,
+    priceDisplay: "$1,420 / yr",
+    badge: "EcoBack DE + $79 Credit",
+    requiresLock79Key: true,
+    description:
+      "Redeem your $79 LOCK_79 license key to unlock up to 25 battery SKUs plus EcoBack DE payback calculator & YouTube Shorts (Anzeige) syndication.",
+  },
+  {
+    sku: "PRO_1499",
+    title: "Flagship Multi-SKU Pro + EcoBack DE",
+    priceUsd: 1499,
+    priceDisplay: "$1,499 / yr",
+    badge: "Includes EcoBack DE Channel Perk",
+    requiresLock79Key: false,
+    description:
+      "Direct annual activation for up to 25 battery SKU lines, BYOC custom hostname, and verified syndication into getecoback.com German calculators.",
+  },
+] as const;
+
+export function EuBatteryCheckoutForm() {
+  const formIdPrefix = useId();
+  const [selectedSku, setSelectedSku] = useState<SelectableSku>("LOCK_79");
+  const [licenseKey, setLicenseKey] = useState("");
+  const [euOperatorName, setEuOperatorName] = useState("");
+  const [euOperatorImpressumUrl, setEuOperatorImpressumUrl] = useState("");
+  const [customHostname, setCustomHostname] = useState("");
+  const [gtin, setGtin] = useState("");
+  const [email, setEmail] = useState("");
+  const [referralDomain, setReferralDomain] = useState("");
+  const [tosAccepted, setTosAccepted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const domainParam = params.get("domain")?.trim();
+    if (domainParam) {
+      setReferralDomain(domainParam);
+      if (!customHostname && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domainParam)) {
+        setCustomHostname(`id.${domainParam.toLowerCase().replace(/^www\./, "")}`);
+      }
+    }
+    const skuParam = params.get("sku")?.trim() as SelectableSku | null;
+    if (skuParam && SKU_OPTIONS.some((o) => o.sku === skuParam)) {
+      setSelectedSku(skuParam);
+    }
+    if (params.get("checkout") === "success") {
+      setCheckoutNotice(
+        "Creem checkout completed. Check your email receipt for your EU Battery DPP license key and workspace activation link."
+      );
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const activeOption =
+    SKU_OPTIONS.find((item) => item.sku === selectedSku) ?? SKU_OPTIONS[0];
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (!tosAccepted) {
+      setErrorMessage(
+        "Please confirm the EU Economic Operator liability boundary before proceeding to Creem checkout."
+      );
+      return;
+    }
+
+    if (activeOption.requiresLock79Key && !licenseKey.trim()) {
+      setErrorMessage(
+        `A valid, unredeemed $79 LOCK_79 license key is required for ${activeOption.sku}.`
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    trackConversion("begin_checkout", {
+      source: "eu_battery_dpp",
+      value: activeOption.priceUsd,
+      currency: "USD",
+    });
+
+    try {
+      const payload: Record<string, string> = {
+        sku: selectedSku,
+      };
+      if (licenseKey.trim()) payload.licenseKey = licenseKey.trim();
+      if (euOperatorName.trim()) payload.euOperatorName = euOperatorName.trim();
+      if (euOperatorImpressumUrl.trim()) {
+        payload.euOperatorImpressumUrl = euOperatorImpressumUrl.trim();
+      }
+      if (customHostname.trim()) payload.customHostname = customHostname.trim();
+      if (gtin.trim()) payload.gtin = gtin.trim();
+      if (email.trim()) payload.email = email.trim();
+      if (referralDomain.trim()) payload.domain = referralDomain.trim();
+
+      const res = await fetch("/api/dpp/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        checkoutUrl?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.checkoutUrl) {
+        setErrorMessage(
+          data.error ?? `Checkout failed (HTTP ${res.status}). Please verify your inputs.`
+        );
+        setSubmitting(false);
+        return;
+      }
+
+      window.location.assign(data.checkoutUrl);
+    } catch {
+      setErrorMessage("Network error while contacting /api/dpp/checkout. Please try again.");
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 sm:p-8 shadow-xl space-y-6">
+      {checkoutNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-950/60 p-4 text-sm text-emerald-100 flex items-start gap-3"
+        >
+          <CheckCircle2 className="h-5 w-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{checkoutNotice}</span>
+        </div>
+      )}
+
+      <div className="space-y-1">
+        <h3 className="text-xl font-bold text-white">
+          Configure Your EU Battery DPP Plan &amp; Creem Checkout
+        </h3>
+        <p className="text-sm text-slate-300">
+          Select a direct plan or redeem your $79 Pre-Shipment QR Lock key for an automatic 100%
+          credit ($499 &rarr; $420/yr Single or $1,499 &rarr; $1,420/yr Pro).
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold text-slate-200">
+            1. Choose Your 5-SKU Upgrade Ladder Tier
+          </legend>
+          <div className="grid grid-cols-1 gap-3">
+            {SKU_OPTIONS.map((opt) => {
+              const checked = selectedSku === opt.sku;
+              const radioId = `${formIdPrefix}-sku-${opt.sku}`;
+              return (
+                <label
+                  key={opt.sku}
+                  htmlFor={radioId}
+                  className={`cursor-pointer rounded-xl border p-4 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    checked
+                      ? "border-indigo-400 bg-indigo-950/50 ring-1 ring-indigo-400"
+                      : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <input
+                      id={radioId}
+                      type="radio"
+                      name="dpp_sku"
+                      value={opt.sku}
+                      checked={checked}
+                      onChange={() => {
+                        setSelectedSku(opt.sku);
+                        setErrorMessage(null);
+                      }}
+                      className="mt-1 h-4 w-4 accent-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                    />
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white">{opt.title}</span>
+                        {opt.badge && (
+                          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200">
+                            {opt.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-300 leading-relaxed">{opt.description}</p>
+                    </div>
+                  </div>
+                  <div className="text-left sm:text-right shrink-0 pl-7 sm:pl-0">
+                    <span className="text-lg font-bold text-white">{opt.priceDisplay}</span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        {activeOption.requiresLock79Key && (
+          <div className="rounded-xl border border-amber-400/40 bg-amber-950/40 p-4 space-y-2">
+            <label
+              htmlFor={`${formIdPrefix}-license-key`}
+              className="flex items-center gap-2 text-sm font-semibold text-amber-100"
+            >
+              <KeyRound className="h-4 w-4 text-amber-300" aria-hidden="true" />
+              <span>$79 LOCK_79 License Key (Required for Net Upgrade Credit)</span>
+            </label>
+            <input
+              id={`${formIdPrefix}-license-key`}
+              type="text"
+              required
+              aria-required="true"
+              value={licenseKey}
+              onChange={(e) => setLicenseKey(e.target.value)}
+              placeholder="e.g. LOCK79-XXXX-XXXX-XXXX"
+              className="w-full min-h-11 rounded-lg border border-amber-400/40 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            />
+            <p className="text-xs text-amber-200">
+              Verified server-side via SHA-256 against Western Europe D1 &amp; KV. Each $79 credit
+              can only be redeemed once.
+            </p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${formIdPrefix}-operator`}
+              className="block text-xs font-medium text-slate-200"
+            >
+              EU Economic Operator / Importer Name
+            </label>
+            <input
+              id={`${formIdPrefix}-operator`}
+              type="text"
+              value={euOperatorName}
+              onChange={(e) => setEuOperatorName(e.target.value)}
+              placeholder="e.g. RheinVolt Mobility GmbH"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${formIdPrefix}-impressum`}
+              className="block text-xs font-medium text-slate-200"
+            >
+              EU Operator Impressum / Legal Contact URL
+            </label>
+            <input
+              id={`${formIdPrefix}-impressum`}
+              type="url"
+              value={euOperatorImpressumUrl}
+              onChange={(e) => setEuOperatorImpressumUrl(e.target.value)}
+              placeholder="https://yourbrand.de/impressum"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${formIdPrefix}-cname`}
+              className="block text-xs font-medium text-slate-200"
+            >
+              BYOC Custom CNAME Hostname (Optional)
+            </label>
+            <input
+              id={`${formIdPrefix}-cname`}
+              type="text"
+              value={customHostname}
+              onChange={(e) => setCustomHostname(e.target.value)}
+              placeholder="id.yourbrand.de"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={`${formIdPrefix}-gtin`}
+              className="block text-xs font-medium text-slate-200"
+            >
+              GS1 GTIN-13 / GTIN-14 to Reserve (Optional)
+            </label>
+            <input
+              id={`${formIdPrefix}-gtin`}
+              type="text"
+              inputMode="numeric"
+              value={gtin}
+              onChange={(e) => setGtin(e.target.value)}
+              placeholder="04260000000011"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor={`${formIdPrefix}-email`}
+            className="block text-xs font-medium text-slate-200"
+          >
+            Work Email for License Key &amp; Creem VAT Receipt (Optional)
+          </label>
+          <input
+            id={`${formIdPrefix}-email`}
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="compliance@yourbrand.de"
+            className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          />
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+          <label
+            htmlFor={`${formIdPrefix}-tos`}
+            className="flex items-start gap-3 cursor-pointer text-xs text-slate-200 leading-relaxed"
+          >
+            <input
+              id={`${formIdPrefix}-tos`}
+              type="checkbox"
+              checked={tosAccepted}
+              onChange={(e) => setTosAccepted(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            />
+            <span>
+              I understand that <strong>SiteReady AI</strong> acts strictly as a technical
+              compliance compiler and Western Europe edge mirror (with BYOC CNAME + downloadable
+              Cloudflare Worker <code>.zip</code> self-custody export), and{" "}
+              <strong>not</strong> as the statutory Regulation (EU) 2023/1542 Art. 77 Economic
+              Operator or 10-year legal custodian.
+            </span>
+          </label>
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/40 bg-rose-950/60 p-4 text-sm text-rose-100 flex items-start gap-3"
+          >
+            <ShieldAlert className="h-5 w-5 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{errorMessage}</span>
+          </div>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full min-h-12 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-slate-950 font-bold text-sm px-6 py-3.5 transition inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300"
+        >
+          <Lock className="h-4 w-4" aria-hidden="true" />
+          <span>
+            {submitting
+              ? "Initializing Secure Creem Checkout..."
+              : `Continue to Creem Checkout — ${activeOption.priceDisplay}`}
+          </span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </form>
+    </div>
+  );
+}

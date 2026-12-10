@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
         headers: [{ key: "X-Fleet-Header-Version", value: HEADER_VERSION }],
       },
       {
-        source: "/((?!api|auth|unlock|report|_next).+)",
+        source: "/((?!api|auth|unlock|report|01|_next).+)",
         headers: [{ key: "X-Fleet-Header-Version", value: HEADER_VERSION }],
       },
     ];

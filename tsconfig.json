@@ -11,7 +11,18 @@
     "paths": {
       "@/*": ["./apps/web/src/*"],
       "@siteready/core-audit": ["./packages/core-audit/src/index.ts"],
-      "@siteready/core-audit/*": ["./packages/core-audit/src/*"]
+      "@siteready/core-audit/*": ["./packages/core-audit/src/*"],
+      "react": ["./apps/web/node_modules/@types/react/index.d.ts"],
+      "react/*": ["./apps/web/node_modules/@types/react/*"],
+      "react-dom": ["./apps/web/node_modules/@types/react-dom/index.d.ts"],
+      "react-dom/*": ["./apps/web/node_modules/@types/react-dom/*"],
+      "next/*": ["./apps/web/node_modules/next/*"],
+      "pdf-lib": ["./apps/web/node_modules/pdf-lib"],
+      "fflate": ["./apps/web/node_modules/fflate"],
+      "uqr": ["./apps/web/node_modules/uqr"],
+      "zod": ["./apps/web/node_modules/zod"],
+      "lucide-react": ["./apps/web/node_modules/lucide-react"],
+      "@opennextjs/cloudflare": ["./apps/web/node_modules/@opennextjs/cloudflare"]
     }
   },
   "include": [

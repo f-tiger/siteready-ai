@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import {
+  type DppCreemWebhookEvent,
+  handleDppCreemWebhook,
+  isDppCreemProductId,
+  isDppSkuCode,
+} from "@/lib/billing/dpp-creem-handler";
 import { getCreemMode, verifyCreemWebhookSignature } from "@/lib/creem";
+import type { DppCloudflareEnv } from "@/lib/dpp/runtime";
 import { resolveTierFromProductId } from "@/lib/pricing";
 
 /** Creem events are small JSON documents; anything larger is rejected before HMAC work. */
@@ -96,6 +103,22 @@ export async function POST(req: Request) {
     typeof event.object?.product === "string"
       ? event.object.product
       : (event.object?.product?.id ?? event.object?.order?.product);
+
+  // Delegate EU Battery DPP 5-SKU events (`CREEM_SKU_*` or `metadata.dpp_sku`) cleanly
+  if (
+    isDppCreemProductId(productId, cfEnv ?? process.env) ||
+    isDppSkuCode(event.object?.metadata?.dpp_sku)
+  ) {
+    const dppResult = await handleDppCreemWebhook(
+      event as unknown as DppCreemWebhookEvent,
+      cfEnv as unknown as Partial<DppCloudflareEnv> | undefined
+    );
+    return NextResponse.json(
+      { received: dppResult.ok, eventId: event.id, dpp: dppResult },
+      { status: dppResult.status }
+    );
+  }
+
   const tier = resolveTierFromProductId(productId) ?? event.object?.metadata?.tier ?? null;
 
   switch (event.eventType) {

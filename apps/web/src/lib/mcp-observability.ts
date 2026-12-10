@@ -23,6 +23,7 @@ export const MCP_TOOLS_ENUM = [
   "audit_site_readiness",
   "preview_llms_txt",
   "get_fix_pack_options",
+  "search_verified_eu_energy_skus",
   "unsupported_method",
 ] as const;
 

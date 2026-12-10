@@ -1,0 +1,539 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  FileCode2,
+  Lock,
+  QrCode,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
+import { WCAG_AUTOMATED_DISCLAIMER } from "@siteready/core-audit";
+import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
+import {
+  buildThreeCutSmbDiagnostic,
+  checkEnterpriseScopeSync,
+} from "./eu-audit-model";
+
+export const dynamic = "force-dynamic";
+
+type RouteParams = Promise<{ domain: string }>;
+
+export async function generateMetadata({
+  params,
+}: {
+  params: RouteParams;
+}): Promise<Metadata> {
+  const { domain: rawDomain } = await params;
+  const enterpriseCheck = checkEnterpriseScopeSync(rawDomain);
+  if (enterpriseCheck.outOfScope) {
+    return {
+      title: "Enterprise Out-of-Scope — Agile SMB & Mid-Market EU DPP Focus",
+      description:
+        "SiteReady AI serves agile SMB and Mid-Market EU-exporting D2C brands and OEMs. Tier-1 listed and unicorn enterprises are excluded from public diagnostic audits.",
+      robots: { index: false, follow: false },
+    };
+  }
+
+  const domain = normalizeDomainSlug(rawDomain) || "Ungültige Domain";
+  const canonicalPath = `/scorecard/eu-audit/${encodeURIComponent(domain)}`;
+
+  return {
+    title: `${domain} — 3-Cut EU Battery DPP (VO 2023/1542), BFSG & llms.txt Diagnose`,
+    description: `Technische 3-Cut Compliance-Vorschau für ${domain}: BFSG / WCAG 2.2 AA Storefront-Check, VO (EU) 2023/1542 Batteriepass-Lückenanalyse & llms.txt v2.1 KI-Sichtbarkeit.`,
+    alternates: {
+      canonical: `${getSiteOrigin()}${canonicalPath}`,
+    },
+  };
+}
+
+function EnterpriseOutOfScopeNotice({
+  rawDomain,
+  reason,
+}: {
+  rawDomain: string;
+  reason: string;
+}) {
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+      <SiteHeader />
+      <main className="flex-1 mx-auto w-full max-w-4xl px-6 py-14 space-y-8">
+        <section
+          aria-labelledby="enterprise-exclusion-heading"
+          className="rounded-2xl border border-amber-500/40 bg-slate-900/90 p-8 space-y-5"
+        >
+          <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/15 border border-amber-400/30 px-3.5 py-1 text-xs font-semibold text-amber-200">
+            <ShieldAlert className="h-4 w-4 text-amber-300" aria-hidden="true" />
+            Negative ICP Governance · Zero Enterprise Scan Executed
+          </div>
+
+          <h1
+            id="enterprise-exclusion-heading"
+            className="text-2xl sm:text-3xl font-bold text-white tracking-tight"
+          >
+            Enterprise Out-of-Scope — SiteReady AI serves agile SMB &amp; Mid-Market EU exporters
+          </h1>
+
+          <p className="text-sm sm:text-base text-slate-200 leading-relaxed">
+            Die angefragte Zieladresse (<code className="text-amber-200">{rawDomain}</code>) wurde
+            vor jedem Netzwerkzugriff deterministisch abgelehnt. SiteReady AI führt keine Audits
+            für börsennotierte Großkonzerne, Tier-1-Unicorns oder Enterprise-Plattformen durch.
+          </p>
+
+          <p className="text-xs text-slate-300 bg-slate-950/80 border border-slate-800 rounded-xl p-4">
+            <strong className="text-white">Ausschlussgrund:</strong> {reason}
+          </p>
+
+          <div className="pt-2 flex flex-wrap items-center gap-4">
+            <Link
+              href="/pricing"
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-semibold px-5 py-2.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+            >
+              SMB &amp; D2C Tarife ansehen
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-100 font-medium px-5 py-2.5 text-sm transition"
+            >
+              Zurück zum kostenlosen SMB-Scanner
+            </Link>
+          </div>
+        </section>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
+
+export default async function EuSmbAuditScorecardPage({
+  params,
+}: {
+  params: RouteParams;
+}) {
+  const { domain: rawDomain } = await params;
+
+  // 1. Immediate <1ms synchronous Enterprise Denylist check BEFORE any outbound scan!
+  const syncEnterpriseCheck = checkEnterpriseScopeSync(rawDomain);
+  if (syncEnterpriseCheck.outOfScope) {
+    return (
+      <EnterpriseOutOfScopeNotice
+        rawDomain={rawDomain}
+        reason={
+          syncEnterpriseCheck.reason ??
+          "Excluded Tier-1 enterprise brand under SiteReady AI Negative ICP Mandate."
+        }
+      />
+    );
+  }
+
+  const domain = normalizeDomainSlug(rawDomain);
+  if (!domain) {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+        <SiteHeader />
+        <main className="flex-1 mx-auto w-full max-w-4xl px-6 py-12">
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-6 flex items-start gap-3 text-rose-100"
+          >
+            <XCircle className="h-5 w-5 text-rose-300 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-2">
+              <h1 className="text-xl font-bold text-white">Ungültige Domain-Kennung</h1>
+              <p className="text-sm text-rose-100">
+                Bitte geben Sie eine gültige öffentliche SMB-Shop-Domain an (z. B.{" "}
+                <code>rhein-pedelec-manufaktur.de</code>).
+              </p>
+              <Link href="/" className="inline-block text-sm text-indigo-300 underline">
+                Zurück zur Startseite
+              </Link>
+            </div>
+          </div>
+        </main>
+        <SiteFooter />
+      </div>
+    );
+  }
+
+  const { enterpriseBlocked, diagnostic } = await buildThreeCutSmbDiagnostic(domain);
+  if (enterpriseBlocked?.outOfScope || !diagnostic) {
+    return (
+      <EnterpriseOutOfScopeNotice
+        rawDomain={domain}
+        reason={
+          enterpriseBlocked?.reason ??
+          "Publicly listed or multinational enterprise detected during HTML pre-flight."
+        }
+      />
+    );
+  }
+
+  const paybackSampleKwh = diagnostic.cut2.detectedCapacityKwh ?? 2.56;
+  const annualSavingsSampleEur = Math.round(
+    paybackSampleKwh * 220 * diagnostic.cut3.ecobackTariffEurPerKwh
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+      <SiteHeader />
+
+      <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-10 space-y-10">
+        {/* Hero Header */}
+        <section aria-labelledby="three-cut-title" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="inline-flex items-center gap-2 rounded-full bg-indigo-500/15 border border-indigo-400/30 px-3.5 py-1 text-xs font-semibold text-indigo-200">
+              <ShieldCheck className="h-4 w-4 text-indigo-300" aria-hidden="true" />
+              3-Cut EU Exporter Readiness Diagnose · SMB &amp; Mid-Market D2C
+            </div>
+            <Link
+              href={diagnostic.lock79Href}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold px-4 py-2.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              $79 Pre-Shipment CMYK K100 QR Lock sichern
+            </Link>
+          </div>
+
+          <h1 id="three-cut-title" className="text-3xl sm:text-4xl font-bold text-white break-all">
+            {diagnostic.domain} — EU-Batteriepass (VO 2023/1542), BFSG &amp; KI-Beschaffungs-Audit
+          </h1>
+
+          <p className="text-sm text-slate-300 max-w-4xl leading-relaxed">
+            Technische 3-Schichten-Diagnose für agile D2C-Marken und OEM-Exporteure in den
+            EU-Binnenmarkt: Barrierefreiheitsstärkungsgesetz (BFSG / EAA), GS1 Digital Link
+            Batteriepass-Pflichtfelder und strukturierte Auffindbarkeit in KI-Einkaufsagenten.
+          </p>
+
+          {diagnostic.scanNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-4 text-xs text-amber-100 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{diagnostic.scanNotice}</span>
+            </div>
+          )}
+        </section>
+
+        {/* CUT 1: German BFSG / EAA Storefront, Cookie Modal & Checkout */}
+        <section
+          aria-labelledby="cut-1-heading"
+          className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:p-8 space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div className="space-y-1">
+              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                Cut 1 · Barrierefreiheitsstärkungsgesetz (BFSG) &amp; EU EAA
+              </span>
+              <h2 id="cut-1-heading" className="text-xl sm:text-2xl font-bold text-white">
+                Storefront, Cookie-Consent-Modal &amp; Checkout Barrierefreiheit (WCAG 2.2 AA)
+              </h2>
+            </div>
+            <div className="rounded-xl bg-slate-950 border border-slate-800 px-4 py-2 text-xs text-slate-200">
+              Automatisierte DOM-Prüfpunkte:{" "}
+              <strong className="text-white">
+                {diagnostic.cut1.passedChecks} / {diagnostic.cut1.totalChecks}
+              </strong>{" "}
+              bestanden ·{" "}
+              <span className="text-rose-300 font-semibold">
+                {diagnostic.cut1.errorCount} Fehler
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <article className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2">
+              <h3 className="text-sm font-semibold text-white">1. Storefront &amp; Produkt-DOM</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Prüfung von <code>&lt;html lang=&quot;de&quot;&gt;</code>, Alternativtexten an
+                Produkt-/Datenblattgrafiken (WCAG 1.1.1) und lückenloser Überschriften-Hierarchie
+                (<code>h1 → h2 → h3</code>).
+              </p>
+            </article>
+            <article className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2">
+              <h3 className="text-sm font-semibold text-white">2. Cookie-Consent-Modal</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Prüfung auf semantischen Dialog-Container (<code>role=&quot;dialog&quot;</code>),
+                Tastatur-Fokusführung ohne Fokusfalle (WCAG 2.1.2) und beschriftete Schließen-Icons.
+              </p>
+            </article>
+            <article className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-2">
+              <h3 className="text-sm font-semibold text-white">3. Variantenwahl &amp; Checkout</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Prüfung verknüpfter Formularlabels (<code>&lt;label for&gt;</code> /{" "}
+                <code>aria-label</code>) an Kapazitäts-/Mengenfeldern sowie Mindestzielgrößen
+                (24×24 CSS-Pixel nach WCAG 2.5.8).
+              </p>
+            </article>
+          </div>
+
+          {diagnostic.cut1.storefrontFindings.length > 0 ? (
+            <ul className="space-y-2.5" aria-label="Erkannte BFSG / WCAG 2.2 AA Befunde">
+              {diagnostic.cut1.storefrontFindings.map((finding, idx) => (
+                <li
+                  key={`${finding.criterion}-${idx}`}
+                  className="rounded-xl border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-xs sm:text-sm text-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div>
+                    <strong className="text-rose-200">[{finding.area}]</strong> {finding.detail}
+                  </div>
+                  <span className="shrink-0 rounded-md bg-slate-900 border border-slate-700 px-2.5 py-1 text-[11px] font-mono text-slate-200">
+                    {finding.criterion}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-slate-300 rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+              Hinweis: Im automatisierten HTML-Subset wurden keine unmittelbaren Tag-Fehler
+              erkannt oder der Zielserver blockiert Bot-Abrufe; manuelle Tastatur- &amp;
+              Screenreader-Prüfung im Checkout bleibt für BFSG-Konformität zwingend erforderlich.
+            </p>
+          )}
+
+          {/* Mandatory ~35% Automated Coverage & Non-Legal-Advice Disclaimer (GEMINI.md §6) */}
+          <p className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3.5">
+            <strong className="text-white">Abdeckungs- &amp; Rechtshinweis (~35 % Regelabdeckung):</strong>{" "}
+            {WCAG_AUTOMATED_DISCLAIMER}
+          </p>
+        </section>
+
+        {/* CUT 2: Watermarked German EU Battery DPP (VO (EU) 2023/1542) Preview + $79 Lock CTA */}
+        <section
+          aria-labelledby="cut-2-heading"
+          className="relative overflow-hidden rounded-2xl border border-emerald-500/35 bg-slate-900/80 p-6 sm:p-8 space-y-6"
+        >
+          {/* Server-rendered Pure Inline SVG Watermark (GEMINI.md §3 — zero canvas/sharp) */}
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute inset-0 h-full w-full opacity-[0.07]"
+            viewBox="0 0 800 400"
+            preserveAspectRatio="xMidYMid slice"
+          >
+            <g transform="rotate(-16 400 200)" fill="currentColor" className="text-amber-300">
+              <text x="40" y="110" fontSize="28" fontWeight="700" fontFamily="monospace">
+                VORSCHAU · UNVERIFIZIERT · VO (EU) 2023/1542
+              </text>
+              <text x="40" y="220" fontSize="28" fontWeight="700" fontFamily="monospace">
+                KEIN RECHTSGÜLTIGER EU-BATTERIEPASS · LABORDATEN NULL
+              </text>
+              <text x="40" y="330" fontSize="28" fontWeight="700" fontFamily="monospace">
+                PRE-SHIPMENT QR LOCK ERFORDERLICH · GS1 DIGITAL LINK
+              </text>
+            </g>
+          </svg>
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                Cut 2 · Wasserzeichen-Vorschau · Verordnung (EU) 2023/1542 (Anhang VI &amp; XIII)
+              </span>
+              <h2 id="cut-2-heading" className="text-xl sm:text-2xl font-bold text-white">
+                Deutscher EU-Batteriepass Entwurf — {diagnostic.cut2.modelName}
+              </h2>
+              <p className="text-xs text-slate-300">
+                Einstufung: <strong className="text-white">{diagnostic.cut2.batteryCategoryLabel}</strong>{" "}
+                · Modus: <code>{diagnostic.cut2.regulatoryMode}</code>
+              </p>
+            </div>
+
+            <span className="self-start rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-mono font-semibold text-amber-200">
+              WASSERZEICHEN: UNVERIFIZIERTER SHOP-EXTRAKT
+            </span>
+          </div>
+
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-4">
+            {diagnostic.cut2.slots.map((slot) => {
+              const isMissing = slot.valueDisplay === null;
+              return (
+                <div
+                  key={slot.key}
+                  className={`rounded-xl border p-4 space-y-1.5 ${
+                    isMissing
+                      ? "border-rose-500/45 bg-rose-950/30"
+                      : "border-slate-700 bg-slate-950/85"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-white">{slot.labelDe}</h3>
+                    <span className="text-[11px] font-mono text-slate-300">
+                      {slot.statutoryRef}
+                    </span>
+                  </div>
+                  {isMissing ? (
+                    <div className="space-y-1">
+                      <span className="inline-flex items-center gap-1.5 rounded bg-rose-500/20 border border-rose-400/40 px-2 py-0.5 text-xs font-mono font-bold text-rose-200">
+                        <XCircle className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+                        value: null (Fehlender Labor-/Konformitätsnachweis)
+                      </span>
+                      <p className="text-xs text-rose-100 leading-relaxed">
+                        {slot.missingReasonDe}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm font-medium text-emerald-200 flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                      <span>{slot.valueDisplay}</span>
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* $79 Pre-Shipment CMYK K100 QR Lock CTA */}
+          <div className="relative z-10 rounded-2xl border border-emerald-400/40 bg-slate-950/95 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div className="space-y-1.5 max-w-2xl">
+              <h3 className="text-base sm:text-lg font-bold text-white">
+                Karton- &amp; Typenschild-Druck steht an, aber Laborberichte dauern noch Wochen?
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                Reservieren Sie jetzt Ihre unveränderliche GS1 Digital Link URI (
+                <code>/01/&#123;gtin14&#125;/21/&#123;serial&#125;</code>) inkl. reinem{" "}
+                <strong className="text-white">CMYK K100 Vektor-EPS &amp; PDF-Druckbogen</strong>{" "}
+                vor Verschiffung. Pflichtlaborwerte bleiben rechtssicher im{" "}
+                <code>LOCKED_PRE_SHIPMENT</code>-Status gesperrt, bis Ihr Ingenieurteam sie vor
+                Zollfreigabe bestätigt ($79 werden zu 100 % auf das $499 / $1.499 Live-Release
+                angerechnet).
+              </p>
+            </div>
+            <Link
+              href={diagnostic.lock79Href}
+              className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold px-5 py-3 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-200"
+            >
+              <QrCode className="h-4 w-4" aria-hidden="true" />
+              $79 Pre-Shipment CMYK K100 QR Lock
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
+        </section>
+
+        {/* CUT 3: /llms.txt v2.1 AI Procurement Gap + getecoback.com Live Calculator Badge Preview */}
+        <section
+          aria-labelledby="cut-3-heading"
+          className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 sm:p-8 space-y-6"
+        >
+          <div className="space-y-1 border-b border-slate-800 pb-4">
+            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+              Cut 3 · KI-Beschaffung (llmstxt.org v2.1) &amp; Deutsche Amortisations-Sichtbarkeit
+            </span>
+            <h2 id="cut-3-heading" className="text-xl sm:text-2xl font-bold text-white">
+              <code>/llms.txt</code> v2.1 Gap-Analyse &amp; Live-Vorschau auf{" "}
+              <code>getecoback.com</code>
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Left: /llms.txt v2.1 Gap Analysis */}
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-xs">
+                <span className="font-medium text-slate-200 flex items-center gap-2">
+                  <FileCode2 className="h-4 w-4 text-indigo-300" aria-hidden="true" />
+                  Status <code>https://{diagnostic.domain}/llms.txt</code>
+                </span>
+                <span
+                  className={`font-mono font-bold px-2.5 py-0.5 rounded ${
+                    diagnostic.cut3.llmsTxtHttpStatus === 200
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "bg-rose-500/20 text-rose-200"
+                  }`}
+                >
+                  {diagnostic.cut3.llmsTxtHttpStatus === 200
+                    ? "HTTP 200 OK"
+                    : `FEHLT (HTTP ${diagnostic.cut3.llmsTxtHttpStatus ?? "404"})`}
+                </span>
+              </div>
+
+              <ul className="space-y-2 text-xs text-slate-200">
+                {diagnostic.cut3.missingAiProcurementSignals.map((gap, i) => (
+                  <li
+                    key={i}
+                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 leading-relaxed"
+                  >
+                    {gap}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="space-y-1.5">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  Generierter Nov 2026 <code>llmstxt.org</code> v2.1 Entwurf
+                </h3>
+                <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs font-mono text-slate-200 leading-relaxed">
+                  {diagnostic.cut3.generatedLlmsPreview}
+                </pre>
+              </div>
+            </div>
+
+            {/* Right: Live getecoback.com German Payback Calculator Badge Preview */}
+            <div className="rounded-2xl border border-indigo-500/35 bg-slate-950/90 p-5 space-y-4 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono text-indigo-300">
+                    Vorschau: getecoback.com · Deutscher Stromtarif-Rechner
+                  </span>
+                  <span className="text-[11px] rounded bg-slate-900 border border-slate-700 px-2 py-0.5 text-slate-300">
+                    Referenztarif: 0,34 €/kWh
+                  </span>
+                </div>
+
+                <h3 className="text-base font-bold text-white">
+                  So erscheint Ihr Modell nach Veröffentlichung im verifizierten EU-DPP-Feed:
+                </h3>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-white">{diagnostic.cut2.modelName}</p>
+                      <p className="text-xs text-slate-300">
+                        Nennkapazität: {paybackSampleKwh} kWh · Beispiel-Eigenverbrauchswert: ~
+                        {annualSavingsSampleEur} € / Jahr
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-1 text-xs font-semibold text-emerald-200">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                      EU-DPP Datenblatt Verifiziert
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] font-mono text-slate-300 break-all">
+                    GS1 Digital Link Ziel: https://{diagnostic.domain}/01/04260000000017/21/SN-2027-001
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-300 border-t border-slate-800 pt-3 leading-relaxed">
+                <strong className="text-white">Objektivitäts-Garantie:</strong> Das Siegel{" "}
+                <em>&bdquo;EU-DPP Datenblatt Verifiziert&ldquo;</em> verlinkt transparent auf Ihr
+                öffentliches GS1-Datenblatt und verändert niemals die objektive{" "}
+                <code>EUR/kWh</code>-Amortisationssortierung auf <code>getecoback.com</code>.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Statutory BYOC + Self-Custody Liability Boundary (GEMINI.md §6) */}
+        <section
+          aria-label="Haftungs- und Architektur-Abgrenzung"
+          className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-300 leading-relaxed"
+        >
+          <strong className="text-white">
+            Technischer Compliance-Compiler &amp; BYOC Self-Custody Grenze:
+          </strong>{" "}
+          SiteReady AI agiert ausschließlich als technischer GS1/WCAG-Compiler und optionaler
+          EU-Edge-Mirror (inkl. Kunden-CNAME <code>BYOC</code> und jederzeit exportierbarem
+          Standalone Cloudflare Worker <code>.zip</code> Escape Hatch) — nicht als gesetzlicher
+          10-Jahres-Wirtschaftsakteur (Economic Operator) gemäß Art. 77 / Art. 38 Verordnung (EU)
+          2023/1542.
+        </section>
+      </main>
+
+      <SiteFooter />
+    </div>
+  );
+}

@@ -11,7 +11,8 @@
     "license-check": "node scripts/check-licenses.mjs",
     "growth:run": "node scripts/run-autonomous-growth.mjs",
     "test:e2e": "vitest run --config tests/e2e/vitest.config.ts",
-    "test:a11y-and-cookies": "vitest run tests/a11y-and-cookies.test.ts"
+    "test:a11y-and-cookies": "vitest run tests/a11y-and-cookies.test.ts",
+    "vitest": "vitest"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

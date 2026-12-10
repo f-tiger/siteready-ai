@@ -6,6 +6,10 @@ import {
   runSiteAudit,
 } from "@siteready/core-audit";
 import { createTruncatedPreview } from "@/lib/preview";
+import {
+  SEARCH_VERIFIED_EU_ENERGY_SKUS_TOOL,
+  searchVerifiedEuEnergySkus,
+} from "@/lib/dpp/search-eu-energy-skus";
 import { PRICING_PLANS } from "@/lib/pricing";
 import { getSiteOrigin, SUPPORT_EMAIL } from "@/lib/site-config";
 import {
@@ -308,8 +312,14 @@ export async function POST(req: Request) {
     await emitBoundedMcpTelemetry(
       buildBoundedMcpEvent({ req, tool: "tools/list", outcome: "ok" })
     );
+    const reqUrl = new URL(req.url);
+    const includeDpp =
+      reqUrl.searchParams.get("vertical") === "eu-energy" ||
+      reqUrl.searchParams.get("include_dpp") === "1";
     return jsonRpcSuccess(id, {
-      tools: MCP_TOOL_DEFINITIONS,
+      tools: includeDpp
+        ? [...MCP_TOOL_DEFINITIONS, SEARCH_VERIFIED_EU_ENERGY_SKUS_TOOL]
+        : MCP_TOOL_DEFINITIONS,
     });
   }
 
@@ -319,6 +329,21 @@ export async function POST(req: Request) {
       params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
         ? (params.arguments as Record<string, unknown>)
         : {};
+
+    if (rawName === "search_verified_eu_energy_skus") {
+      const result = await searchVerifiedEuEnergySkus(args);
+      await emitBoundedMcpTelemetry(
+        buildBoundedMcpEvent({
+          req,
+          tool: "search_verified_eu_energy_skus",
+          outcome: result.isError ? "invalid_input" : "ok",
+        })
+      );
+      return jsonRpcSuccess(id, {
+        content: result.content,
+        isError: result.isError,
+      });
+    }
 
     if (rawName === "get_fix_pack_options") {
       const candidateUrl = typeof args.url === "string" ? args.url.trim() : "";

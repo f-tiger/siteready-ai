@@ -1,0 +1,1150 @@
+import { z } from "zod";
+import {
+  CreemApiError,
+  type CreemEnv,
+  getCreemBaseUrl,
+  getCreemMode,
+  isCreemMockMode,
+} from "@/lib/creem";
+import { validateAndNormalizeGtin } from "@/lib/dpp/gs1";
+import {
+  type DppCloudflareEnv,
+  type DppTenantRow,
+  hmacSha256Hex,
+  resolveDppEnv,
+  sha256Hex,
+} from "@/lib/dpp/runtime";
+
+/**
+ * Deterministic 5-SKU Creem Upgrade State Machine for SiteReady AI EU Battery DPP
+ * Regulation (EU) 2023/1542 — $79 Pre-Shipment QR Lock -> $420/$499 Single -> $1,420/$1,499 Pro
+ */
+
+export const DPP_SKU_CODES = [
+  "LOCK_79",
+  "SINGLE_499",
+  "SINGLE_UPGRADE_420",
+  "PRO_1499",
+  "PRO_UPGRADE_1420",
+] as const;
+
+export type DppSkuCode = (typeof DPP_SKU_CODES)[number];
+
+export type DppTenantTier = "LOCK_79" | "SINGLE_499" | "PRO_1499";
+
+export interface DppSkuDefinition {
+  sku: DppSkuCode;
+  envKey:
+    | "CREEM_SKU_LOCK_79"
+    | "CREEM_SKU_SINGLE_499"
+    | "CREEM_SKU_SINGLE_UPGRADE_420"
+    | "CREEM_SKU_PRO_1499"
+    | "CREEM_SKU_PRO_UPGRADE_1420";
+  defaultProductId: string;
+  priceUsd: number;
+  priceLabel: string;
+  billing: "one-time" | "annual";
+  targetTier: DppTenantTier;
+  requiresLock79Credit: boolean;
+  maxModelsQuota: number;
+  includesEcoBackDePerk: boolean;
+  label: string;
+  summary: string;
+}
+
+export const DPP_SKU_CATALOG: Readonly<Record<DppSkuCode, DppSkuDefinition>> = {
+  LOCK_79: {
+    sku: "LOCK_79",
+    envKey: "CREEM_SKU_LOCK_79",
+    defaultProductId: "prod_dpp_lock_79",
+    priceUsd: 79,
+    priceLabel: "$79 one-time",
+    billing: "one-time",
+    targetTier: "LOCK_79",
+    requiresLock79Credit: false,
+    maxModelsQuota: 1,
+    includesEcoBackDePerk: false,
+    label: "Pre-Shipment CMYK K100 QR Lock",
+    summary:
+      "BYOC CNAME binding + GTIN route reservation + CMYK K100 (0 0 0 1 setcmykcolor) print-house QR pack. 100% credited toward Single or Pro.",
+  },
+  SINGLE_499: {
+    sku: "SINGLE_499",
+    envKey: "CREEM_SKU_SINGLE_499",
+    defaultProductId: "prod_dpp_single_499",
+    priceUsd: 499,
+    priceLabel: "$499 / year",
+    billing: "annual",
+    targetTier: "SINGLE_499",
+    requiresLock79Credit: false,
+    maxModelsQuota: 1,
+    includesEcoBackDePerk: false,
+    label: "Standard Single Battery Line",
+    summary:
+      "Full Annex VI & Annex XIII 3-Tier RBAC passport hosting for 1 battery model line + VIES repairer gate + Worker .zip Escape Hatch.",
+  },
+  SINGLE_UPGRADE_420: {
+    sku: "SINGLE_UPGRADE_420",
+    envKey: "CREEM_SKU_SINGLE_UPGRADE_420",
+    defaultProductId: "prod_dpp_single_upgrade_420",
+    priceUsd: 420,
+    priceLabel: "$420 / year (after $79 credit)",
+    billing: "annual",
+    targetTier: "SINGLE_499",
+    requiresLock79Credit: true,
+    maxModelsQuota: 1,
+    includesEcoBackDePerk: false,
+    label: "Single Battery Line Net Upgrade",
+    summary:
+      "Exclusively for $79 LOCK_79 holders when lab test reports arrive — 100% of your $79 Pre-Shipment Lock credited.",
+  },
+  PRO_1499: {
+    sku: "PRO_1499",
+    envKey: "CREEM_SKU_PRO_1499",
+    defaultProductId: "prod_dpp_pro_1499",
+    priceUsd: 1499,
+    priceLabel: "$1,499 / year",
+    billing: "annual",
+    targetTier: "PRO_1499",
+    requiresLock79Credit: false,
+    maxModelsQuota: 25,
+    includesEcoBackDePerk: true,
+    label: "Flagship Multi-SKU Pro + EcoBack DE Perk",
+    summary:
+      "Up to 25 battery SKU lines + BYOC custom CNAME + verified feed syndication into getecoback.com German calculators & YouTube Shorts (Anzeige).",
+  },
+  PRO_UPGRADE_1420: {
+    sku: "PRO_UPGRADE_1420",
+    envKey: "CREEM_SKU_PRO_UPGRADE_1420",
+    defaultProductId: "prod_dpp_pro_upgrade_1420",
+    priceUsd: 1420,
+    priceLabel: "$1,420 / year (after $79 credit)",
+    billing: "annual",
+    targetTier: "PRO_1499",
+    requiresLock79Credit: true,
+    maxModelsQuota: 25,
+    includesEcoBackDePerk: true,
+    label: "Flagship Multi-SKU Pro Net Upgrade",
+    summary:
+      "Exclusively for $79 LOCK_79 holders upgrading to Multi-SKU Pro + EcoBack DE channel perk — 100% of your $79 credited.",
+  },
+} as const;
+
+export type DppSkuEnvLike = Partial<
+  Pick<
+    DppCloudflareEnv,
+    | "CREEM_SKU_LOCK_79"
+    | "CREEM_SKU_SINGLE_499"
+    | "CREEM_SKU_SINGLE_UPGRADE_420"
+    | "CREEM_SKU_PRO_1499"
+    | "CREEM_SKU_PRO_UPGRADE_1420"
+  >
+> &
+  Record<string, unknown>;
+
+export function isDppSkuCode(value: unknown): value is DppSkuCode {
+  return typeof value === "string" && (DPP_SKU_CODES as readonly string[]).includes(value);
+}
+
+export function isUpgradeDppSku(sku: DppSkuCode): boolean {
+  return DPP_SKU_CATALOG[sku].requiresLock79Credit;
+}
+
+/**
+ * Resolves all 5 concrete Creem Product IDs from environment bindings with
+ * deterministic defaults matching `apps/web/wrangler.jsonc`.
+ */
+export function getDppProductIdMap(
+  env: DppSkuEnvLike = process.env
+): Record<DppSkuCode, string> {
+  const resolveId = (def: DppSkuDefinition): string => {
+    const raw = env?.[def.envKey];
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw.trim();
+    }
+    return def.defaultProductId;
+  };
+
+  return {
+    LOCK_79: resolveId(DPP_SKU_CATALOG.LOCK_79),
+    SINGLE_499: resolveId(DPP_SKU_CATALOG.SINGLE_499),
+    SINGLE_UPGRADE_420: resolveId(DPP_SKU_CATALOG.SINGLE_UPGRADE_420),
+    PRO_1499: resolveId(DPP_SKU_CATALOG.PRO_1499),
+    PRO_UPGRADE_1420: resolveId(DPP_SKU_CATALOG.PRO_UPGRADE_1420),
+  };
+}
+
+export function getProductIdForDppSku(
+  sku: DppSkuCode,
+  env: DppSkuEnvLike = process.env
+): string {
+  return getDppProductIdMap(env)[sku];
+}
+
+/**
+ * Reverse lookup: resolves a Creem `product_id` into its canonical `DppSkuCode`, or `null`
+ * if the product belongs to existing core SiteReady plans (`starter` / `pro` / `agency`).
+ */
+export function resolveDppSkuFromProductId(
+  productId: string | null | undefined,
+  env: DppSkuEnvLike = process.env
+): DppSkuCode | null {
+  if (typeof productId !== "string") return null;
+  const trimmed = productId.trim();
+  if (!trimmed) return null;
+  const map = getDppProductIdMap(env);
+  for (const sku of DPP_SKU_CODES) {
+    if (map[sku] === trimmed) {
+      return sku;
+    }
+  }
+  return null;
+}
+
+/**
+ * Predicate used by `apps/web/src/app/api/webhooks/creem/route.ts` in Phase 2
+ * to delegate matching EU Battery DPP events cleanly while preserving HTTP 200
+ * compatibility for core SiteReady SKUs.
+ */
+export function isDppCreemProductId(
+  productId: string | null | undefined,
+  env: DppSkuEnvLike = process.env
+): boolean {
+  return resolveDppSkuFromProductId(productId, env) !== null;
+}
+
+export interface DppKvLicenseRecord {
+  tenant_id: string;
+  license_key_hash: string;
+  tier: DppTenantTier;
+  last_sku: DppSkuCode;
+  status: "active" | "revoked" | "disputed";
+  max_models_quota: number;
+  upgrade_credit_used: boolean;
+  includes_ecoback_de_perk: boolean;
+  eu_operator_name: string;
+  eu_operator_impressum_url: string;
+  custom_hostname: string | null;
+  reserved_gtin14?: string | null;
+  updated_at: string;
+}
+
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+export const DppCheckoutRequestSchema = z.object({
+  sku: z.enum(DPP_SKU_CODES),
+  licenseKey: z.string().trim().min(1).max(256).optional(),
+  euOperatorName: z.string().trim().min(1).max(200).optional(),
+  euOperatorImpressumUrl: z
+    .string()
+    .trim()
+    .url("euOperatorImpressumUrl must be a valid URL")
+    .refine((u) => u.startsWith("https://") || u.startsWith("http://"), {
+      message: "euOperatorImpressumUrl must use https:// or http://",
+    })
+    .optional(),
+  customHostname: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((h) => h === "" || (HOSTNAME_RE.test(h) && !h.endsWith(".localhost")), {
+      message: "customHostname must be a valid public domain name (e.g. id.yourbrand.de)",
+    })
+    .optional(),
+  gtin: z.string().trim().min(1).max(32).optional(),
+  email: z.string().trim().email().optional(),
+  domain: z.string().trim().max(253).optional(),
+});
+
+export type DppCheckoutRequestInput = z.infer<typeof DppCheckoutRequestSchema>;
+
+export class DppCheckoutError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly code: string
+  ) {
+    super(message);
+    this.name = "DppCheckoutError";
+  }
+}
+
+export interface DppCheckoutSessionResult {
+  checkoutId: string;
+  checkoutUrl: string;
+  sku: DppSkuCode;
+  productId: string;
+  targetTier: DppTenantTier;
+  priceUsd: number;
+  mode: "mock" | "test" | "live";
+  metadata: Record<string, string>;
+}
+
+function toCreemEnv(env: DppCloudflareEnv): CreemEnv {
+  const out: CreemEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string") {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function resolveAppOrigin(env: DppCloudflareEnv): string {
+  const raw = typeof env.APP_URL === "string" && env.APP_URL.trim()
+    ? env.APP_URL.trim()
+    : "https://siteready.agiscorecard.com";
+  return raw.replace(/\/+$/, "");
+}
+
+function encodeBase64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function parseKvLicenseRecord(
+  raw: string | null
+): Promise<DppKvLicenseRecord | null> {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DppKvLicenseRecord>;
+    if (parsed && typeof parsed === "object" && typeof parsed.license_key_hash === "string") {
+      return parsed as DppKvLicenseRecord;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates the $79 LOCK_79 prerequisite for $420 / $1,420 upgrade SKUs and creates
+ * a Creem checkout session (or deterministic HMAC-signed mock session in non-prod mock mode).
+ */
+export async function createDppCreemCheckoutSession(
+  rawInput: unknown,
+  overrideEnv?: Partial<DppCloudflareEnv>,
+  deps?: { fetchFn?: typeof fetch }
+): Promise<DppCheckoutSessionResult> {
+  const parsed = DppCheckoutRequestSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new DppCheckoutError(
+      parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
+      400,
+      "INVALID_CHECKOUT_PAYLOAD"
+    );
+  }
+
+  const input = parsed.data;
+  const env = await resolveDppEnv(overrideEnv);
+  const fetchFn = deps?.fetchFn ?? globalThis.fetch;
+  const skuDef = DPP_SKU_CATALOG[input.sku];
+  const productId = getProductIdForDppSku(input.sku, env);
+
+  let normalizedGtin14: string | null = null;
+  if (input.gtin) {
+    const gtinCheck = validateAndNormalizeGtin(input.gtin);
+    if (!gtinCheck.valid || !gtinCheck.gtin14) {
+      throw new DppCheckoutError(
+        gtinCheck.error ?? "Invalid GTIN check digit.",
+        400,
+        "INVALID_GTIN"
+      );
+    }
+    normalizedGtin14 = gtinCheck.gtin14;
+  }
+
+  let parentLicenseHash = "";
+  let inheritedOperatorName = input.euOperatorName ?? "";
+  let inheritedImpressumUrl = input.euOperatorImpressumUrl ?? "";
+  let inheritedCustomHostname = input.customHostname ?? "";
+
+  if (skuDef.requiresLock79Credit) {
+    const suppliedKey = input.licenseKey?.trim();
+    if (!suppliedKey) {
+      throw new DppCheckoutError(
+        `Upgrade SKU ${input.sku} requires a valid $79 LOCK_79 licenseKey.`,
+        403,
+        "MISSING_LOCK_79_LICENSE"
+      );
+    }
+
+    parentLicenseHash = await sha256Hex(suppliedKey);
+
+    const dbTenant = await env.DB_EU.prepare(
+      "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
+    )
+      .bind(parentLicenseHash)
+      .first<DppTenantRow>();
+
+    const kvRaw = await env.KV_LICENSES.get(`license:${parentLicenseHash}`);
+    const kvRecord = await parseKvLicenseRecord(kvRaw);
+
+    if (!dbTenant && !kvRecord) {
+      throw new DppCheckoutError(
+        "Supplied licenseKey does not match any active $79 LOCK_79 record.",
+        403,
+        "INVALID_LOCK_79_LICENSE"
+      );
+    }
+
+    if (kvRecord && (kvRecord.status === "revoked" || kvRecord.status === "disputed")) {
+      throw new DppCheckoutError(
+        "Supplied $79 LOCK_79 license has been revoked or refunded.",
+        403,
+        "REVOKED_LOCK_79_LICENSE"
+      );
+    }
+
+    const creditUsedInDb = dbTenant ? Number(dbTenant.upgrade_credit_used) !== 0 : false;
+    const creditUsedInKv = kvRecord ? kvRecord.upgrade_credit_used === true : false;
+    if (creditUsedInDb || creditUsedInKv) {
+      throw new DppCheckoutError(
+        "This $79 LOCK_79 upgrade credit has already been redeemed and cannot be used twice.",
+        409,
+        "UPGRADE_CREDIT_ALREADY_USED"
+      );
+    }
+
+    const effectiveTier = dbTenant?.tier ?? kvRecord?.tier;
+    if (effectiveTier !== "LOCK_79") {
+      throw new DppCheckoutError(
+        `Net upgrade SKU ${input.sku} is exclusively available to LOCK_79 holders (found tier: ${effectiveTier ?? "unknown"}).`,
+        403,
+        "INELIGIBLE_LICENSE_TIER"
+      );
+    }
+
+    if (!inheritedOperatorName) {
+      inheritedOperatorName = dbTenant?.eu_operator_name ?? kvRecord?.eu_operator_name ?? "";
+    }
+    if (!inheritedImpressumUrl) {
+      inheritedImpressumUrl =
+        dbTenant?.eu_operator_impressum_url ?? kvRecord?.eu_operator_impressum_url ?? "";
+    }
+    if (!inheritedCustomHostname) {
+      inheritedCustomHostname =
+        dbTenant?.custom_hostname ?? kvRecord?.custom_hostname ?? "";
+    }
+  }
+
+  const metadata: Record<string, string> = {
+    dpp_sku: input.sku,
+    target_tier: skuDef.targetTier,
+    parent_license_hash: parentLicenseHash,
+    eu_operator_name: inheritedOperatorName,
+    eu_operator_impressum_url: inheritedImpressumUrl,
+    custom_hostname: inheritedCustomHostname,
+  };
+  if (normalizedGtin14) {
+    metadata.gtin14 = normalizedGtin14;
+  }
+  if (input.domain) {
+    metadata.domain = input.domain;
+  }
+
+  const creemEnv = toCreemEnv(env);
+  const appOrigin = resolveAppOrigin(env);
+  const requestId = `dpp_${crypto.randomUUID()}`;
+  const successUrl = `${appOrigin}/eu-battery?checkout=success&sku=${encodeURIComponent(input.sku)}`;
+
+  if (isCreemMockMode(creemEnv)) {
+    const mockSecret =
+      env.DPP_MAGIC_LINK_SECRET?.trim() ||
+      env.CREEM_WEBHOOK_SECRET?.trim() ||
+      "siteready-dpp-local-hmac-secret";
+    const encoded = encodeBase64Url(
+      JSON.stringify({
+        p: productId,
+        s: input.sku,
+        r: requestId,
+        h: parentLicenseHash || null,
+        iat: Date.now(),
+      })
+    );
+    const sig = await hmacSha256Hex(mockSecret, `dpp-creem-mock.${encoded}`);
+    const checkoutId = `mock_dpp_ch_${encoded}.${sig}`;
+    return {
+      checkoutId,
+      checkoutUrl: `${successUrl}&checkout_id=${encodeURIComponent(checkoutId)}`,
+      sku: input.sku,
+      productId,
+      targetTier: skuDef.targetTier,
+      priceUsd: skuDef.priceUsd,
+      mode: "mock",
+      metadata,
+    };
+  }
+
+  const apiKey = env.CREEM_API_KEY?.trim();
+  if (!apiKey) {
+    throw new DppCheckoutError(
+      "Server misconfiguration: CREEM_API_KEY is not set.",
+      500,
+      "MISSING_CREEM_API_KEY"
+    );
+  }
+
+  const baseUrl = getCreemBaseUrl(creemEnv);
+  const requestBody: Record<string, unknown> = {
+    product_id: productId,
+    request_id: requestId,
+    success_url: successUrl,
+    metadata,
+  };
+  if (input.email) {
+    requestBody.customer = { email: input.email };
+  }
+
+  let response: Response;
+  try {
+    response = await fetchFn(`${baseUrl}/v1/checkouts`, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(requestBody),
+    });
+  } catch {
+    throw new DppCheckoutError(
+      "Unable to reach Creem checkout endpoint.",
+      502,
+      "CREEM_UPSTREAM_UNREACHABLE"
+    );
+  }
+
+  if (!response.ok) {
+    const errBody = await response.text().catch(() => "");
+    const status = response.status === 400 ? 400 : 502;
+    throw new CreemApiError(
+      `Creem DPP checkout failed (HTTP ${response.status}): ${errBody.slice(0, 240)}`,
+      status
+    );
+  }
+
+  const checkoutJson = (await response.json()) as {
+    id?: string;
+    checkout_url?: string;
+  };
+  if (!checkoutJson.id || !checkoutJson.checkout_url) {
+    throw new DppCheckoutError(
+      "Creem API did not return a valid checkout session URL.",
+      502,
+      "CREEM_MALFORMED_RESPONSE"
+    );
+  }
+
+  return {
+    checkoutId: checkoutJson.id,
+    checkoutUrl: checkoutJson.checkout_url,
+    sku: input.sku,
+    productId,
+    targetTier: skuDef.targetTier,
+    priceUsd: skuDef.priceUsd,
+    mode: getCreemMode(creemEnv),
+    metadata,
+  };
+}
+
+export interface DppCreemWebhookEvent {
+  id: string;
+  eventType: string;
+  created_at?: number;
+  object?: {
+    id?: string;
+    object?: string;
+    request_id?: string;
+    status?: string;
+    mode?: string;
+    product?: string | { id?: string; name?: string };
+    product_id?: string;
+    order?: {
+      id?: string;
+      product?: string;
+      amount?: number;
+      amount_paid?: number;
+      currency?: string;
+    };
+    customer?: {
+      id?: string;
+      email?: string;
+    };
+    license_keys?: Array<{
+      id?: string;
+      key?: string;
+      product_id?: string;
+      status?: string;
+    }>;
+    license?: {
+      id?: string;
+      key?: string;
+      product_id?: string;
+      status?: string;
+    };
+    metadata?: Record<string, string | undefined>;
+  };
+}
+
+export interface DppWebhookResult {
+  handled: boolean;
+  ok: boolean;
+  status: number;
+  eventId: string;
+  eventType: string;
+  sku: DppSkuCode | null;
+  targetTier?: DppTenantTier;
+  tenantId?: string;
+  licenseKeyHash?: string;
+  upgradeRedeemed?: boolean;
+  ga4Sent?: boolean;
+  telegramSent?: boolean;
+  code?: string;
+  error?: string;
+}
+
+export function extractProductIdFromCreemEvent(
+  event: DppCreemWebhookEvent
+): string | null {
+  const obj = event.object;
+  if (!obj) return null;
+  if (typeof obj.product === "string" && obj.product.trim()) {
+    return obj.product.trim();
+  }
+  if (obj.product && typeof obj.product === "object" && typeof obj.product.id === "string") {
+    return obj.product.id.trim();
+  }
+  if (typeof obj.product_id === "string" && obj.product_id.trim()) {
+    return obj.product_id.trim();
+  }
+  if (typeof obj.order?.product === "string" && obj.order.product.trim()) {
+    return obj.order.product.trim();
+  }
+  const firstKeyProd = obj.license_keys?.[0]?.product_id ?? obj.license?.product_id;
+  if (typeof firstKeyProd === "string" && firstKeyProd.trim()) {
+    return firstKeyProd.trim();
+  }
+  return null;
+}
+
+async function resolveLicenseKeyHashFromEvent(
+  event: DppCreemWebhookEvent
+): Promise<string> {
+  const obj = event.object;
+  const metaHash = obj?.metadata?.license_key_hash?.trim();
+  if (metaHash && /^[0-9a-f]{64}$/i.test(metaHash)) {
+    return metaHash.toLowerCase();
+  }
+  const rawKey =
+    obj?.license_keys?.[0]?.key?.trim() ||
+    obj?.license?.key?.trim() ||
+    obj?.metadata?.license_key?.trim();
+  if (rawKey) {
+    return sha256Hex(rawKey);
+  }
+  return sha256Hex(`creem_event_license:${obj?.id ?? event.id}`);
+}
+
+async function sendDppGa4PurchaseEvent(params: {
+  event: DppCreemWebhookEvent;
+  skuDef: DppSkuDefinition;
+  productId: string;
+  tenantId: string;
+  env: DppCloudflareEnv;
+  fetchFn: typeof fetch;
+}): Promise<boolean> {
+  const apiSecret = params.env.GA4_API_SECRET?.trim();
+  if (!apiSecret) return false;
+
+  const measurementId = params.env.GA4_MEASUREMENT_ID?.trim() || "G-FZXLMBB5QB";
+  const url = `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(
+    measurementId
+  )}&api_secret=${encodeURIComponent(apiSecret)}`;
+
+  const transactionId =
+    params.event.object?.order?.id?.trim() ||
+    params.event.object?.id?.trim() ||
+    params.event.id;
+
+  const payload = {
+    client_id: `dpp_server.${params.tenantId}`,
+    non_personalized_ads: true,
+    events: [
+      {
+        name: "dpp_purchase",
+        params: {
+          transaction_id: transactionId,
+          value: params.skuDef.priceUsd,
+          currency: "USD",
+          dpp_sku: params.skuDef.sku,
+          target_tier: params.skuDef.targetTier,
+          is_upgrade: params.skuDef.requiresLock79Credit ? 1 : 0,
+          property_label: "OPC 真实变现雷达（agiscorecard）",
+          items: [
+            {
+              item_id: params.productId,
+              item_name: params.skuDef.label,
+              price: params.skuDef.priceUsd,
+              quantity: 1,
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  try {
+    const res = await params.fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function sendDppTelegramAlert(params: {
+  event: DppCreemWebhookEvent;
+  skuDef: DppSkuDefinition;
+  tenantId: string;
+  upgradeRedeemed: boolean;
+  env: DppCloudflareEnv;
+  fetchFn: typeof fetch;
+}): Promise<boolean> {
+  const botToken = params.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = params.env.TELEGRAM_CHAT_ID?.trim();
+  if (!botToken || !chatId) return false;
+
+  const text = [
+    `[SiteReady EU-DPP] ${params.skuDef.sku} ($${params.skuDef.priceUsd})`,
+    `Tier: ${params.skuDef.targetTier}${params.upgradeRedeemed ? " ($79 Credit Redeemed)" : ""}`,
+    `Tenant: ${params.tenantId}`,
+    `Event: ${params.event.id}`,
+  ].join("\n");
+
+  try {
+    const res = await params.fetchFn(
+      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text,
+          disable_web_page_preview: true,
+        }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function appendModelAuditLogIfPresent(params: {
+  env: DppCloudflareEnv;
+  tenantId: string;
+  action: string;
+  summaryJson: string;
+  nowIso: string;
+}): Promise<void> {
+  const firstModel = await params.env.DB_EU.prepare(
+    "SELECT model_id FROM dpp_models WHERE tenant_id = ? LIMIT 1"
+  )
+    .bind(params.tenantId)
+    .first<{ model_id: string }>();
+
+  if (!firstModel?.model_id) return;
+
+  const prevLog = await params.env.DB_EU.prepare(
+    "SELECT payload_sha256 FROM dpp_audit_logs WHERE model_id = ? ORDER BY created_at DESC LIMIT 1"
+  )
+    .bind(firstModel.model_id)
+    .first<{ payload_sha256: string }>();
+
+  const payloadHash = await sha256Hex(params.summaryJson);
+  await params.env.DB_EU.prepare(
+    "INSERT INTO dpp_audit_logs (log_id, model_id, actor, action, payload_sha256, prev_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  )
+    .bind(
+      `log_${crypto.randomUUID()}`,
+      firstModel.model_id,
+      "creem-webhook",
+      params.action,
+      payloadHash,
+      prevLog?.payload_sha256 ?? null,
+      params.nowIso
+    )
+    .run();
+}
+
+/**
+ * Processes Creem webhook events (`checkout.completed`, `subscription.paid`,
+ * `refund.created`, `dispute.created`) for all 5 EU Battery DPP SKUs.
+ */
+export async function handleDppCreemWebhook(
+  event: DppCreemWebhookEvent,
+  overrideEnv?: Partial<DppCloudflareEnv>,
+  deps?: { fetchFn?: typeof fetch }
+): Promise<DppWebhookResult> {
+  const env = await resolveDppEnv(overrideEnv);
+  const fetchFn = deps?.fetchFn ?? globalThis.fetch;
+
+  const productId = extractProductIdFromCreemEvent(event);
+  let sku = resolveDppSkuFromProductId(productId, env);
+  if (!sku && isDppSkuCode(event.object?.metadata?.dpp_sku)) {
+    sku = event.object!.metadata!.dpp_sku;
+  }
+
+  if (!sku) {
+    return {
+      handled: false,
+      ok: true,
+      status: 200,
+      eventId: event.id,
+      eventType: event.eventType,
+      sku: null,
+    };
+  }
+
+  const skuDef = DPP_SKU_CATALOG[sku];
+  const resolvedProductId = productId ?? getProductIdForDppSku(sku, env);
+  const metadata = event.object?.metadata ?? {};
+  const nowIso = new Date().toISOString();
+
+  if (event.eventType === "refund.created" || event.eventType === "dispute.created") {
+    const targetHash =
+      (metadata.parent_license_hash?.trim() || undefined) ??
+      (await resolveLicenseKeyHashFromEvent(event));
+    const existingKv = await parseKvLicenseRecord(
+      await env.KV_LICENSES.get(`license:${targetHash}`)
+    );
+    if (existingKv) {
+      const nextStatus = event.eventType === "dispute.created" ? "disputed" : "revoked";
+      await env.KV_LICENSES.put(
+        `license:${targetHash}`,
+        JSON.stringify({
+          ...existingKv,
+          status: nextStatus,
+          updated_at: nowIso,
+        } satisfies DppKvLicenseRecord)
+      );
+    }
+    return {
+      handled: true,
+      ok: true,
+      status: 200,
+      eventId: event.id,
+      eventType: event.eventType,
+      sku,
+      targetTier: skuDef.targetTier,
+      licenseKeyHash: targetHash,
+    };
+  }
+
+  if (event.eventType !== "checkout.completed" && event.eventType !== "subscription.paid") {
+    return {
+      handled: true,
+      ok: true,
+      status: 200,
+      eventId: event.id,
+      eventType: event.eventType,
+      sku,
+      targetTier: skuDef.targetTier,
+    };
+  }
+
+  // Upgrade SKUs ($420 Single Upgrade / $1,420 Pro Upgrade) — Atomic single-use redemption
+  if (skuDef.requiresLock79Credit) {
+    let parentLicenseHash = metadata.parent_license_hash?.trim() ?? "";
+    if (!parentLicenseHash && metadata.parent_license_key?.trim()) {
+      parentLicenseHash = await sha256Hex(metadata.parent_license_key.trim());
+    }
+
+    if (!parentLicenseHash || !/^[0-9a-f]{64}$/i.test(parentLicenseHash)) {
+      return {
+        handled: true,
+        ok: false,
+        status: 400,
+        eventId: event.id,
+        eventType: event.eventType,
+        sku,
+        targetTier: skuDef.targetTier,
+        code: "MISSING_PARENT_LICENSE_HASH",
+        error: "Upgrade webhook is missing a valid parent_license_hash in metadata.",
+      };
+    }
+    parentLicenseHash = parentLicenseHash.toLowerCase();
+
+    if (event.eventType === "subscription.paid") {
+      // Subsequent annual renewal on an already-upgraded tenant
+      const tenant = await env.DB_EU.prepare(
+        "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
+      )
+        .bind(parentLicenseHash)
+        .first<DppTenantRow>();
+
+      if (tenant) {
+        const kvPayload: DppKvLicenseRecord = {
+          tenant_id: tenant.tenant_id,
+          license_key_hash: parentLicenseHash,
+          tier: skuDef.targetTier,
+          last_sku: sku,
+          status: "active",
+          max_models_quota: skuDef.maxModelsQuota,
+          upgrade_credit_used: true,
+          includes_ecoback_de_perk: skuDef.includesEcoBackDePerk,
+          eu_operator_name: tenant.eu_operator_name,
+          eu_operator_impressum_url: tenant.eu_operator_impressum_url,
+          custom_hostname: tenant.custom_hostname,
+          updated_at: nowIso,
+        };
+        await env.KV_LICENSES.put(`license:${parentLicenseHash}`, JSON.stringify(kvPayload));
+        return {
+          handled: true,
+          ok: true,
+          status: 200,
+          eventId: event.id,
+          eventType: event.eventType,
+          sku,
+          targetTier: skuDef.targetTier,
+          tenantId: tenant.tenant_id,
+          licenseKeyHash: parentLicenseHash,
+          upgradeRedeemed: false,
+        };
+      }
+    }
+
+    // Atomic conditional UPDATE prevents double-spend / concurrent webhook replay
+    const updateResult = await env.DB_EU.prepare(
+      "UPDATE dpp_tenants SET tier = ?, upgrade_credit_used = 1 WHERE license_key_hash = ? AND upgrade_credit_used = 0"
+    )
+      .bind(skuDef.targetTier, parentLicenseHash)
+      .run();
+
+    const changes = updateResult.meta?.changes ?? 0;
+    if (changes !== 1) {
+      return {
+        handled: true,
+        ok: false,
+        status: 409,
+        eventId: event.id,
+        eventType: event.eventType,
+        sku,
+        targetTier: skuDef.targetTier,
+        licenseKeyHash: parentLicenseHash,
+        upgradeRedeemed: false,
+        code: "UPGRADE_CREDIT_ALREADY_USED",
+        error:
+          "Atomic upgrade redemption rejected: $79 LOCK_79 credit was already redeemed or parent tenant does not exist.",
+      };
+    }
+
+    const upgradedTenant = await env.DB_EU.prepare(
+      "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
+    )
+      .bind(parentLicenseHash)
+      .first<DppTenantRow>();
+
+    const tenantId = upgradedTenant?.tenant_id ?? `tnt_${parentLicenseHash.slice(0, 16)}`;
+    const existingKv = await parseKvLicenseRecord(
+      await env.KV_LICENSES.get(`license:${parentLicenseHash}`)
+    );
+
+    const updatedKv: DppKvLicenseRecord = {
+      tenant_id: tenantId,
+      license_key_hash: parentLicenseHash,
+      tier: skuDef.targetTier,
+      last_sku: sku,
+      status: "active",
+      max_models_quota: skuDef.maxModelsQuota,
+      upgrade_credit_used: true,
+      includes_ecoback_de_perk: skuDef.includesEcoBackDePerk,
+      eu_operator_name:
+        upgradedTenant?.eu_operator_name ??
+        metadata.eu_operator_name?.trim() ??
+        existingKv?.eu_operator_name ??
+        "Pending EU Economic Operator",
+      eu_operator_impressum_url:
+        upgradedTenant?.eu_operator_impressum_url ??
+        metadata.eu_operator_impressum_url?.trim() ??
+        existingKv?.eu_operator_impressum_url ??
+        "https://siteready.agiscorecard.com/eu-battery#operator-pending",
+      custom_hostname:
+        upgradedTenant?.custom_hostname ??
+        (metadata.custom_hostname?.trim() || null) ??
+        existingKv?.custom_hostname ??
+        null,
+      reserved_gtin14: metadata.gtin14?.trim() ?? existingKv?.reserved_gtin14 ?? null,
+      updated_at: nowIso,
+    };
+
+    await env.KV_LICENSES.put(`license:${parentLicenseHash}`, JSON.stringify(updatedKv));
+
+    // If Creem also issued a child subscription license key, index it to the same upgraded tenant
+    const childRawKey =
+      event.object?.license_keys?.[0]?.key?.trim() || event.object?.license?.key?.trim();
+    if (childRawKey) {
+      const childHash = await sha256Hex(childRawKey);
+      if (childHash !== parentLicenseHash) {
+        await env.KV_LICENSES.put(
+          `license:${childHash}`,
+          JSON.stringify({ ...updatedKv, license_key_hash: childHash })
+        );
+      }
+    }
+
+    const auditSummary = JSON.stringify({
+      event_id: event.id,
+      sku,
+      from_tier: "LOCK_79",
+      to_tier: skuDef.targetTier,
+      parent_license_hash: parentLicenseHash,
+      at: nowIso,
+    });
+    await env.KV_LICENSES.put(`billing_audit:${tenantId}:${event.id}`, auditSummary);
+    await appendModelAuditLogIfPresent({
+      env,
+      tenantId,
+      action: `CREEM_UPGRADE_${sku}`,
+      summaryJson: auditSummary,
+      nowIso,
+    });
+
+    const ga4Sent = await sendDppGa4PurchaseEvent({
+      event,
+      skuDef,
+      productId: resolvedProductId,
+      tenantId,
+      env,
+      fetchFn,
+    });
+    const telegramSent = await sendDppTelegramAlert({
+      event,
+      skuDef,
+      tenantId,
+      upgradeRedeemed: true,
+      env,
+      fetchFn,
+    });
+
+    return {
+      handled: true,
+      ok: true,
+      status: 200,
+      eventId: event.id,
+      eventType: event.eventType,
+      sku,
+      targetTier: skuDef.targetTier,
+      tenantId,
+      licenseKeyHash: parentLicenseHash,
+      upgradeRedeemed: true,
+      ga4Sent,
+      telegramSent,
+    };
+  }
+
+  // Direct purchase SKUs: LOCK_79 ($79), SINGLE_499 ($499/yr), PRO_1499 ($1,499/yr)
+  const licenseKeyHash = await resolveLicenseKeyHashFromEvent(event);
+  const euOperatorName =
+    metadata.eu_operator_name?.trim() || "Pending EU Economic Operator";
+  const euOperatorImpressumUrl =
+    metadata.eu_operator_impressum_url?.trim() ||
+    "https://siteready.agiscorecard.com/eu-battery#operator-pending";
+  const rawHostname = metadata.custom_hostname?.trim().toLowerCase() ?? "";
+  const customHostname =
+    rawHostname && HOSTNAME_RE.test(rawHostname) ? rawHostname : null;
+
+  const existingTenant = await env.DB_EU.prepare(
+    "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
+  )
+    .bind(licenseKeyHash)
+    .first<DppTenantRow>();
+
+  let tenantId: string;
+  let upgradeCreditUsed = 0;
+
+  if (existingTenant) {
+    tenantId = existingTenant.tenant_id;
+    upgradeCreditUsed = Number(existingTenant.upgrade_credit_used ?? 0);
+    if (existingTenant.tier !== skuDef.targetTier) {
+      await env.DB_EU.prepare("UPDATE dpp_tenants SET tier = ? WHERE license_key_hash = ?")
+        .bind(skuDef.targetTier, licenseKeyHash)
+        .run();
+    }
+  } else {
+    tenantId = `tnt_${licenseKeyHash.slice(0, 16)}`;
+    await env.DB_EU.prepare(
+      "INSERT INTO dpp_tenants (tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        tenantId,
+        licenseKeyHash,
+        skuDef.targetTier,
+        customHostname,
+        euOperatorName,
+        euOperatorImpressumUrl,
+        0,
+        nowIso
+      )
+      .run();
+  }
+
+  const kvRecord: DppKvLicenseRecord = {
+    tenant_id: tenantId,
+    license_key_hash: licenseKeyHash,
+    tier: skuDef.targetTier,
+    last_sku: sku,
+    status: "active",
+    max_models_quota: skuDef.maxModelsQuota,
+    upgrade_credit_used: upgradeCreditUsed === 1,
+    includes_ecoback_de_perk: skuDef.includesEcoBackDePerk,
+    eu_operator_name: existingTenant?.eu_operator_name ?? euOperatorName,
+    eu_operator_impressum_url:
+      existingTenant?.eu_operator_impressum_url ?? euOperatorImpressumUrl,
+    custom_hostname: existingTenant?.custom_hostname ?? customHostname,
+    reserved_gtin14: metadata.gtin14?.trim() || null,
+    updated_at: nowIso,
+  };
+
+  await env.KV_LICENSES.put(`license:${licenseKeyHash}`, JSON.stringify(kvRecord));
+
+  const ga4Sent = await sendDppGa4PurchaseEvent({
+    event,
+    skuDef,
+    productId: resolvedProductId,
+    tenantId,
+    env,
+    fetchFn,
+  });
+  const telegramSent = await sendDppTelegramAlert({
+    event,
+    skuDef,
+    tenantId,
+    upgradeRedeemed: false,
+    env,
+    fetchFn,
+  });
+
+  return {
+    handled: true,
+    ok: true,
+    status: 200,
+    eventId: event.id,
+    eventType: event.eventType,
+    sku,
+    targetTier: skuDef.targetTier,
+    tenantId,
+    licenseKeyHash,
+    upgradeRedeemed: false,
+    ga4Sent,
+    telegramSent,
+  };
+}

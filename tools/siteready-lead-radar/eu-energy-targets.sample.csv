@@ -1,0 +1,6 @@
+domain,segment,country,platform_hint,notes
+rhein-pedelec-manufaktur.de,LMT_EBIKE,DE,shopify,D2C German commuter pedelec & 48V 15Ah (0.72 kWh) frame battery assembler
+nordlicht-balkonspeicher.de,INDUSTRIAL_OVER_2KWH,DE,woocommerce,Mid-market 2.56 kWh & 5.12 kWh LiFePO4 balcony storage storefront
+alpenvolt-ebikes.at,LMT_EBIKE,AT,shopify,Austrian mountain e-bike brand exporting 36V/48V packs across DACH
+polder-thuisbatterij.nl,INDUSTRIAL_OVER_2KWH,NL,woocommerce,Dutch-German plug-in home LiFePO4 storage integrator (>2kWh)
+spree-solarspeicher.eu,PORTABLE_UNDER_2KWH,EU,shoplazza,Agile EU D2C 1.28 kWh LiFePO4 camping & balcony backup power brand

@@ -6,6 +6,7 @@ import {
   handleAuditSiteTool,
   handleGenerateLlmsTxtTool,
   handleGetFixPackOptionsTool,
+  handleSearchVerifiedEuEnergySkusTool,
 } from "./tools.js";
 
 const server = new McpServer({
@@ -73,6 +74,34 @@ server.tool(
   },
   READONLY_WEB_ANNOTATIONS,
   async ({ url }) => handleGenerateLlmsTxtTool({ url })
+);
+
+server.tool(
+  "search_verified_eu_energy_skus",
+  "Search operator-confirmed, published EU Battery Digital Product Passports (Regulation (EU) 2023/1542) by category, minimum capacity (kWh), and cell chemistry.",
+  {
+    category: z
+      .enum(["LMT_EBIKE", "INDUSTRIAL_OVER_2KWH", "PORTABLE_UNDER_2KWH", "SLI"])
+      .optional()
+      .describe("Optional EU Battery Regulation category filter"),
+    min_capacity_kwh: z
+      .number()
+      .nonnegative()
+      .optional()
+      .describe("Optional minimum battery capacity in kWh"),
+    chemistry: z
+      .string()
+      .optional()
+      .describe("Optional case-insensitive cell chemistry substring (e.g. LiFePO4, LFP, NMC)"),
+  },
+  {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  async ({ category, min_capacity_kwh, chemistry }) =>
+    handleSearchVerifiedEuEnergySkusTool({ category, min_capacity_kwh, chemistry })
 );
 
 async function main() {

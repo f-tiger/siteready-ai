@@ -1,0 +1,79 @@
+name: EU SMB Energy & Battery DPP Lead Radar (Dry-Run Artifact)
+
+on:
+  schedule:
+    # Weekly Mondays at 06:23 UTC — strictly read-only diagnostic artifact generation
+    # Zero auto-outreach, zero unsolicited emails/messages (`AGENTS.md` & `GEMINI.md` governance)
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: "Optional single SMB EU domain to audit (enterprise denylist enforced)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Run in deterministic dry-run mode (no R2 bucket writes)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  eu-smb-radar-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Enterprise-Excluded SMB EU Energy Radar (Read-Only Report Mode)
+        env:
+          INPUT_DOMAIN: ${{ inputs.domain }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          mkdir -p /tmp/eu-radar-artifacts
+          touch /tmp/eu-radar-artifacts/skipped-enterprise.log
+          DRY_FLAG="--dry-run"
+          if [ "${INPUT_DRY_RUN}" = "false" ]; then
+            DRY_FLAG=""
+          fi
+          if [ -n "${INPUT_DOMAIN}" ]; then
+            node tools/siteready-lead-radar/eu-energy-runner.mjs \
+              --mode eu-energy \
+              --domain "${INPUT_DOMAIN}" \
+              ${DRY_FLAG} \
+              --out /tmp/eu-radar-artifacts/eu-radar-report.json \
+              --skipped-log /tmp/eu-radar-artifacts/skipped-enterprise.log
+          else
+            node tools/siteready-lead-radar/eu-energy-runner.mjs \
+              --mode eu-energy \
+              --csv tools/siteready-lead-radar/eu-energy-targets.sample.csv \
+              --dry-run \
+              --out /tmp/eu-radar-artifacts/eu-radar-report.json \
+              --skipped-log /tmp/eu-radar-artifacts/skipped-enterprise.log
+          fi
+
+      - name: Upload 3-Cut SMB Diagnostic Queue Artifact for Manual Founder Review
+        uses: actions/upload-artifact@v4
+        with:
+          name: eu-smb-energy-radar-report
+          path: |
+            /tmp/eu-radar-artifacts/eu-radar-report.json
+            /tmp/eu-radar-artifacts/skipped-enterprise.log
+          retention-days: 14
