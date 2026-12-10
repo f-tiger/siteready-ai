@@ -440,7 +440,13 @@ async function main() {
     args: process.argv.slice(2),
     options: {
       "dry-run": { type: "boolean", default: false },
-      url: { type: "string", default: "https://siteready.agiscorecard.com" },
+      url: {
+        type: "string",
+        default:
+          process.env.PROD_BASE_URL ||
+          process.env.APP_URL ||
+          "https://siteready.agiscorecard.com",
+      },
       help: { type: "boolean", short: "h", default: false },
     },
     strict: false,
@@ -465,7 +471,9 @@ async function main() {
     baseUrl:
       typeof values.url === "string" && values.url.trim()
         ? values.url.trim()
-        : "https://siteready.agiscorecard.com",
+        : process.env.PROD_BASE_URL ||
+          process.env.APP_URL ||
+          "https://siteready.agiscorecard.com",
   });
 
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

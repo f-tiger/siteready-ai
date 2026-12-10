@@ -34,6 +34,11 @@ export const DEFAULT_SAMPLE_CSV_PATH = path.resolve(
   "../siteready-lead-radar/eu-energy-targets.sample.csv"
 );
 
+export const DEFAULT_LIVE_SEEDS_CSV_PATH = path.resolve(
+  __dirname,
+  "./de-smb-live-seeds.csv"
+);
+
 export const DEFAULT_DISCOVERY_LIMIT = 25;
 
 /**
@@ -416,11 +421,19 @@ export async function discoverDeSmbSeeds(options = {}) {
   } else {
     if (options.csvPath) {
       rawPool.push(...readCsvDomainsIfExists(options.csvPath));
-    }
-    if (options.includeSampleCsv !== false) {
-      rawPool.push(...readCsvDomainsIfExists(DEFAULT_SAMPLE_CSV_PATH));
+    } else if (!dryRun) {
+      // Live discovery mode: use curated real HTTP-200 German/EU SMB storefronts
+      // plus enterprise trap domains to deterministically verify <1ms Negative ICP blocking.
+      rawPool.push(...BUILTIN_ENTERPRISE_TRAP_DOMAINS);
+      rawPool.push(...readCsvDomainsIfExists(DEFAULT_LIVE_SEEDS_CSV_PATH));
+      if (options.includeSampleCsv === true) {
+        rawPool.push(...readCsvDomainsIfExists(DEFAULT_SAMPLE_CSV_PATH));
+      }
     }
     if (dryRun) {
+      if (options.includeSampleCsv !== false) {
+        rawPool.push(...readCsvDomainsIfExists(DEFAULT_SAMPLE_CSV_PATH));
+      }
       rawPool.push(...BUILTIN_ENTERPRISE_TRAP_DOMAINS);
       rawPool.push(...BUILTIN_DRY_RUN_SMB_SEEDS.map((s) => s.domain));
     }
@@ -491,11 +504,29 @@ export async function discoverDeSmbSeeds(options = {}) {
 
   const domains = qualifiedSeeds.map((s) => s.domain);
 
+  let harvestReport = null;
+  if (options.pipeHarvest) {
+    const { harvestSmbContacts } = await import("./harvest-smb-contacts.mjs");
+    harvestReport = await harvestSmbContacts({
+      domains,
+      dryRun,
+      runAudit: true,
+      sync: Boolean(options.sync),
+      fetchFn: effectiveFetchFn,
+      prodBaseUrl: options.prodBaseUrl,
+      gtmAdminToken: options.gtmAdminToken,
+      skippedLogPath,
+      sampleCachePath: false,
+    });
+  }
+
   const report = {
     ok: true,
     mode: "discover-de-seeds",
     dryRun,
     limit,
+    pipeHarvest: Boolean(options.pipeHarvest),
+    sync: Boolean(options.sync),
     generatedAt: new Date().toISOString(),
     elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
     summary: {
@@ -505,10 +536,19 @@ export async function discoverDeSmbSeeds(options = {}) {
       enterpriseBlockedCount: rejected.filter((r) =>
         String(r.reason || "").includes("enterprise")
       ).length,
+      ...(harvestReport
+        ? {
+            harvestedCount: harvestReport.summary.harvestedCount,
+            cnHkCount: harvestReport.summary.cnHkCount,
+            deEuCount: harvestReport.summary.deEuCount,
+            synced: harvestReport.sync?.synced ?? false,
+          }
+        : {}),
     },
     domains,
     seeds: qualifiedSeeds,
     rejected,
+    ...(harvestReport ? { harvest: harvestReport } : {}),
   };
 
   if (options.outPath) {
@@ -525,6 +565,8 @@ async function main() {
     options: {
       limit: { type: "string", default: String(DEFAULT_DISCOVERY_LIMIT) },
       "dry-run": { type: "boolean", default: false },
+      "pipe-harvest": { type: "boolean", default: false },
+      sync: { type: "boolean", default: false },
       csv: { type: "string", default: "" },
       out: { type: "string", default: "" },
       help: { type: "boolean", short: "h", default: false },
@@ -534,7 +576,7 @@ async function main() {
   if (values.help) {
     process.stdout.write(
       [
-        "Usage: node tools/gtm/discover-de-seeds.mjs [--limit 25] [--dry-run] [--csv <path>] [--out <path>]",
+        "Usage: node tools/gtm/discover-de-seeds.mjs [--limit 25] [--dry-run] [--pipe-harvest] [--sync] [--csv <path>] [--out <path>]",
         "",
       ].join("\n")
     );
@@ -544,6 +586,8 @@ async function main() {
   const report = await discoverDeSmbSeeds({
     limit: Number.parseInt(values.limit, 10) || DEFAULT_DISCOVERY_LIMIT,
     dryRun: Boolean(values["dry-run"]),
+    pipeHarvest: Boolean(values["pipe-harvest"]),
+    sync: Boolean(values.sync),
     csvPath: values.csv || undefined,
     outPath: values.out || undefined,
   });

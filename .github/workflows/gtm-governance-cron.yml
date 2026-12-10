@@ -52,13 +52,17 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          PROD_BASE_URL: ${{ vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
           GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
-          OUTREACH_SENDER_DOMAIN: ${{ vars.OUTREACH_SENDER_DOMAIN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          OUTREACH_FROM_EMAIL: ${{ secrets.OUTREACH_FROM_EMAIL || vars.OUTREACH_FROM_EMAIL || 'SiteReady EU Compliance <audit@mail.siteready-eu.com>' }}
+          OUTREACH_SENDER_DOMAIN: ${{ secrets.OUTREACH_SENDER_DOMAIN || vars.OUTREACH_SENDER_DOMAIN || 'mail.siteready-eu.com' }}
           GTM_STOPLOSS_SENDS: ${{ vars.GTM_STOPLOSS_SENDS || '40' }}
           GTM_STOPLOSS_VIEWS: ${{ vars.GTM_STOPLOSS_VIEWS || '25' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
         run: |
           mkdir -p /tmp/gtm-governance-artifacts
           SLOT="morning-cro"

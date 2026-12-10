@@ -429,8 +429,14 @@ async function fetchTelemetryJson({ prodBaseUrl, gtmAdminToken, fetchFn, dryRun,
 export function formatMorningCroDigestText(report) {
   const lines = [
     `[SiteReady GTM · 07:00 Morning CRO Digest]${report.dryRun ? " (DRY-RUN)" : ""}`,
-    `Unpaid Warm / Sample-Downloaded Leads (${report.unpaidWarmLeads.length}):`,
   ];
+  if (report.queueSummary) {
+    const qs = report.queueSummary;
+    lines.push(
+      `Primed DB_EU Leads: ${qs.total_leads} (CN_HK=${qs.cn_hk_leads} | DE_EU=${qs.de_eu_leads} | live200=${qs.live_verified_leads}) | Queue: QUEUED=${qs.queued_count} | SENT=${qs.sent_count}`
+    );
+  }
+  lines.push(`Unpaid Warm / Sample-Downloaded Leads (${report.unpaidWarmLeads.length}):`);
 
   if (report.unpaidWarmLeads.length === 0) {
     lines.push("- None in current window.");
@@ -570,9 +576,19 @@ export async function runDailyFunnelDigest(options = {}) {
       (dryRun ? [...BUILTIN_SAMPLE_LEADS] : []);
 
     if (Array.isArray(candidateLeads) && candidateLeads.length > 0) {
+      let fromEmailDomain;
+      if (process.env.OUTREACH_FROM_EMAIL) {
+        const rawFrom = String(process.env.OUTREACH_FROM_EMAIL).trim();
+        const angle = rawFrom.match(/<([^<>]+)>/);
+        const addr = (angle ? angle[1] : rawFrom).trim();
+        if (addr.includes("@")) {
+          fromEmailDomain = addr.split("@").pop().trim();
+        }
+      }
       const configuredSender =
-        options.senderDomain ??
-        process.env.OUTREACH_SENDER_DOMAIN ??
+        options.senderDomain ||
+        process.env.OUTREACH_SENDER_DOMAIN ||
+        fromEmailDomain ||
         (dryRun ? "mail.siteready-eu.com" : undefined);
 
       const compiled = await compileOutreachPack({
@@ -624,6 +640,7 @@ export async function runDailyFunnelDigest(options = {}) {
     redLightCount,
     hasRedLight: redLightCount > 0,
     cohortEvaluations,
+    queueSummary: telemetry.queue_summary ?? null,
     unpaidWarmLeads,
     top20OutreachQueue,
     digestText: "",
@@ -638,8 +655,11 @@ export async function runDailyFunnelDigest(options = {}) {
   if (!dryRun || options.sendTelegram === true) {
     report.telegram = await sendFounderTelegramDigest({
       text: report.digestText,
-      botToken: options.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN,
-      chatId: options.telegramChatId ?? process.env.TELEGRAM_CHAT_ID,
+      botToken: options.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN,
+      chatId:
+        options.telegramChatId ||
+        process.env.TELEGRAM_CRO_CHAT_ID ||
+        process.env.TELEGRAM_CHAT_ID,
       fetchFn: options.telegramFetchFn ?? options.fetchFn,
     });
   }

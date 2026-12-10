@@ -1228,6 +1228,10 @@ export async function runAutonomousCycle(options = {}) {
     let rawLeads = [];
     let harvestSkipped = [];
 
+    if (Array.isArray(options.preRejected)) {
+      blockedEnterpriseDomains.push(...options.preRejected);
+    }
+
     if (Array.isArray(options.harvestedLeads)) {
       for (const item of options.harvestedLeads) {
         const deny = checkEnterpriseDenylistSync(item?.domain);
@@ -1239,6 +1243,9 @@ export async function runAutonomousCycle(options = {}) {
           });
         } else {
           rawLeads.push({ ...item, domain: deny.hostname });
+          if (!discoveredDomains.includes(deny.hostname)) {
+            discoveredDomains.push(deny.hostname);
+          }
         }
       }
     } else if (discoveredDomains.length > 0) {
@@ -1256,8 +1263,8 @@ export async function runAutonomousCycle(options = {}) {
       harvestSkipped = harvestRes.skipped;
     }
 
-    // Verify live scorecard HTTP 200 in live mode before queuing or pinging IndexNow
-    const verifiedLeads = [];
+    // Prepare UWG-compliant lead records first
+    const preparedLeads = [];
     for (const lead of rawLeads) {
       if (checkEnterpriseDenylistSync(lead.domain).blocked) {
         blockedEnterpriseDomains.push({
@@ -1268,29 +1275,21 @@ export async function runAutonomousCycle(options = {}) {
         continue;
       }
 
-      let liveVerified = lead.audit_live_verified ? 1 : 0;
-      if (!dryRun && !liveVerified && options.verifyLiveScorecards !== false) {
-        const check = await verifyLiveAuditScorecard(lead.domain, {
-          prodBaseUrl,
-          fetchFn: options.scorecardFetchFn ?? options.fetchFn ?? globalThis.fetch,
-        });
-        liveVerified = check.ok ? 1 : 0;
-      }
-
-      verifiedLeads.push({
+      preparedLeads.push({
         ...lead,
         // Statutory UWG § 7 enforcement: wipe any contact_email on DE_EU leads
         contact_email: lead.entity_region === "DE_EU" ? null : lead.contact_email ?? null,
         outreach_channel:
           lead.entity_region === "DE_EU" ? "LINKEDIN_ONLY" : lead.outreach_channel,
-        audit_live_verified: liveVerified,
+        audit_live_verified: lead.audit_live_verified ? 1 : 0,
       });
     }
 
-    // Persist leads
+    // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST
+    // so production `/scorecard/eu-audit/<domain>` renders immediately without HTTP 404.
     if (db) {
-      await upsertHarvestedLeadsInDb(db, verifiedLeads, nowIso);
-    } else if (!dryRun && gtmAdminToken && verifiedLeads.length > 0) {
+      await upsertHarvestedLeadsInDb(db, preparedLeads, nowIso);
+    } else if (!dryRun && gtmAdminToken && preparedLeads.length > 0) {
       const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
       await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
         method: "POST",
@@ -1299,9 +1298,49 @@ export async function runAutonomousCycle(options = {}) {
           "Content-Type": "application/json",
           "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
         },
-        body: JSON.stringify({ leads: verifiedLeads }),
-        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ leads: preparedLeads }),
+        signal: AbortSignal.timeout(15_000),
       });
+    }
+
+    // Step B: Verify live scorecard HTTP 200 on production before marking audit_live_verified=1
+    const verifiedLeads = [];
+    let newlyLiveVerifiedCount = 0;
+    for (const lead of preparedLeads) {
+      let liveVerified = lead.audit_live_verified ? 1 : 0;
+      if (!dryRun && !liveVerified && options.verifyLiveScorecards !== false) {
+        const check = await verifyLiveAuditScorecard(lead.domain, {
+          prodBaseUrl,
+          fetchFn: options.scorecardFetchFn ?? options.fetchFn ?? globalThis.fetch,
+        });
+        if (check.ok) {
+          liveVerified = 1;
+          newlyLiveVerifiedCount += 1;
+        }
+      }
+      verifiedLeads.push({
+        ...lead,
+        audit_live_verified: liveVerified,
+      });
+    }
+
+    // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards
+    if (newlyLiveVerifiedCount > 0) {
+      if (db) {
+        await upsertHarvestedLeadsInDb(db, verifiedLeads, nowIso);
+      } else if (!dryRun && gtmAdminToken) {
+        const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+        await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${gtmAdminToken}`,
+            "Content-Type": "application/json",
+            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+          },
+          body: JSON.stringify({ leads: verifiedLeads }),
+          signal: AbortSignal.timeout(15_000),
+        });
+      }
     }
 
     // Partition CN_HK vs DE_EU leads
@@ -1328,6 +1367,7 @@ export async function runAutonomousCycle(options = {}) {
     const jobsToEnqueue = preliminaryJobs.map((job, idx) => ({
       ...job,
       scheduled_for: staggeredIsos[idx],
+      from_email: validatedSender.fromHeader,
     }));
 
     let enqueuedCnHkCount = 0;
@@ -1347,7 +1387,7 @@ export async function runAutonomousCycle(options = {}) {
           "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
         },
         body: JSON.stringify({ action: "enqueue_steps", jobs: jobsToEnqueue }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
       });
       if (res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -1557,6 +1597,7 @@ async function main() {
       limit: { type: "string", default: "25" },
       now: { type: "string", default: "" },
       csv: { type: "string", default: "" },
+      "harvest-in": { type: "string", default: "" },
       out: { type: "string", default: "" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -1565,7 +1606,7 @@ async function main() {
   if (values.help) {
     process.stdout.write(
       [
-        "Usage: node tools/gtm/run-autonomous-cycle.mjs [--slot discovery|dispatch|governance|all] [--dry-run] [--limit 25] [--now <ISO>] [--out <path>]",
+        "Usage: node tools/gtm/run-autonomous-cycle.mjs [--slot discovery|dispatch|governance|all] [--dry-run] [--limit 25] [--harvest-in <path>] [--now <ISO>] [--out <path>]",
         "",
       ].join("\n")
     );
@@ -1575,12 +1616,28 @@ async function main() {
   const dryRun = Boolean(values["dry-run"]);
   const slot = values.slot ? values.slot.trim().toLowerCase() : "all";
 
+  let harvestedLeads;
+  let preRejected;
+  if (values["harvest-in"]) {
+    const parsedIn = JSON.parse(fs.readFileSync(path.resolve(values["harvest-in"]), "utf8"));
+    if (Array.isArray(parsedIn?.harvest?.leads)) {
+      harvestedLeads = parsedIn.harvest.leads;
+    } else if (Array.isArray(parsedIn?.leads)) {
+      harvestedLeads = parsedIn.leads;
+    }
+    if (Array.isArray(parsedIn?.rejected)) {
+      preRejected = parsedIn.rejected;
+    }
+  }
+
   const report = await runAutonomousCycle({
     slot,
     dryRun,
     limit: Number.parseInt(values.limit, 10) || 25,
     nowIso: values.now || undefined,
     csvPath: values.csv || undefined,
+    harvestedLeads,
+    preRejected,
     outPath: values.out || undefined,
   });
 

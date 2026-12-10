@@ -93,7 +93,9 @@ export async function sendGtmTelegramSniperAlert(
   ].join("\n");
 
   const botToken = input.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = input.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId =
+    input.env.TELEGRAM_CRO_CHAT_ID?.trim() ||
+    input.env.TELEGRAM_CHAT_ID?.trim();
   if (!botToken || !chatId) {
     return {
       sent: false,

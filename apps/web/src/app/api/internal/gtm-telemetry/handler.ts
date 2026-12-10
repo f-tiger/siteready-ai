@@ -731,6 +731,50 @@ export async function handleGtmTelemetryGet(
     };
   }
 
+  // 4. Live-verified unpaid ready leads + queue summary for founder morning-cro digest
+  const [readyLeadsRes, leadTotalsRow, queueTotalsRow] = await Promise.all([
+    env.DB_EU.prepare(
+      `SELECT
+        domain,
+        brand_name,
+        legal_entity,
+        entity_region,
+        sub_vertical,
+        contact_email,
+        email_role,
+        linkedin_url,
+        flagship_sku,
+        wcag_critical_count,
+        mx_valid,
+        audit_live_verified,
+        outreach_channel,
+        outreach_status,
+        updated_at
+      FROM gtm_leads
+      WHERE outreach_status NOT IN ('PAID_79', 'PAID_ANNUAL')
+        AND audit_live_verified = 1
+      ORDER BY
+        CASE WHEN entity_region = 'CN_HK' AND contact_email IS NOT NULL THEN 0 ELSE 1 END ASC,
+        updated_at DESC,
+        domain ASC
+      LIMIT 30`
+    ).all<Record<string, unknown>>(),
+    env.DB_EU.prepare(
+      `SELECT
+        COUNT(*) AS total_leads,
+        COALESCE(SUM(CASE WHEN entity_region = 'CN_HK' THEN 1 ELSE 0 END), 0) AS cn_hk_leads,
+        COALESCE(SUM(CASE WHEN entity_region = 'DE_EU' THEN 1 ELSE 0 END), 0) AS de_eu_leads,
+        COALESCE(SUM(CASE WHEN audit_live_verified = 1 THEN 1 ELSE 0 END), 0) AS live_verified_leads
+      FROM gtm_leads`
+    ).first<Record<string, unknown>>(),
+    env.DB_EU.prepare(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status = 'QUEUED' THEN 1 ELSE 0 END), 0) AS queued_count,
+        COALESCE(SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END), 0) AS sent_count
+      FROM gtm_send_queue`
+    ).first<Record<string, unknown>>(),
+  ]);
+
   return jsonNoCookie(
     {
       generated_at: generatedAt,
@@ -743,6 +787,30 @@ export async function handleGtmTelemetryGet(
         cumulativeLeadsRes.results ?? [],
         cumulativeIntentsRes.results ?? []
       ),
+      queue_summary: {
+        total_leads: Number(leadTotalsRow?.total_leads ?? 0),
+        cn_hk_leads: Number(leadTotalsRow?.cn_hk_leads ?? 0),
+        de_eu_leads: Number(leadTotalsRow?.de_eu_leads ?? 0),
+        live_verified_leads: Number(leadTotalsRow?.live_verified_leads ?? 0),
+        queued_count: Number(queueTotalsRow?.queued_count ?? 0),
+        sent_count: Number(queueTotalsRow?.sent_count ?? 0),
+      },
+      ready_leads: (readyLeadsRes.results ?? []).map((r) => ({
+        domain: String(r.domain),
+        brand_name: String(r.brand_name),
+        legal_entity: r.legal_entity ? String(r.legal_entity) : null,
+        entity_region: String(r.entity_region),
+        sub_vertical: String(r.sub_vertical),
+        contact_email: r.contact_email ? String(r.contact_email) : null,
+        email_role: r.email_role ? String(r.email_role) : null,
+        linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
+        flagship_sku: r.flagship_sku ? String(r.flagship_sku) : null,
+        wcag_critical_count: Number(r.wcag_critical_count ?? 0),
+        mx_valid: Number(r.mx_valid ?? 0),
+        audit_live_verified: Number(r.audit_live_verified ?? 0),
+        outreach_channel: String(r.outreach_channel),
+        outreach_status: String(r.outreach_status),
+      })),
       top_unpaid_warm_domains: (topUnpaidWarmRes.results ?? []).map((r) => ({
         domain: String(r.domain),
         brand_name: String(r.brand_name),
@@ -793,6 +861,15 @@ async function handleGtmTelemetryActionPost(
         },
         400
       );
+    }
+
+    const initialAutonomy = await getOrInitAutonomyState(env.DB_EU, env, nowIso);
+    if (!initialAutonomy.warmup_started_at) {
+      await env.DB_EU.prepare(
+        "UPDATE gtm_autonomy_state SET warmup_started_at = ?, updated_at = ? WHERE singleton_id = 1 AND warmup_started_at IS NULL"
+      )
+        .bind(nowIso, nowIso)
+        .run();
     }
 
     let enqueuedCount = 0;

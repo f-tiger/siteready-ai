@@ -14,17 +14,27 @@ on:
         description: "Operational slot to run (discovery | dispatch | governance | all)"
         required: false
         type: choice
-        default: "all"
+        default: "discovery"
         options:
           - "discovery"
           - "dispatch"
           - "governance"
           - "all"
-      dry_run:
-        description: "Execute in offline zero-network dry-run mode (default: true)"
+      prime_initial_seeds:
+        description: "Prime up to 45 live German/EU SMB seeds (discover -> harvest -> 3-Cut audit -> DB_EU sync -> staggered CN_HK queue)"
         required: false
         type: boolean
         default: true
+      register_telegram_webhook:
+        description: "Idempotently register Telegram mobile ops webhook (/status, /pause, /resume)"
+        required: false
+        type: boolean
+        default: true
+      dry_run:
+        description: "Execute in offline zero-network dry-run mode (default: false on manual dispatch)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,15 +65,57 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Idempotently Register Telegram Ops Webhook
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.register_telegram_webhook != false && inputs.dry_run != true }}
+        env:
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          node --input-type=module -e '
+            const token = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+            const secret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+            const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
+            if (!token || !secret) {
+              console.log("[telegram-ops-webhook] Skipped: TELEGRAM_BOT_TOKEN or TELEGRAM_WEBHOOK_SECRET not set.");
+              process.exit(0);
+            }
+            const targetUrl = `${origin}/api/webhooks/telegram-ops`;
+            const setRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/setWebhook`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url: targetUrl,
+                secret_token: secret,
+                drop_pending_updates: false,
+                allowed_updates: ["message", "edited_message"]
+              })
+            });
+            const setJson = await setRes.json().catch(() => ({}));
+            const infoRes = await fetch(`https://api.telegram.org/bot${encodeURIComponent(token)}/getWebhookInfo`);
+            const infoJson = await infoRes.json().catch(() => ({}));
+            console.log(JSON.stringify({
+              setWebhookOk: Boolean(setJson?.ok),
+              webhookUrl: infoJson?.result?.url || null,
+              pendingUpdateCount: infoJson?.result?.pending_update_count ?? 0,
+              maxConnections: infoJson?.result?.max_connections ?? null
+            }, null, 2));
+            if (!setJson?.ok) {
+              process.exit(1);
+            }
+          '
+
       - name: Execute Autonomous GTM Operational Slot
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
+          INPUT_PRIME_SEEDS: ${{ inputs.prime_initial_seeds }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
-          PROD_BASE_URL: ${{ vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
-          OUTREACH_FROM_EMAIL: ${{ vars.OUTREACH_FROM_EMAIL || 'audit@mail.siteready-eu.com' }}
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          OUTREACH_FROM_EMAIL: ${{ secrets.OUTREACH_FROM_EMAIL || vars.OUTREACH_FROM_EMAIL || 'SiteReady EU Compliance <audit@mail.siteready-eu.com>' }}
+          OUTREACH_SENDER_DOMAIN: ${{ secrets.OUTREACH_SENDER_DOMAIN || vars.OUTREACH_SENDER_DOMAIN || 'mail.siteready-eu.com' }}
           GTM_STOPLOSS_SENDS: ${{ vars.GTM_STOPLOSS_SENDS || '40' }}
           GTM_STOPLOSS_VIEWS: ${{ vars.GTM_STOPLOSS_VIEWS || '25' }}
           GTM_MAX_DAILY_CAP: ${{ vars.GTM_MAX_DAILY_CAP || '40' }}
@@ -73,10 +125,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
         run: |
           mkdir -p /tmp/autonomous-gtm-artifacts
 
-          SLOT="all"
+          SLOT="discovery"
           if [ "${EVENT_NAME}" = "schedule" ]; then
             case "${EVENT_SCHEDULE}" in
               "30 22 * * *")
@@ -89,33 +142,49 @@ jobs:
                 SLOT="governance"
                 ;;
               *)
-                SLOT="all"
+                SLOT="discovery"
                 ;;
             esac
           elif [ -n "${INPUT_SLOT}" ]; then
             SLOT="${INPUT_SLOT}"
           fi
 
-          # Default safely to --dry-run unless founder explicitly sets GTM_LIVE_DISPATCH_ENABLED='true'
-          # AND GTM_ADMIN_TOKEN secret is configured (and manual dry_run input is explicitly false)
           DRY_FLAG="--dry-run"
-          if [ "${GTM_LIVE_DISPATCH_ENABLED}" = "true" ] && [ -n "${GTM_ADMIN_TOKEN}" ]; then
-            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_DRY_RUN}" != "false" ]; then
+          if [ -n "${GTM_ADMIN_TOKEN}" ]; then
+            if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_DRY_RUN}" = "true" ]; then
               echo "[autonomous-gtm-loop] workflow_dispatch dry_run=true -> running --dry-run"
               DRY_FLAG="--dry-run"
+            elif [ "${SLOT}" = "dispatch" ] && [ "${GTM_LIVE_DISPATCH_ENABLED}" = "false" ]; then
+              echo "[autonomous-gtm-loop] GTM_LIVE_DISPATCH_ENABLED=false on dispatch slot -> running --dry-run"
+              DRY_FLAG="--dry-run"
             else
-              echo "[autonomous-gtm-loop] Live dispatch explicitly authorized via GTM_LIVE_DISPATCH_ENABLED=true"
+              echo "[autonomous-gtm-loop] Live execution active for slot=${SLOT} (day-1 warm-up cap <=10/day enforced)"
               DRY_FLAG=""
             fi
           else
-            echo "[autonomous-gtm-loop] Safe fallback active (GTM_LIVE_DISPATCH_ENABLED!='true' or GTM_ADMIN_TOKEN unset) -> forcing --dry-run"
+            echo "[autonomous-gtm-loop] GTM_ADMIN_TOKEN unset -> falling back safely to --dry-run"
             DRY_FLAG="--dry-run"
           fi
 
-          node tools/gtm/run-autonomous-cycle.mjs \
-            --slot "${SLOT}" \
-            ${DRY_FLAG} \
-            --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PRIME_SEEDS}" = "true" ] && [ -z "${DRY_FLAG}" ]; then
+            echo "[autonomous-gtm-loop] Priming up to 45 live German/EU SMB storefronts into DB_EU..."
+            node tools/gtm/discover-de-seeds.mjs \
+              --limit 45 \
+              --pipe-harvest \
+              --sync \
+              --out "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json"
+
+            node tools/gtm/run-autonomous-cycle.mjs \
+              --slot "${SLOT}" \
+              --limit 45 \
+              --harvest-in "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json" \
+              --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
+          else
+            node tools/gtm/run-autonomous-cycle.mjs \
+              --slot "${SLOT}" \
+              ${DRY_FLAG} \
+              --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
+          fi
 
       - name: Upload Autonomous GTM Cycle Report
         uses: actions/upload-artifact@v4

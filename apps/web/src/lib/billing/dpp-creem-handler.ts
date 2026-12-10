@@ -321,9 +321,9 @@ function toCreemEnv(env: DppCloudflareEnv): CreemEnv {
 }
 
 function resolveAppOrigin(env: DppCloudflareEnv): string {
-  const raw = typeof env.APP_URL === "string" && env.APP_URL.trim()
-    ? env.APP_URL.trim()
-    : "https://siteready.agiscorecard.com";
+  const prodUrl = typeof env.PROD_BASE_URL === "string" ? env.PROD_BASE_URL.trim() : "";
+  const appUrl = typeof env.APP_URL === "string" ? env.APP_URL.trim() : "";
+  const raw = prodUrl || appUrl || "https://siteready.agiscorecard.com";
   return raw.replace(/\/+$/, "");
 }
 
@@ -848,7 +848,9 @@ async function sendDppTelegramAlert(params: {
   fetchFn: typeof fetch;
 }): Promise<boolean> {
   const botToken = params.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = params.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId =
+    params.env.TELEGRAM_CRO_CHAT_ID?.trim() ||
+    params.env.TELEGRAM_CHAT_ID?.trim();
   if (!botToken || !chatId) return false;
 
   const text = [

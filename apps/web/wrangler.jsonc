@@ -56,7 +56,15 @@
     "CREEM_SKU_SINGLE_499": "prod_2YzPHWg9HdnOcvJDL3b0Qk",
     "CREEM_SKU_SINGLE_UPGRADE_420": "prod_vXHmIJqoOzo8NTluiLu8B",
     "CREEM_SKU_PRO_1499": "prod_7IwbP8CDGFjL7DArJf4NvC",
-    "CREEM_SKU_PRO_UPGRADE_1420": "prod_1SIxvWtMecHhRWWi022raA"
+    "CREEM_SKU_PRO_UPGRADE_1420": "prod_1SIxvWtMecHhRWWi022raA",
+    // Autonomous GTM & Outreach isolation defaults (never agiscorecard.com).
+    "PROD_BASE_URL": "https://siteready.agiscorecard.com",
+    "OUTREACH_SENDER_DOMAIN": "mail.siteready-eu.com",
+    "OUTREACH_FROM_EMAIL": "SiteReady EU Compliance <audit@mail.siteready-eu.com>",
+    "GTM_STOPLOSS_SENDS": "40",
+    "GTM_STOPLOSS_VIEWS": "25",
+    "GTM_MAX_DAILY_CAP": "40",
+    "GTM_BOUNCE_BREAKER_PCT": "6"
   }
   // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
   //   CREEM_API_KEY

@@ -256,7 +256,9 @@ async function sendOptionalTelegramProvisionalAlert(params: {
   revokeUrl: string;
 }): Promise<boolean> {
   const token = params.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = params.env.TELEGRAM_CHAT_ID?.trim();
+  const chatId =
+    params.env.TELEGRAM_CRO_CHAT_ID?.trim() ||
+    params.env.TELEGRAM_CHAT_ID?.trim();
   if (!token || !chatId) return false;
 
   const controller = new AbortController();

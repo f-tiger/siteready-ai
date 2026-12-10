@@ -724,8 +724,20 @@ export async function compileOutreachPack(options = {}) {
       DEFAULT_PROD_BASE_URL
   ).replace(/\/+$/, "");
 
-  const rawSenderDomain =
+  let rawSenderDomain =
     options.senderDomain !== undefined ? options.senderDomain : process.env.OUTREACH_SENDER_DOMAIN;
+  if (
+    (rawSenderDomain === undefined || String(rawSenderDomain).trim() === "") &&
+    options.senderDomain === undefined &&
+    process.env.OUTREACH_FROM_EMAIL
+  ) {
+    const rawFrom = String(process.env.OUTREACH_FROM_EMAIL).trim();
+    const angle = rawFrom.match(/<([^<>]+)>/);
+    const addr = (angle ? angle[1] : rawFrom).trim();
+    if (addr.includes("@")) {
+      rawSenderDomain = addr.split("@").pop().trim();
+    }
+  }
 
   // 1. Primary Domain Reputation Guard (aborts even in --dry-run if agiscorecard.com is passed!)
   const validatedSender = validateOutreachSenderDomain(rawSenderDomain, { dryRun });

@@ -1176,7 +1176,10 @@ export async function harvestSmbContacts(options = {}) {
   // Sync harvested leads to `${PROD_BASE_URL}/api/internal/gtm-telemetry` ONLY when `--sync` AND NOT `--dry-run`
   if (sync && !dryRun && leads.length > 0) {
     const prodBaseUrl = String(
-      options.prodBaseUrl || process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com"
+      options.prodBaseUrl ||
+        process.env.PROD_BASE_URL ||
+        process.env.APP_URL ||
+        "https://siteready.agiscorecard.com"
     ).replace(/\/+$/, "");
     const gtmAdminToken = String(options.gtmAdminToken || process.env.GTM_ADMIN_TOKEN || "").trim();
     if (!gtmAdminToken) {
