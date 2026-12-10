@@ -1285,6 +1285,26 @@ export async function runAutonomousCycle(options = {}) {
       });
     }
 
+    const postTelemetryChunkWithRetry = async (telemetryFetch, payload) => {
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${gtmAdminToken}`,
+            "Content-Type": "application/json",
+            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (res.ok || (res.status < 500 && res.status !== 429) || attempt === 3) {
+          return res;
+        }
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+      }
+      throw new Error("Unreachable telemetry retry exhaustion");
+    };
+
     // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST (in 10-lead chunks)
     // so production `/scorecard/eu-audit/<domain>` renders immediately without HTTP 404.
     const TELEMETRY_CHUNK_SIZE = 10;
@@ -1294,16 +1314,11 @@ export async function runAutonomousCycle(options = {}) {
       const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
       for (let offset = 0; offset < preparedLeads.length; offset += TELEMETRY_CHUNK_SIZE) {
         const chunk = preparedLeads.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
-        await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${gtmAdminToken}`,
-            "Content-Type": "application/json",
-            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-          },
-          body: JSON.stringify({ leads: chunk }),
-          signal: AbortSignal.timeout(30_000),
-        });
+        const res = await postTelemetryChunkWithRetry(telemetryFetch, { leads: chunk });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          throw new Error(`Step A telemetry sync failed (${res.status}): ${errText.slice(0, 200)}`);
+        }
       }
     }
 
@@ -1335,24 +1350,22 @@ export async function runAutonomousCycle(options = {}) {
       verifiedLeads.push(...batchVerified);
     }
 
-    // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards (in 10-lead chunks)
+    // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards (omitting 30KB snapshot already stored in Step A)
     if (newlyLiveVerifiedCount > 0) {
       if (db) {
         await upsertHarvestedLeadsInDb(db, verifiedLeads, nowIso);
       } else if (!dryRun && gtmAdminToken) {
         const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
-        for (let offset = 0; offset < verifiedLeads.length; offset += TELEMETRY_CHUNK_SIZE) {
-          const chunk = verifiedLeads.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
-          await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${gtmAdminToken}`,
-              "Content-Type": "application/json",
-              "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-            },
-            body: JSON.stringify({ leads: chunk }),
-            signal: AbortSignal.timeout(30_000),
-          });
+        const lightVerifiedLeads = verifiedLeads.map(
+          ({ audit_snapshot_json: _alreadySynced, ...rest }) => rest
+        );
+        for (let offset = 0; offset < lightVerifiedLeads.length; offset += TELEMETRY_CHUNK_SIZE) {
+          const chunk = lightVerifiedLeads.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
+          const res = await postTelemetryChunkWithRetry(telemetryFetch, { leads: chunk });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            throw new Error(`Step C live_verified sync failed (${res.status}): ${errText.slice(0, 200)}`);
+          }
         }
       }
     }
@@ -1395,20 +1408,16 @@ export async function runAutonomousCycle(options = {}) {
       const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
       for (let offset = 0; offset < jobsToEnqueue.length; offset += TELEMETRY_CHUNK_SIZE) {
         const chunk = jobsToEnqueue.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
-        const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${gtmAdminToken}`,
-            "Content-Type": "application/json",
-            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-          },
-          body: JSON.stringify({ action: "enqueue_steps", jobs: chunk }),
-          signal: AbortSignal.timeout(30_000),
+        const res = await postTelemetryChunkWithRetry(telemetryFetch, {
+          action: "enqueue_steps",
+          jobs: chunk,
         });
-        if (res.ok) {
-          const body = await res.json().catch(() => ({}));
-          enqueuedCnHkCount += Number(body?.enqueuedCount ?? chunk.length);
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          throw new Error(`Step D enqueue_steps failed (${res.status}): ${errText.slice(0, 200)}`);
         }
+        const body = await res.json().catch(() => ({}));
+        enqueuedCnHkCount += Number(body?.enqueuedCount ?? 0);
       }
     }
 

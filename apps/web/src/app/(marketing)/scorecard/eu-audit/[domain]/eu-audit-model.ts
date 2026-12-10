@@ -297,7 +297,7 @@ function parseNumberToken(raw: string | undefined): number | null {
 
 export async function buildThreeCutSmbDiagnostic(
   domain: string,
-  deps?: { fetchFn?: typeof fetch; lookupFn?: DnsLookupFn }
+  deps?: { fetchFn?: typeof fetch; lookupFn?: DnsLookupFn; skipLiveFetch?: boolean }
 ): Promise<{ enterpriseBlocked: EnterpriseScopeCheck | null; diagnostic: ThreeCutSmbDiagnosticData | null }> {
   let html = "";
   let finalUrl = `https://${domain}`;
@@ -305,39 +305,41 @@ export async function buildThreeCutSmbDiagnostic(
   let scanNotice: string | null = null;
   let llmsTxtHttpStatus: number | null = null;
 
-  try {
-    const fetched = await guardedFetchHtml(`https://${domain}`, undefined, deps);
-    html = fetched.html;
-    finalUrl = fetched.finalUrl;
-    liveFetchSucceeded = true;
-
-    const enterpriseHtmlCheck = detectEnterpriseHtmlDisqualifier(html);
-    if (enterpriseHtmlCheck.outOfScope) {
-      return { enterpriseBlocked: enterpriseHtmlCheck, diagnostic: null };
-    }
-
-    const fetchFn = deps?.fetchFn ?? globalThis.fetch;
+  if (!deps?.skipLiveFetch) {
     try {
-      const llmsRes = await fetchFn(`${fetched.origin}/llms.txt`, {
-        method: "GET",
-        redirect: "manual",
-        signal: AbortSignal.timeout(3_500),
-      });
-      const ct = (llmsRes.headers.get("content-type") ?? "").toLowerCase();
-      llmsTxtHttpStatus =
-        llmsRes.status === 200 && !ct.includes("text/html")
-          ? 200
-          : llmsRes.status === 200
-            ? 404
-            : llmsRes.status;
-    } catch {
-      llmsTxtHttpStatus = null;
+      const fetched = await guardedFetchHtml(`https://${domain}`, undefined, deps);
+      html = fetched.html;
+      finalUrl = fetched.finalUrl;
+      liveFetchSucceeded = true;
+
+      const enterpriseHtmlCheck = detectEnterpriseHtmlDisqualifier(html);
+      if (enterpriseHtmlCheck.outOfScope) {
+        return { enterpriseBlocked: enterpriseHtmlCheck, diagnostic: null };
+      }
+
+      const fetchFn = deps?.fetchFn ?? globalThis.fetch;
+      try {
+        const llmsRes = await fetchFn(`${fetched.origin}/llms.txt`, {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(3_500),
+        });
+        const ct = (llmsRes.headers.get("content-type") ?? "").toLowerCase();
+        llmsTxtHttpStatus =
+          llmsRes.status === 200 && !ct.includes("text/html")
+            ? 200
+            : llmsRes.status === 200
+              ? 404
+              : llmsRes.status;
+      } catch {
+        llmsTxtHttpStatus = null;
+      }
+    } catch (err) {
+      scanNotice =
+        err instanceof UrlGuardError
+          ? `Live-Abruf Hinweis (${err.code}): ${err.message} — Zeige deterministische VO (EU) 2023/1542 Pflichtfeld-Matrix ohne erfundene Messwerte.`
+          : `Live-Abruf von https://${domain} derzeit nicht erreichbar — Zeige deterministische VO (EU) 2023/1542 Pflichtfeld-Matrix ohne erfundene Messwerte.`;
     }
-  } catch (err) {
-    scanNotice =
-      err instanceof UrlGuardError
-        ? `Live-Abruf Hinweis (${err.code}): ${err.message} — Zeige deterministische VO (EU) 2023/1542 Pflichtfeld-Matrix ohne erfundene Messwerte.`
-        : `Live-Abruf von https://${domain} derzeit nicht erreichbar — Zeige deterministische VO (EU) 2023/1542 Pflichtfeld-Matrix ohne erfundene Messwerte.`;
   }
 
   const wcag = liveFetchSucceeded
@@ -703,6 +705,58 @@ export function applySyncedGtmAuditSnapshot(
     parsedSnapshot && (!base.liveFetchSucceeded || useSyncedFindings)
   );
 
+  let effectiveSlots = base.cut2.slots;
+  let effectiveCapacityKwh = base.cut2.detectedCapacityKwh;
+  if (!base.liveFetchSucceeded && parsedSnapshot) {
+    const cut2Preview = parsedSnapshot.cut2_dpp_preview as Record<string, unknown> | undefined;
+    const pubFields = cut2Preview?.public_fields as Record<string, { value?: unknown }> | undefined;
+    if (pubFields && typeof pubFields === "object") {
+      const snapKwh =
+        typeof pubFields.energy_capacity_kwh?.value === "number"
+          ? pubFields.energy_capacity_kwh.value
+          : null;
+      const snapVolt =
+        typeof pubFields.nominal_voltage_v?.value === "number"
+          ? pubFields.nominal_voltage_v.value
+          : null;
+      const snapAh =
+        typeof pubFields.rated_capacity_ah?.value === "number"
+          ? pubFields.rated_capacity_ah.value
+          : null;
+      const snapChem =
+        typeof pubFields.chemistry?.value === "string" && pubFields.chemistry.value.trim()
+          ? pubFields.chemistry.value.trim()
+          : null;
+      if (snapKwh !== null) {
+        effectiveCapacityKwh = snapKwh;
+      }
+      effectiveSlots = base.cut2.slots.map((slot) => {
+        if (slot.key === "energy_capacity_kwh" && snapKwh !== null) {
+          return {
+            ...slot,
+            valueDisplay: `${snapKwh} kWh (öffentlich erkannt)`,
+            missingReasonDe: null,
+          };
+        }
+        if (slot.key === "nominal_voltage_and_ah" && (snapVolt !== null || snapAh !== null)) {
+          return {
+            ...slot,
+            valueDisplay: `${snapVolt !== null ? `${snapVolt} V` : "V fehlt"} / ${snapAh !== null ? `${snapAh} Ah` : "Ah fehlt"}`,
+            missingReasonDe: null,
+          };
+        }
+        if (slot.key === "chemistry" && snapChem) {
+          return {
+            ...slot,
+            valueDisplay: `${snapChem} (unbestätigter Shop-Text)`,
+            missingReasonDe: null,
+          };
+        }
+        return slot;
+      });
+    }
+  }
+
   return {
     ...base,
     syncedSnapshotApplied: snapshotApplied,
@@ -724,6 +778,8 @@ export function applySyncedGtmAuditSnapshot(
       ...base.cut2,
       brandName: syncedBrand,
       modelName: effectiveModelName,
+      detectedCapacityKwh: effectiveCapacityKwh,
+      slots: effectiveSlots,
     },
   };
 }

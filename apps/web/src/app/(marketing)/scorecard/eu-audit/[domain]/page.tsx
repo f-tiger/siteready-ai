@@ -180,12 +180,20 @@ export default async function EuSmbAuditScorecardPage({
     );
   }
 
-  const [{ enterpriseBlocked, diagnostic: baseDiagnostic }, syncedGtmRow, resolvedQuery] =
-    await Promise.all([
-      buildThreeCutSmbDiagnostic(domain),
-      loadSyncedGtmLeadRow(domain),
-      searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
-    ]);
+  const [syncedGtmRow, resolvedQuery] = await Promise.all([
+    loadSyncedGtmLeadRow(domain),
+    searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
+  ]);
+
+  const hasSyncedSnapshot = Boolean(
+    typeof syncedGtmRow?.audit_snapshot_json === "string" &&
+      syncedGtmRow.audit_snapshot_json.trim().length > 2
+  );
+
+  const { enterpriseBlocked, diagnostic: baseDiagnostic } = await buildThreeCutSmbDiagnostic(
+    domain,
+    { skipLiveFetch: hasSyncedSnapshot }
+  );
 
   if (enterpriseBlocked?.outOfScope || !baseDiagnostic) {
     return (
