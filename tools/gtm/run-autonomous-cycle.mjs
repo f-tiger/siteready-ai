@@ -1285,51 +1285,15 @@ export async function runAutonomousCycle(options = {}) {
       });
     }
 
-    // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST
+    // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST (in 10-lead chunks)
     // so production `/scorecard/eu-audit/<domain>` renders immediately without HTTP 404.
+    const TELEMETRY_CHUNK_SIZE = 10;
     if (db) {
       await upsertHarvestedLeadsInDb(db, preparedLeads, nowIso);
     } else if (!dryRun && gtmAdminToken && preparedLeads.length > 0) {
       const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
-      await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${gtmAdminToken}`,
-          "Content-Type": "application/json",
-          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-        },
-        body: JSON.stringify({ leads: preparedLeads }),
-        signal: AbortSignal.timeout(15_000),
-      });
-    }
-
-    // Step B: Verify live scorecard HTTP 200 on production before marking audit_live_verified=1
-    const verifiedLeads = [];
-    let newlyLiveVerifiedCount = 0;
-    for (const lead of preparedLeads) {
-      let liveVerified = lead.audit_live_verified ? 1 : 0;
-      if (!dryRun && !liveVerified && options.verifyLiveScorecards !== false) {
-        const check = await verifyLiveAuditScorecard(lead.domain, {
-          prodBaseUrl,
-          fetchFn: options.scorecardFetchFn ?? options.fetchFn ?? globalThis.fetch,
-        });
-        if (check.ok) {
-          liveVerified = 1;
-          newlyLiveVerifiedCount += 1;
-        }
-      }
-      verifiedLeads.push({
-        ...lead,
-        audit_live_verified: liveVerified,
-      });
-    }
-
-    // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards
-    if (newlyLiveVerifiedCount > 0) {
-      if (db) {
-        await upsertHarvestedLeadsInDb(db, verifiedLeads, nowIso);
-      } else if (!dryRun && gtmAdminToken) {
-        const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+      for (let offset = 0; offset < preparedLeads.length; offset += TELEMETRY_CHUNK_SIZE) {
+        const chunk = preparedLeads.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
         await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
           method: "POST",
           headers: {
@@ -1337,9 +1301,59 @@ export async function runAutonomousCycle(options = {}) {
             "Content-Type": "application/json",
             "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
           },
-          body: JSON.stringify({ leads: verifiedLeads }),
-          signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({ leads: chunk }),
+          signal: AbortSignal.timeout(30_000),
         });
+      }
+    }
+
+    // Step B: Verify live scorecard HTTP 200 on production before marking audit_live_verified=1
+    const verifiedLeads = [];
+    let newlyLiveVerifiedCount = 0;
+    const verifyConcurrency = !dryRun && !options.scorecardFetchFn && !options.fetchFn ? 5 : 1;
+    for (let i = 0; i < preparedLeads.length; i += verifyConcurrency) {
+      const batch = preparedLeads.slice(i, i + verifyConcurrency);
+      const batchVerified = await Promise.all(
+        batch.map(async (lead) => {
+          let liveVerified = lead.audit_live_verified ? 1 : 0;
+          if (!dryRun && !liveVerified && options.verifyLiveScorecards !== false) {
+            const check = await verifyLiveAuditScorecard(lead.domain, {
+              prodBaseUrl,
+              fetchFn: options.scorecardFetchFn ?? options.fetchFn ?? globalThis.fetch,
+            });
+            if (check.ok) {
+              liveVerified = 1;
+              newlyLiveVerifiedCount += 1;
+            }
+          }
+          return {
+            ...lead,
+            audit_live_verified: liveVerified,
+          };
+        })
+      );
+      verifiedLeads.push(...batchVerified);
+    }
+
+    // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards (in 10-lead chunks)
+    if (newlyLiveVerifiedCount > 0) {
+      if (db) {
+        await upsertHarvestedLeadsInDb(db, verifiedLeads, nowIso);
+      } else if (!dryRun && gtmAdminToken) {
+        const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+        for (let offset = 0; offset < verifiedLeads.length; offset += TELEMETRY_CHUNK_SIZE) {
+          const chunk = verifiedLeads.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
+          await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${gtmAdminToken}`,
+              "Content-Type": "application/json",
+              "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+            },
+            body: JSON.stringify({ leads: chunk }),
+            signal: AbortSignal.timeout(30_000),
+          });
+        }
       }
     }
 
@@ -1379,19 +1393,22 @@ export async function runAutonomousCycle(options = {}) {
       enqueueSkipped = dbEnqueue.skipped;
     } else if (!dryRun && gtmAdminToken && jobsToEnqueue.length > 0) {
       const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
-      const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${gtmAdminToken}`,
-          "Content-Type": "application/json",
-          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-        },
-        body: JSON.stringify({ action: "enqueue_steps", jobs: jobsToEnqueue }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (res.ok) {
-        const body = await res.json().catch(() => ({}));
-        enqueuedCnHkCount = Number(body?.enqueuedCount ?? jobsToEnqueue.length);
+      for (let offset = 0; offset < jobsToEnqueue.length; offset += TELEMETRY_CHUNK_SIZE) {
+        const chunk = jobsToEnqueue.slice(offset, offset + TELEMETRY_CHUNK_SIZE);
+        const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${gtmAdminToken}`,
+            "Content-Type": "application/json",
+            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+          },
+          body: JSON.stringify({ action: "enqueue_steps", jobs: chunk }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (res.ok) {
+          const body = await res.json().catch(() => ({}));
+          enqueuedCnHkCount += Number(body?.enqueuedCount ?? chunk.length);
+        }
       }
     }
 

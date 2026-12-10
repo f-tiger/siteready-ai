@@ -1143,26 +1143,43 @@ export async function harvestSmbContacts(options = {}) {
   const leads = [];
   const skipped = [];
   const diagnosticsByDomain = {};
+  const concurrency = !dryRun && !sample && !options.fetchFn ? 4 : 1;
 
-  for (const rawDomain of domains) {
-    const outcome = await harvestSingleSmbDomain(rawDomain, {
-      fetchFn: effectiveFetchFn,
-      fetchTimeoutMs: options.fetchTimeoutMs,
-      preflightTimeoutMs: options.preflightTimeoutMs,
-      skippedLogPath: options.skippedLogPath,
-      dryRun,
-      runAudit,
-      resolveMxFn: options.resolveMxFn,
-      offlineMockMx: options.offlineMockMx,
-      mxCache: options.mxCache,
-      mxTimeoutMs: options.mxTimeoutMs,
-    });
+  for (let i = 0; i < domains.length; i += concurrency) {
+    const batchDomains = domains.slice(i, i + concurrency);
+    const batchOutcomes = await Promise.all(
+      batchDomains.map(async (rawDomain) => {
+        try {
+          return await harvestSingleSmbDomain(rawDomain, {
+            fetchFn: effectiveFetchFn,
+            fetchTimeoutMs: options.fetchTimeoutMs,
+            preflightTimeoutMs: options.preflightTimeoutMs,
+            skippedLogPath: options.skippedLogPath,
+            dryRun,
+            runAudit,
+            resolveMxFn: options.resolveMxFn,
+            offlineMockMx: options.offlineMockMx,
+            mxCache: options.mxCache,
+            mxTimeoutMs: options.mxTimeoutMs,
+          });
+        } catch (err) {
+          return {
+            skipped: true,
+            domain: String(rawDomain || ""),
+            reason: "harvest_domain_timeout_or_error",
+            detail: err instanceof Error ? err.message : String(err),
+          };
+        }
+      })
+    );
 
-    if (outcome.skipped) {
-      skipped.push(outcome);
-    } else {
-      leads.push(outcome.lead);
-      diagnosticsByDomain[outcome.lead.domain] = outcome.diagnostics;
+    for (const outcome of batchOutcomes) {
+      if (outcome.skipped) {
+        skipped.push(outcome);
+      } else {
+        leads.push(outcome.lead);
+        diagnosticsByDomain[outcome.lead.domain] = outcome.diagnostics;
+      }
     }
   }
 
@@ -1173,7 +1190,7 @@ export async function harvestSmbContacts(options = {}) {
     status: null,
   };
 
-  // Sync harvested leads to `${PROD_BASE_URL}/api/internal/gtm-telemetry` ONLY when `--sync` AND NOT `--dry-run`
+  // Sync harvested leads to `${PROD_BASE_URL}/api/internal/gtm-telemetry` in 10-lead chunks ONLY when `--sync` AND NOT `--dry-run`
   if (sync && !dryRun && leads.length > 0) {
     const prodBaseUrl = String(
       options.prodBaseUrl ||
@@ -1188,23 +1205,27 @@ export async function harvestSmbContacts(options = {}) {
 
     const syncFetchFn = options.syncFetchFn ?? options.fetchFn ?? globalThis.fetch;
     syncResult.attempted = true;
-    const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${gtmAdminToken}`,
-        "Content-Type": "application/json",
-        "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
-      },
-      body: JSON.stringify({ leads }),
-      signal: AbortSignal.timeout(10_000),
-    });
+    const SYNC_CHUNK_SIZE = 10;
+    for (let offset = 0; offset < leads.length; offset += SYNC_CHUNK_SIZE) {
+      const chunk = leads.slice(offset, offset + SYNC_CHUNK_SIZE);
+      const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${gtmAdminToken}`,
+          "Content-Type": "application/json",
+          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
+        },
+        body: JSON.stringify({ leads: chunk }),
+        signal: AbortSignal.timeout(30_000),
+      });
 
-    syncResult.status = res.status;
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      throw new Error(
-        `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
-      );
+      syncResult.status = res.status;
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        throw new Error(
+          `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
+        );
+      }
     }
     syncResult.synced = true;
     syncResult.skippedReason = null;
