@@ -408,6 +408,7 @@ async function fetchTelemetryJson({ prodBaseUrl, gtmAdminToken, fetchFn, dryRun,
       headers: {
         Authorization: `Bearer ${gtmAdminToken}`,
         Accept: "application/json",
+        "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmGovernance/1.0",
       },
       signal: controller.signal,
     });

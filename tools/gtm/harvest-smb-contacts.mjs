@@ -1190,6 +1190,7 @@ export async function harvestSmbContacts(options = {}) {
       headers: {
         Authorization: `Bearer ${gtmAdminToken}`,
         "Content-Type": "application/json",
+        "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
       },
       body: JSON.stringify({ leads }),
       signal: AbortSignal.timeout(10_000),

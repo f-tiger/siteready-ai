@@ -228,8 +228,16 @@ function createLiveDispatcher(baseUrl) {
     cleanup() {},
     checkSyncIcp: null,
     async request(urlStr, init = {}) {
+      const hdrs = new Headers(init.headers || {});
+      const existingUa = hdrs.get("user-agent") || "";
+      if (!existingUa) {
+        hdrs.set("User-Agent", "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmSmoke/1.0");
+      } else if (!existingUa.includes("FleetAnalyticsProbe/1.0")) {
+        hdrs.set("User-Agent", `FleetAnalyticsProbe/1.0 ${existingUa}`);
+      }
       return fetch(urlStr, {
         ...init,
+        headers: hdrs,
         redirect: "manual",
         signal: AbortSignal.timeout(8_000),
       });

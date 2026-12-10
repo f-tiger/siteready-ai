@@ -356,7 +356,8 @@ export async function verifyLiveAuditScorecard(domain, options = {}) {
       method: "GET",
       headers: {
         Accept: "text/html,application/xhtml+xml",
-        "User-Agent": "SiteReadyAI-OutreachCompiler/1.0 (+live-200-verification)",
+        "User-Agent":
+          "FleetAnalyticsProbe/1.0 SiteReadyAI-OutreachCompiler/1.0 (+live-200-verification)",
       },
       signal: controller.signal,
     });
