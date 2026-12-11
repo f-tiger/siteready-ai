@@ -71,6 +71,7 @@ const HARD_DENYLIST_ROOTS = [
   "byd.com",
   "huawei.com",
   "sungrowpower.com",
+  "sunsharetek.com",
   "growatt.com",
   "goodwe.com",
   "deyeinverter.com",
