@@ -676,12 +676,21 @@ export function isBlockedNonBuyerEmail(email) {
     }
   }
 
+  if (
+    /^x{2,}$|^name$|^your(?:name|email)$|^test$|^example$|^sample$|^email$|^user$/i.test(local)
+  ) {
+    return true;
+  }
+
   return false;
 }
 
 function isPlatformNoiseEmail(email) {
   const domain = extractDomainFromEmailOrHost(email);
   if (!domain) return true;
+  if (domain === "email.com" || domain === "domain.com" || domain === "test.com" || domain === "yourdomain.com") {
+    return true;
+  }
   for (const noise of PLATFORM_NOISE_DOMAINS) {
     if (domain === noise || domain.endsWith(`.${noise}`)) {
       return true;
@@ -883,9 +892,18 @@ function detectCnHkSignalsInText(rawText) {
  *   legalEntity: string | null;
  * }}
  */
-export function classifyJurisdictionFromPages(pages) {
-  const legalAndPolicyPages = pages.filter((p) => LEGAL_AND_POLICY_INSPECTION_SET.has(p.path));
-  const strictLegalPages = pages.filter((p) => LEGAL_SUBPAGE_PATHS.includes(p.path));
+export function classifyJurisdictionFromPages(pages, targetDomain = "") {
+  const isLegalOrPolicyPath = (p) =>
+    LEGAL_AND_POLICY_INSPECTION_SET.has(p) ||
+    /(?:^|\/)(?:impressum|legal-notice|imprint|terms-of-service|privacy-policy|shipping-policy|refund-policy|agb|datenschutz)(?:\/|$)/i.test(
+      String(p || "")
+    );
+  const isStrictImpressumPath = (p) =>
+    LEGAL_SUBPAGE_PATHS.includes(p) ||
+    /(?:^|\/)(?:impressum|legal-notice|imprint)(?:\/|$)/i.test(String(p || ""));
+
+  const legalAndPolicyPages = pages.filter((p) => isLegalOrPolicyPath(p.path));
+  const strictLegalPages = pages.filter((p) => isStrictImpressumPath(p.path));
   const primaryPages = legalAndPolicyPages.length > 0 ? legalAndPolicyPages : pages;
 
   const strictLegalText = strictLegalPages.map((p) => stripHtmlToText(p.html)).join("\n");
@@ -958,6 +976,10 @@ export function classifyJurisdictionFromPages(pages) {
   }
 
   const cnHkSignals = detectCnHkSignalsInText(allText);
+  const cleanTargetDom = String(targetDomain || "").trim().toLowerCase();
+  if (cleanTargetDom.endsWith(".hk") || cleanTargetDom.endsWith(".cn")) {
+    cnHkSignals.push(`tld:${cleanTargetDom.split(".").pop()}`);
+  }
   if (euRepDomainsSet.size > 0) {
     for (const d of euRepDomainsSet) {
       cnHkSignals.push(`eu_rep_domain:${d}`);
@@ -1741,18 +1763,18 @@ function buildFastBatchThreeCutSnapshot({
   const baseOrigin = `https://${domain}`;
   const isLiveFastMode = !dryRun && !isCustomMockFetch;
   const subpageConcurrency = isLiveFastMode
-    ? 12
+    ? 3
     : Math.max(
         1,
         Math.min(6, Number(options.subpageConcurrency) || DEFAULT_SUBPAGE_WAVE_CONCURRENCY)
       );
   const subpageTimeoutMs =
-    options.fetchTimeoutMs ?? (isLiveFastMode ? 3_800 : 5_500);
+    options.fetchTimeoutMs ?? (isLiveFastMode ? 5_000 : 5_500);
 
   // Launch `/robots.txt` CLI check concurrently (bounded timeout, graceful 404 fallback)
   const robotsPromise = fetchRobotsTxtWithFallback(baseOrigin, {
     fetchFn,
-    robotsTimeoutMs: options.robotsTimeoutMs ?? (isLiveFastMode ? 3_000 : DEFAULT_ROBOTS_TXT_TIMEOUT_MS),
+    robotsTimeoutMs: options.robotsTimeoutMs ?? (isLiveFastMode ? 3_500 : DEFAULT_ROBOTS_TXT_TIMEOUT_MS),
   });
 
   // STEP 2: Probe homepage + statutory, contact, policy & about subpages
@@ -1773,19 +1795,20 @@ function buildFastBatchThreeCutSnapshot({
     "/pages/impressum",
     "/legal-notice",
     "/policies/legal-notice",
+    "/policies/terms-of-service",
+    "/policies/privacy-policy",
+    ...(isLiveFastMode ? ["/policies/shipping-policy", "/policies/refund-policy"] : []),
     "/pages/b2b",
     "/contact",
     "/pages/contact",
-    "/policies/terms-of-service",
-    "/policies/privacy-policy",
     "/pages/about-us",
   ];
   const orderedSubpaths =
     isLiveFastMode && fetchedResults.length > 0
       ? Array.from(
           new Set([
-            ...canonicalSubpaths,
             ...extractRelevantSubpathsFromHomepageHtml(qualification.html, domain),
+            ...canonicalSubpaths,
           ])
         ).slice(0, 12)
       : canonicalSubpaths;
@@ -1881,7 +1904,7 @@ function buildFastBatchThreeCutSnapshot({
     const probedB2bAndContact = fetchedResults.some((r) => r.path === "/pages/b2b") &&
       fetchedResults.some((r) => r.path === "/contact");
     if (probedB2bAndContact && offset + subpageConcurrency < orderedSubpaths.length) {
-      const interimJurisdiction = classifyJurisdictionFromPages(okPages);
+      const interimJurisdiction = classifyJurisdictionFromPages(okPages, domain);
       if (
         interimJurisdiction.entityRegion === "CN_HK" &&
         Boolean(interimJurisdiction.legalEntity)
@@ -1900,7 +1923,7 @@ function buildFastBatchThreeCutSnapshot({
   const robotsOutcome = await robotsPromise;
 
   // STEP 3: Jurisdiction & Statutory UWG § 7 Routing Classification across all probed pages
-  const jurisdiction = classifyJurisdictionFromPages(okPages);
+  const jurisdiction = classifyJurisdictionFromPages(okPages, domain);
 
   // STEP 4: EU-Rep Bypass & Commercial Buyer Email Selection
   const { rankedCandidates, discardedEuRepEmails, discardedRoleEmails } =

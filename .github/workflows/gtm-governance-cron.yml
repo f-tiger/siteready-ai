@@ -49,9 +49,11 @@ jobs:
 
       - name: Run GTM Morning CRO / Evening IC Stop-Loss Digest (Zero External Cold Email)
         env:
+          NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
           GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -76,6 +78,13 @@ jobs:
           if [ "${INPUT_DRY_RUN}" = "true" ] || [ -z "${GTM_ADMIN_TOKEN}" ]; then
             echo "[gtm-governance-cron] GTM_ADMIN_TOKEN unconfigured or dry_run=true -> falling back safely to --dry-run"
             DRY_FLAG="--dry-run"
+          fi
+
+          if [ "${SLOT}" = "morning-cro" ]; then
+            echo "[gtm-governance-cron] Refreshing community intent radar prior to morning-cro digest..."
+            node tools/gtm/scan-community-intent.mjs \
+              ${DRY_FLAG:---sync} \
+              --out "/tmp/gtm-governance-artifacts/community-radar.json" || echo "[gtm-governance-cron] Community intent scan non-fatal warning"
           fi
 
           node tools/gtm/daily-funnel-digest.mjs \

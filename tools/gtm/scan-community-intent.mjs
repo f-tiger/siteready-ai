@@ -21,10 +21,21 @@
  */
 
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore if unsupported in custom runtime
+}
 import {
   ENTERPRISE_DENYLIST,
   checkEnterpriseDenylistSync,
@@ -64,17 +75,27 @@ export const DEFAULT_SERP_FORUM_FEEDS = Object.freeze([
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/eu-battery-dpp",
-    url: "https://hnrss.org/newest?q=Battery+Passport+OR+Digital+Product+Passport",
+    url: "https://hnrss.org/newest?q=Digital+Product+Passport",
   },
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/eaa-bfsg-wcag",
-    url: "https://hnrss.org/newest?q=European+Accessibility+Act+OR+accessiBe+OR+UserWay",
+    url: "https://hnrss.org/newest?q=European+Accessibility+Act",
+  },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/wcag-overlay",
+    url: "https://hnrss.org/newest?q=accessiBe+OR+UserWay",
+  },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/wcag-audit",
+    url: "https://hnrss.org/newest?q=WCAG+accessibility",
   },
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/ai-shopping-llms",
-    url: "https://hnrss.org/newest?q=llms.txt+OR+OAI-SearchBot+OR+PerplexityBot",
+    url: "https://hnrss.org/newest?q=llms.txt+OR+GPTBot+OR+PerplexityBot",
   },
 ]);
 

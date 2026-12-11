@@ -845,6 +845,13 @@ export async function runAutoDispatcher(options = {}) {
     };
   }
 
+  // Guard 1b: Optional 09:00–18:00 UTC+8 (01:00–10:15 UTC) working-hours window guard
+  const enforceWorkingWindow =
+    options.enforceWorkingWindow === true ||
+    String(env.GTM_ENFORCE_WORKING_WINDOW ?? process.env.GTM_ENFORCE_WORKING_WINDOW ?? "")
+      .trim()
+      .toLowerCase() === "true";
+
   // Guard 2: Compute daily warm-up quota and remaining daily capacity
   const maxDailyCap =
     options.maxDailyCap ?? env.GTM_MAX_DAILY_CAP ?? process.env.GTM_MAX_DAILY_CAP ?? 40;
@@ -859,6 +866,42 @@ export async function runAutoDispatcher(options = {}) {
 
   const sentTodayCount = Number(snapshot.sentTodayCount ?? 0);
   const remainingQuota = Math.max(0, computedDailyQuota - sentTodayCount);
+
+  if (enforceWorkingWindow) {
+    const parsedNowMs = Date.parse(nowIso);
+    const utc8Date = new Date(
+      (Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now()) + 8 * 3600_000
+    );
+    const utc8Minutes = utc8Date.getUTCHours() * 60 + utc8Date.getUTCMinutes();
+    // 09:00 UTC+8 (540m) .. 18:15 UTC+8 (1095m, allowing 15m CI runner start jitter for the 18:00 UTC+8 cron)
+    if (utc8Minutes < 9 * 60 || utc8Minutes > 18 * 60 + 15) {
+      return {
+        ok: true,
+        dryRun,
+        simulatedSend: useDryRunSimulation,
+        backendMode: backend.mode,
+        fromEmail: validatedSender.formattedFrom,
+        nowIso,
+        paused: false,
+        pauseReason: null,
+        outsideWorkingWindow: true,
+        windowGuardReason: "outside_0900_1800_utc8",
+        dailyQuota: computedDailyQuota,
+        sentTodayCount,
+        remainingQuota,
+        sentCount: 0,
+        skippedAlreadyPaidCount: 0,
+        skippedUnsubCount: 0,
+        blockedNegativeIcpCount: 0,
+        blockedDeEuCount: 0,
+        blockedLive200Count: 0,
+        failedCount: 0,
+        dispatched: [],
+        skipped: [],
+      };
+    }
+  }
+
   const explicitLimit =
     options.limit !== undefined && options.limit !== null
       ? Math.max(0, Number.parseInt(String(options.limit), 10) || 0)

@@ -120,6 +120,7 @@ jobs:
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
+          GTM_ENFORCE_WORKING_WINDOW: "true"
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
           OUTREACH_FROM_EMAIL: ${{ secrets.OUTREACH_FROM_EMAIL || vars.OUTREACH_FROM_EMAIL || 'SiteReady EU Compliance <audit@mail.siteready-eu.com>' }}
           OUTREACH_SENDER_DOMAIN: ${{ secrets.OUTREACH_SENDER_DOMAIN || vars.OUTREACH_SENDER_DOMAIN || 'mail.siteready-eu.com' }}
