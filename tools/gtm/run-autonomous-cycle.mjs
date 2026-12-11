@@ -1414,28 +1414,36 @@ export async function runAutonomousCycle(options = {}) {
     }
 
     const postTelemetryChunkWithRetry = async (telemetryFetch, payload) => {
+      let lastErr = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
-        const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${gtmAdminToken}`,
-            "Content-Type": "application/json",
-            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
-          },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (res.ok || (res.status < 500 && res.status !== 429) || attempt === 3) {
-          return res;
+        try {
+          const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${gtmAdminToken}`,
+              "Content-Type": "application/json",
+              "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (res.ok || (res.status < 500 && res.status !== 429) || attempt === 3) {
+            return res;
+          }
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt === 3) {
+            throw lastErr;
+          }
         }
-        await new Promise((r) => setTimeout(r, 900 * attempt));
+        await new Promise((r) => setTimeout(r, 1100 * attempt));
       }
-      throw new Error("Unreachable telemetry retry exhaustion");
+      throw lastErr || new Error("Unreachable telemetry retry exhaustion");
     };
 
-    // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST (in 10-lead chunks)
+    // Step A: Sync initial harvested leads + 3-Cut audit_snapshot_json to DB_EU FIRST (in 15-lead chunks)
     // so production `/scorecard/eu-audit/<domain>` renders immediately without HTTP 404.
-    const TELEMETRY_CHUNK_SIZE = 10;
+    const TELEMETRY_CHUNK_SIZE = 15;
     if (db) {
       await upsertHarvestedLeadsInDb(db, preparedLeads, nowIso);
     } else if (!dryRun && gtmAdminToken && preparedLeads.length > 0) {
@@ -1453,7 +1461,7 @@ export async function runAutonomousCycle(options = {}) {
     // Step B: Verify live scorecard HTTP 200 on production before marking audit_live_verified=1
     const verifiedLeads = [];
     let newlyLiveVerifiedCount = 0;
-    const verifyConcurrency = !dryRun && !options.scorecardFetchFn && !options.fetchFn ? 5 : 1;
+    const verifyConcurrency = !dryRun && !options.scorecardFetchFn && !options.fetchFn ? 15 : 1;
     for (let i = 0; i < preparedLeads.length; i += verifyConcurrency) {
       const batch = preparedLeads.slice(i, i + verifyConcurrency);
       const batchVerified = await Promise.all(

@@ -2120,25 +2120,46 @@ export async function harvestSmbContacts(options = {}) {
     if (!sync || dryRun || chunkToSync.length === 0) return;
     syncResult.attempted = true;
     syncChain = syncChain.then(async () => {
-      const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${gtmAdminToken}`,
-          "Content-Type": "application/json",
-          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
-        },
-        body: JSON.stringify({ leads: chunkToSync }),
-        signal: AbortSignal.timeout(30_000),
-      });
-      syncResult.status = res.status;
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => "");
-        throw new Error(
-          `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
-        );
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        try {
+          const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${gtmAdminToken}`,
+              "Content-Type": "application/json",
+              "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
+            },
+            body: JSON.stringify({ leads: chunkToSync }),
+            signal: AbortSignal.timeout(30_000),
+          });
+          syncResult.status = res.status;
+          if (res.ok) {
+            syncResult.synced = true;
+            syncResult.skippedReason = null;
+            return;
+          }
+          const errBody = await res.text().catch(() => "");
+          lastErr = new Error(
+            `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
+          );
+          if (res.status < 500 && res.status !== 429) {
+            throw lastErr;
+          }
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (
+            lastErr.message.startsWith("GTM telemetry sync failed with HTTP 4") &&
+            !lastErr.message.includes("HTTP 429")
+          ) {
+            throw lastErr;
+          }
+        }
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 1200 * attempt));
+        }
       }
-      syncResult.synced = true;
-      syncResult.skippedReason = null;
+      throw lastErr || new Error("GTM telemetry sync exhausted retries");
     });
   };
 
