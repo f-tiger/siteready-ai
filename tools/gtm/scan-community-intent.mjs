@@ -60,6 +60,24 @@ export const DEFAULT_REDDIT_RSS_FEEDS = Object.freeze([
   },
 ]);
 
+export const DEFAULT_SERP_FORUM_FEEDS = Object.freeze([
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/eu-battery-dpp",
+    url: "https://hnrss.org/newest?q=Battery+Passport+OR+Digital+Product+Passport",
+  },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/eaa-bfsg-wcag",
+    url: "https://hnrss.org/newest?q=European+Accessibility+Act+OR+accessiBe+OR+UserWay",
+  },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/ai-shopping-llms",
+    url: "https://hnrss.org/newest?q=llms.txt+OR+OAI-SearchBot+OR+PerplexityBot",
+  },
+]);
+
 /**
  * Deterministic offline `--dry-run` feeds covering all 3 intent categories, a low-intent noise post,
  * and Negative ICP giant traps (`EcoFlow`, `Anker Solix`, `Sigenergy / 思格`) to verify filtering.
@@ -738,7 +756,9 @@ export async function scanCommunityIntent(options = {}) {
     const feedsToQuery =
       Array.isArray(options.feeds) && options.feeds.length > 0
         ? options.feeds
-        : DEFAULT_REDDIT_RSS_FEEDS;
+        : !options.fetchFn && options.includeSerpFeeds !== false
+          ? [...DEFAULT_REDDIT_RSS_FEEDS, ...DEFAULT_SERP_FORUM_FEEDS]
+          : DEFAULT_REDDIT_RSS_FEEDS;
 
     const settled = await Promise.allSettled(
       feedsToQuery.map(async (feedDef) => {

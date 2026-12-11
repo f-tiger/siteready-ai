@@ -1813,6 +1813,8 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
       domain,
       dryRun: true,
       fetchFn,
+      prefetchedHtml: homepageHtml,
+      prefetchedQualification: qualification,
       skippedLogPath: options.skippedLogPath,
     });
     if (!radarReport.skipped && radarReport.cut1_bfsg_eaa) {
@@ -1907,11 +1909,9 @@ export async function harvestSmbContacts(options = {}) {
   const diagnosticsByDomain = {};
   const concurrency =
     Number(options.concurrency) > 0
-      ? Math.min(10, Math.floor(Number(options.concurrency)))
+      ? Math.min(20, Math.floor(Number(options.concurrency)))
       : !dryRun && !sample && !options.fetchFn
-        ? runAudit
-          ? 4
-          : 6
+        ? 14
         : 1;
 
   for (let i = 0; i < domains.length; i += concurrency) {

@@ -596,7 +596,7 @@ export async function discoverDeSmbSeeds(options = {}) {
 
   // Stage 2: Pre-flight `qualifySmbTarget` check (offline fixture in `--dry-run`, bounded concurrency in live HTTP)
   const preflightConcurrency =
-    !dryRun && !options.fetchFn && !options.skipPreflight ? 8 : 1;
+    !dryRun && !options.fetchFn && !options.skipPreflight ? 16 : 1;
 
   for (let offset = 0; offset < syncPassedHosts.length; offset += preflightConcurrency) {
     if (qualifiedSeeds.length >= limit) break;

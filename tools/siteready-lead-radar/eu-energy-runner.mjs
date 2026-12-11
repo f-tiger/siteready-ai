@@ -740,6 +740,49 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
           })
       : options.fetchFn;
 
+  // Fast-path when `harvestSingleSmbDomain` already ran `qualifySmbTarget` and fetched `prefetchedHtml`:
+  // avoids a duplicate homepage HTTP round-trip and avoids running `axe.run()` 3 times on identical HTML!
+  if (typeof options.prefetchedHtml === "string" && options.prefetchedHtml.length > 0 && dryRun) {
+    const syncCheck = checkEnterpriseDenylistSync(targetDomain);
+    if (syncCheck.blocked) {
+      return {
+        skipped: true,
+        domain: syncCheck.hostname || String(targetDomain),
+        reason: syncCheck.reason,
+        matchedRule: syncCheck.matchedRule ?? null,
+        detail: syncCheck.detail,
+        elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
+      };
+    }
+    const cleanDomain = syncCheck.hostname || String(targetDomain).trim().toLowerCase();
+    const baseOrigin = `https://${cleanDomain}`;
+    const homepageViolations = await runJsdomAxeView(options.prefetchedHtml, `${baseOrigin}/`);
+    const qualification = options.prefetchedQualification || {
+      qualified: true,
+      skipped: false,
+      domain: cleanDomain,
+      score: 75,
+      platform: "custom",
+      verticals: [],
+      signals: [],
+    };
+
+    return assembleThreeCutReport({
+      domain: cleanDomain,
+      dryRun,
+      engine: "jsdom-axe-prefetched",
+      elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
+      qualification,
+      homepageViolations,
+      cookieModalViolations: [],
+      productViewViolations: [],
+      productHtml: options.prefetchedHtml,
+      llmsTxtStatus: 404,
+      artifactsUploaded: [],
+      siteOrigin: options.siteOrigin,
+    });
+  }
+
   // STEP 1: ALWAYS run `qualifySmbTarget` FIRST!
   // Rejects EcoFlow / Anker / Sigenergy (`思格`) / listed enterprises in <5ms without Playwright!
   const qualification = await qualifySmbTarget(targetDomain, {
@@ -761,21 +804,35 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
 
   // STEP 2: Run 3-Cut diagnostic audit
   if (isFixture || (dryRun && options.fetchFn)) {
-    const fixturePages = isFixture
-      ? BUILTIN_SMB_FIXTURE
-      : {
-          homepageHtml: qualification.html || "<!doctype html><html lang=\"de\"><body><h1>Store</h1></body></html>",
-          cookieModalHtml: qualification.html || "<!doctype html><html lang=\"de\"><body></body></html>",
-          productHtml: qualification.html || "<!doctype html><html lang=\"de\"><body><h1>Battery</h1></body></html>",
-          llmsTxtStatus: 404,
-        };
+    if (isFixture) {
+      const fixturePages = BUILTIN_SMB_FIXTURE;
+      const baseOrigin = `https://${qualification.domain}`;
+      const [homepageViolations, cookieModalViolations, productViewViolations] = await Promise.all([
+        runJsdomAxeView(fixturePages.homepageHtml, `${baseOrigin}/`),
+        runJsdomAxeView(fixturePages.cookieModalHtml, `${baseOrigin}/#cookie-consent`),
+        runJsdomAxeView(fixturePages.productHtml, `${baseOrigin}/products/flagship-battery`),
+      ]);
 
+      return assembleThreeCutReport({
+        domain: qualification.domain,
+        dryRun,
+        engine: "jsdom-axe-dry-run",
+        elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
+        qualification,
+        homepageViolations,
+        cookieModalViolations,
+        productViewViolations,
+        productHtml: fixturePages.productHtml,
+        llmsTxtStatus: fixturePages.llmsTxtStatus,
+        artifactsUploaded: [],
+        siteOrigin: options.siteOrigin,
+      });
+    }
+
+    const singleHtml =
+      qualification.html || "<!doctype html><html lang=\"de\"><body><h1>Store</h1></body></html>";
     const baseOrigin = `https://${qualification.domain}`;
-    const [homepageViolations, cookieModalViolations, productViewViolations] = await Promise.all([
-      runJsdomAxeView(fixturePages.homepageHtml, `${baseOrigin}/`),
-      runJsdomAxeView(fixturePages.cookieModalHtml, `${baseOrigin}/#cookie-consent`),
-      runJsdomAxeView(fixturePages.productHtml, `${baseOrigin}/products/flagship-battery`),
-    ]);
+    const homepageViolations = await runJsdomAxeView(singleHtml, `${baseOrigin}/`);
 
     return assembleThreeCutReport({
       domain: qualification.domain,
@@ -784,10 +841,10 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
       elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
       qualification,
       homepageViolations,
-      cookieModalViolations,
-      productViewViolations,
-      productHtml: fixturePages.productHtml,
-      llmsTxtStatus: fixturePages.llmsTxtStatus,
+      cookieModalViolations: [],
+      productViewViolations: [],
+      productHtml: singleHtml,
+      llmsTxtStatus: 404,
       artifactsUploaded: [],
       siteOrigin: options.siteOrigin,
     });
