@@ -16,10 +16,21 @@
  *   calls ever leave the host during `--dry-run`).
  */
 
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore if unsupported in custom runtime
+}
 import { parseTargetsCsv } from "../siteready-lead-radar/eu-energy-runner.mjs";
 import {
   checkEnterpriseDenylistSync,

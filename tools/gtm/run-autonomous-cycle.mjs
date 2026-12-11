@@ -25,11 +25,22 @@
  */
 
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore if unsupported in custom runtime
+}
 import { checkEnterpriseDenylistSync } from "../siteready-lead-radar/qualify-smb-target.mjs";
 import {
   DEFAULT_PROD_BASE_URL,

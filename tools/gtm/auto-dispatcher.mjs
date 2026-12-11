@@ -20,9 +20,20 @@
  *    headers matching `/api/public/unsubscribe`.
  */
 
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore if unsupported in custom runtime
+}
 import { checkEnterpriseDenylistSync } from "../siteready-lead-radar/qualify-smb-target.mjs";
 
 export const DEFAULT_PROD_BASE_URL = "https://siteready.agiscorecard.com";

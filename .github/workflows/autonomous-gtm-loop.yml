@@ -112,7 +112,7 @@ jobs:
 
       - name: Execute Autonomous GTM Operational Slot
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --dns-result-order=ipv4first --no-network-family-autoselection"
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
@@ -186,7 +186,6 @@ jobs:
             node tools/gtm/discover-de-seeds.mjs \
               --limit "${PRIME_LIMIT}" \
               --pipe-harvest \
-              --sync \
               --out "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json"
 
             node tools/gtm/run-autonomous-cycle.mjs \

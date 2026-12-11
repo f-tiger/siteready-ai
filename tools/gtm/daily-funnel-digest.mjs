@@ -13,9 +13,20 @@
  *   auto-flagging `[RED-LIGHT: HOOK/DELIVERABILITY FAIL]` or `[RED-LIGHT: OFFER/TRUST FRICTION]`.
  */
 
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+try {
+  dns.setDefaultResultOrder("ipv4first");
+  if (typeof net.setDefaultAutoSelectFamily === "function") {
+    net.setDefaultAutoSelectFamily(false);
+  }
+} catch {
+  // Ignore if unsupported in custom runtime
+}
 import { checkEnterpriseDenylistSync } from "../siteready-lead-radar/qualify-smb-target.mjs";
 import {
   BUILTIN_SAMPLE_LEADS,
