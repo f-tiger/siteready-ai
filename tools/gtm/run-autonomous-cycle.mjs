@@ -1426,7 +1426,7 @@ export async function runAutonomousCycle(options = {}) {
 
     const postTelemetryChunkWithRetry = async (telemetryFetch, payload) => {
       let lastErr = null;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
         try {
           const res = await telemetryFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
             method: "POST",
@@ -1438,16 +1438,16 @@ export async function runAutonomousCycle(options = {}) {
             body: JSON.stringify(payload),
             signal: AbortSignal.timeout(30_000),
           });
-          if (res.ok || (res.status < 500 && res.status !== 429) || attempt === 3) {
+          if (res.ok || (res.status < 500 && res.status !== 429) || attempt === 5) {
             return res;
           }
         } catch (err) {
           lastErr = err instanceof Error ? err : new Error(String(err));
-          if (attempt === 3) {
+          if (attempt === 5) {
             throw lastErr;
           }
         }
-        await new Promise((r) => setTimeout(r, 1100 * attempt));
+        await new Promise((r) => setTimeout(r, 2500 * attempt));
       }
       throw lastErr || new Error("Unreachable telemetry retry exhaustion");
     };
@@ -1472,7 +1472,8 @@ export async function runAutonomousCycle(options = {}) {
     // Step B: Verify live scorecard HTTP 200 on production before marking audit_live_verified=1
     const verifiedLeads = [];
     let newlyLiveVerifiedCount = 0;
-    const verifyConcurrency = !dryRun && !options.scorecardFetchFn && !options.fetchFn ? 15 : 1;
+    const isRealProdVerify = !dryRun && !options.scorecardFetchFn && !options.fetchFn;
+    const verifyConcurrency = isRealProdVerify ? 3 : 1;
     for (let i = 0; i < preparedLeads.length; i += verifyConcurrency) {
       const batch = preparedLeads.slice(i, i + verifyConcurrency);
       const batchVerified = await Promise.all(
@@ -1495,6 +1496,9 @@ export async function runAutonomousCycle(options = {}) {
         })
       );
       verifiedLeads.push(...batchVerified);
+      if (isRealProdVerify && i + verifyConcurrency < preparedLeads.length) {
+        await new Promise((r) => setTimeout(r, 220));
+      }
     }
 
     // Step C: Persist audit_live_verified=1 back to DB_EU for live-verified scorecards (omitting 30KB snapshot already stored in Step A)

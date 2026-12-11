@@ -75,27 +75,22 @@ export const DEFAULT_SERP_FORUM_FEEDS = Object.freeze([
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/eu-battery-dpp",
-    url: "https://hnrss.org/newest?q=Digital+Product+Passport",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=%22Digital%20Product%20Passport%22",
   },
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/eaa-bfsg-wcag",
-    url: "https://hnrss.org/newest?q=European+Accessibility+Act",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=%22European%20Accessibility%20Act%22",
   },
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/wcag-overlay",
-    url: "https://hnrss.org/newest?q=accessiBe+OR+UserWay",
-  },
-  {
-    source: "SERP_FORUM",
-    subreddit_or_site: "hn/wcag-audit",
-    url: "https://hnrss.org/newest?q=WCAG+accessibility",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=accessiBe",
   },
   {
     source: "SERP_FORUM",
     subreddit_or_site: "hn/ai-shopping-llms",
-    url: "https://hnrss.org/newest?q=llms.txt+OR+GPTBot+OR+PerplexityBot",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=llms.txt",
   },
 ]);
 
@@ -812,7 +807,21 @@ export async function scanCommunityIntent(options = {}) {
                 ? parsedJson.items
                 : Array.isArray(parsedJson?.threads)
                   ? parsedJson.threads
-                  : [];
+                  : Array.isArray(parsedJson?.hits)
+                    ? parsedJson.hits
+                        .filter((h) => h && (h.title || h.story_title))
+                        .map((h) => ({
+                          thread_id: `hn_${String(h.objectID || "")}`,
+                          title: String(h.title || h.story_title || ""),
+                          url: String(
+                            h.url ||
+                              h.story_url ||
+                              `https://news.ycombinator.com/item?id=${encodeURIComponent(String(h.objectID || ""))}`
+                          ),
+                          body: String(h.story_text || h.comment_text || ""),
+                          discovered_at: h.created_at || nowIso,
+                        }))
+                    : [];
             return normalizeRawFeedCollection(
               [
                 {
