@@ -106,6 +106,12 @@ export interface DppCloudflareEnv {
   GTM_MAX_DAILY_CAP?: string;
   GTM_BOUNCE_BREAKER_PCT?: string;
   INDEXNOW_API_KEY?: string;
+  COO_GEMINI_MODEL?: string;
+  COO_MIN_SENDS_GATE?: string;
+  COO_MIN_VIEWS_GATE?: string;
+  COO_COOLDOWN_HOURS?: string;
+  COO_REGRESSION_DROP_RATIO?: string;
+  COO_WEEKLY_REV_TARGET_USD?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }
@@ -582,6 +588,12 @@ export function createInMemoryDppEnv(overrides: Partial<DppCloudflareEnv> = {}):
     GTM_MAX_DAILY_CAP: process.env.GTM_MAX_DAILY_CAP,
     GTM_BOUNCE_BREAKER_PCT: process.env.GTM_BOUNCE_BREAKER_PCT,
     INDEXNOW_API_KEY: process.env.INDEXNOW_API_KEY,
+    COO_GEMINI_MODEL: process.env.COO_GEMINI_MODEL,
+    COO_MIN_SENDS_GATE: process.env.COO_MIN_SENDS_GATE,
+    COO_MIN_VIEWS_GATE: process.env.COO_MIN_VIEWS_GATE,
+    COO_COOLDOWN_HOURS: process.env.COO_COOLDOWN_HOURS,
+    COO_REGRESSION_DROP_RATIO: process.env.COO_REGRESSION_DROP_RATIO,
+    COO_WEEKLY_REV_TARGET_USD: process.env.COO_WEEKLY_REV_TARGET_USD,
     GA4_MEASUREMENT_ID: process.env.GA4_MEASUREMENT_ID ?? "G-FZXLMBB5QB",
     GA4_API_SECRET: process.env.GA4_API_SECRET,
     NODE_ENV: process.env.NODE_ENV,

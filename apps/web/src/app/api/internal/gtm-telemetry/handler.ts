@@ -18,6 +18,20 @@ import {
   checkGtmNegativeIcp,
   computeMonotonicOutreachStatus,
 } from "@/lib/gtm/human-intent-guard";
+import {
+  COO_ACTION_STATUSES,
+  COO_CADENCES,
+  COO_HOOK_KEYS,
+  COO_SUB_VERTICALS,
+  type CooActionStatus,
+  type CooCadence,
+  type CooHookKey,
+  GTM_OPS_CONFIG_KV_KEY,
+  commitBoundedOpsMutation,
+  getGtmOpsConfigSnapshot,
+  undoCooConfigMutation,
+  validateAutonomousMutationProposal,
+} from "@/lib/gtm/ops-mutation-bounds";
 import { normalizeDomainSlug } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -516,7 +530,10 @@ export async function handleGtmTelemetryGet(
   const authDenied = await verifyGtmAdminBearer(req, env);
   if (authDenied) return authDenied;
 
-  const nowMs = Date.now();
+  const reqUrl = new URL(req.url);
+  const rawQueryNow = reqUrl.searchParams.get("now")?.trim();
+  const parsedQueryNowMs = rawQueryNow ? Date.parse(rawQueryNow) : Number.NaN;
+  const nowMs = Number.isFinite(parsedQueryNowMs) ? parsedQueryNowMs : Date.now();
   const generatedAt = new Date(nowMs).toISOString();
   const cutoff24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
 
@@ -834,9 +851,436 @@ export async function handleGtmTelemetryGet(
       })),
       ...(queryDomain !== undefined ? { lead: singleLead } : {}),
       ...queueExtras,
+      ...(await maybeBuildCooWindow7dExtras(url, env, nowMs, generatedAt)),
     },
     200
   );
+}
+
+function estimateLeadNetRevenueUsd(lead: {
+  outreach_status?: string | null;
+  sub_vertical?: string | null;
+  audit_snapshot_json?: string | null;
+}): number {
+  if (typeof lead.audit_snapshot_json === "string" && lead.audit_snapshot_json.trim()) {
+    try {
+      const parsed = JSON.parse(lead.audit_snapshot_json) as Record<string, unknown>;
+      if (typeof parsed?.revenue_usd === "number" && Number.isFinite(parsed.revenue_usd) && parsed.revenue_usd >= 0) {
+        return parsed.revenue_usd;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (lead.outreach_status === "PAID_ANNUAL") {
+    return lead.sub_vertical === "BALCONY_STORAGE" ? 1499 : 499;
+  }
+  if (lead.outreach_status === "PAID_79") {
+    return 79;
+  }
+  return 0;
+}
+
+function inferLeadHookAngle(
+  lead: { sub_vertical?: string | null; audit_snapshot_json?: string | null },
+  queueBodies: string[]
+): CooHookKey {
+  if (typeof lead.audit_snapshot_json === "string" && lead.audit_snapshot_json.trim()) {
+    try {
+      const snap = JSON.parse(lead.audit_snapshot_json) as Record<string, unknown>;
+      const candidate = snap?.hook_key ?? snap?.hook ?? snap?.angle;
+      if (typeof candidate === "string" && (COO_HOOK_KEYS as readonly string[]).includes(candidate)) {
+        return candidate as CooHookKey;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  for (const body of queueBodies) {
+    const lower = body.toLowerCase();
+    if (
+      lower.includes("h=ecoback_de") ||
+      lower.includes("hook=ecoback_de") ||
+      lower.includes("[ecoback_de]") ||
+      lower.includes("getecoback")
+    ) {
+      return "ecoback_de";
+    }
+    if (
+      lower.includes("h=bfsg_risk") ||
+      lower.includes("hook=bfsg_risk") ||
+      lower.includes("[bfsg_risk]")
+    ) {
+      return "bfsg_risk";
+    }
+    if (
+      lower.includes("h=cny_print") ||
+      lower.includes("hook=cny_print") ||
+      lower.includes("[cny_print]") ||
+      lower.includes("lock_mode=pre_cny")
+    ) {
+      return "cny_print";
+    }
+  }
+  if (lead.sub_vertical === "BALCONY_STORAGE") return "ecoback_de";
+  if (lead.sub_vertical === "PORTABLE_POWER") return "bfsg_risk";
+  return "cny_print";
+}
+
+async function maybeBuildCooWindow7dExtras(
+  url: URL,
+  env: DppCloudflareEnv,
+  nowMs: number,
+  nowIso: string
+): Promise<Record<string, unknown>> {
+  const windowParam = url.searchParams.get("window")?.trim().toLowerCase();
+  const includeCoo =
+    windowParam === "7d" ||
+    url.searchParams.get("include_coo") === "1" ||
+    url.searchParams.get("include_coo") === "true";
+
+  if (!includeCoo) {
+    return {};
+  }
+
+  const cutoff7dIso = new Date(nowMs - 7 * 86_400_000).toISOString();
+  const cutoff24hIso = new Date(nowMs - 86_400_000).toISOString();
+
+  const opsConfig = await getGtmOpsConfigSnapshot(env.DB_EU, nowIso);
+
+  const [rawOpsRowsRes, cooDecisionsRes, allLeadsRes, allEventsRes, allQueueRes, autonomyRow] =
+    await Promise.all([
+      env.DB_EU.prepare("SELECT * FROM gtm_ops_config").all<Record<string, unknown>>(),
+      env.DB_EU.prepare(
+        "SELECT * FROM gtm_coo_decisions ORDER BY created_at DESC, rowid DESC LIMIT 25"
+      ).all<Record<string, unknown>>(),
+      env.DB_EU.prepare("SELECT * FROM gtm_leads").all<GtmLeadDbRow>(),
+      env.DB_EU.prepare(
+        "SELECT event_id, domain, event_type, created_at FROM gtm_intent_events"
+      ).all<{ event_id: string; domain: string; event_type: string; created_at: string }>(),
+      env.DB_EU.prepare(
+        "SELECT queue_id, domain, step_type, subject, text_body, status, sent_at, created_at FROM gtm_send_queue"
+      )
+        .all<{
+          queue_id: string;
+          domain: string;
+          step_type: string;
+          subject: string;
+          text_body: string;
+          status: string;
+          sent_at: string | null;
+          created_at: string;
+        }>()
+        .catch(() => ({ results: [] })),
+      env.DB_EU.prepare("SELECT * FROM gtm_autonomy_state WHERE singleton_id = 1")
+        .first<Record<string, unknown>>()
+        .catch(() => null),
+    ]);
+
+  const opsRowsMap: Record<string, Record<string, unknown>> = {};
+  for (const row of rawOpsRowsRes.results ?? []) {
+    const key = String(row.config_key ?? "");
+    if (key) {
+      opsRowsMap[key] = row;
+    }
+  }
+
+  const cooDecisions = cooDecisionsRes.results ?? [];
+  const lastCooDecision = cooDecisions[0] ?? null;
+
+  const smbLeads = (allLeadsRes.results ?? []).filter(
+    (l) => !checkGtmNegativeIcp(l.domain).outOfScope
+  );
+  const smbEvents = (allEventsRes.results ?? []).filter(
+    (e) => !checkGtmNegativeIcp(e.domain).outOfScope
+  );
+  const smbQueue = (allQueueRes.results ?? []).filter(
+    (q) => !checkGtmNegativeIcp(q.domain).outOfScope
+  );
+
+  const queueByDomain = new Map<string, typeof smbQueue>();
+  for (const q of smbQueue) {
+    const d = q.domain.trim().toLowerCase();
+    const list = queueByDomain.get(d) ?? [];
+    list.push(q);
+    queueByDomain.set(d, list);
+  }
+
+  const eventsByDomain = new Map<string, typeof smbEvents>();
+  for (const ev of smbEvents) {
+    const d = ev.domain.trim().toLowerCase();
+    const list = eventsByDomain.get(d) ?? [];
+    list.push(ev);
+    eventsByDomain.set(d, list);
+  }
+
+  const SENT_SET = new Set(["SENT", "WARM_VISITED", "SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"]);
+  const MICRO_SET = new Set(["SAMPLE_CMYK_DOWNLOAD", "CHECKOUT_79_CLICK", "PREVIEW_DPP_CLICK"]);
+
+  const hookStats: Record<
+    CooHookKey,
+    { sends: number; views: number; microConversions: number; paidCount: number; revenueUsd: number }
+  > = {
+    cny_print: { sends: 0, views: 0, microConversions: 0, paidCount: 0, revenueUsd: 0 },
+    bfsg_risk: { sends: 0, views: 0, microConversions: 0, paidCount: 0, revenueUsd: 0 },
+    ecoback_de: { sends: 0, views: 0, microConversions: 0, paidCount: 0, revenueUsd: 0 },
+  };
+
+  const cohort7dMap = new Map<
+    string,
+    GtmCohortFunnelRow & { net_revenue_usd: number; micro_conv_rate: number }
+  >();
+
+  const ensureCohort7d = (sv: string, region: string) => {
+    const k = `${sv}::${region}`;
+    let entry = cohort7dMap.get(k);
+    if (!entry) {
+      entry = {
+        sub_vertical: sv,
+        entity_region: region,
+        total_leads: 0,
+        sent_leads: 0,
+        human_dwell_20s: 0,
+        preview_dpp_click: 0,
+        sample_cmyk_download: 0,
+        escape_hatch_expand: 0,
+        checkout_79_click: 0,
+        paid_79: 0,
+        paid_annual: 0,
+        net_revenue_usd: 0,
+        micro_conv_rate: 0,
+      };
+      cohort7dMap.set(k, entry);
+    }
+    return entry;
+  };
+
+  let sent7d = 0;
+  let sentTotal = 0;
+  let humanViews7d = 0;
+  let humanViewsTotal = 0;
+  let microConversions7d = 0;
+  let microConversionsTotal = 0;
+  let netRevenue7dUsd = 0;
+  let netRevenue24hUsd = 0;
+  let unpaidWarmLeadsCount = 0;
+
+  const knownLeadDomains = new Set<string>();
+
+  for (const lead of smbLeads) {
+    const dom = lead.domain.trim().toLowerCase();
+    knownLeadDomains.add(dom);
+    const sv = (COO_SUB_VERTICALS as readonly string[]).includes(lead.sub_vertical)
+      ? lead.sub_vertical
+      : "EBIKE";
+    const region = lead.entity_region || "DE_EU";
+    const domQueue = queueByDomain.get(dom) ?? [];
+    const domEvents = eventsByDomain.get(dom) ?? [];
+    const hook = inferLeadHookAngle(
+      lead,
+      domQueue.map((q) => `${q.subject} ${q.text_body}`)
+    );
+
+    const updatedIso = lead.updated_at || lead.created_at || nowIso;
+    const leadIn7d = updatedIso >= cutoff7dIso || (lead.created_at || nowIso) >= cutoff7dIso;
+    const leadIn24h = updatedIso >= cutoff24hIso;
+
+    const cohortEntry = ensureCohort7d(sv, region);
+    if (leadIn7d) {
+      cohortEntry.total_leads += 1;
+    }
+
+    const wasSent =
+      SENT_SET.has(lead.outreach_status) || domQueue.some((q) => q.status === "SENT");
+    const sentIn7d =
+      wasSent &&
+      (leadIn7d ||
+        domQueue.some(
+          (q) => q.status === "SENT" && (q.sent_at || q.created_at) >= cutoff7dIso
+        ));
+
+    if (wasSent) sentTotal += 1;
+    if (sentIn7d) {
+      sent7d += 1;
+      cohortEntry.sent_leads += 1;
+      hookStats[hook].sends += 1;
+    }
+
+    const dwellTotal =
+      ["WARM_VISITED", "SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"].includes(
+        lead.outreach_status
+      ) || domEvents.some((e) => e.event_type === "HUMAN_DWELL_20S");
+    const dwell7d =
+      (leadIn7d &&
+        ["WARM_VISITED", "SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"].includes(
+          lead.outreach_status
+        )) ||
+      domEvents.some(
+        (e) => e.event_type === "HUMAN_DWELL_20S" && e.created_at >= cutoff7dIso
+      );
+
+    if (dwellTotal) humanViewsTotal += 1;
+    if (dwell7d) {
+      humanViews7d += 1;
+      hookStats[hook].views += 1;
+    }
+
+    const microTotal =
+      ["SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"].includes(lead.outreach_status) ||
+      domEvents.some((e) => MICRO_SET.has(e.event_type));
+    const micro7d =
+      (leadIn7d &&
+        ["SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"].includes(lead.outreach_status)) ||
+      domEvents.some(
+        (e) => MICRO_SET.has(e.event_type) && e.created_at >= cutoff7dIso
+      );
+
+    if (microTotal) microConversionsTotal += 1;
+    if (micro7d) {
+      microConversions7d += 1;
+      hookStats[hook].microConversions += 1;
+    }
+
+    for (const ev of domEvents) {
+      if (ev.created_at >= cutoff7dIso) {
+        if (ev.event_type === "HUMAN_DWELL_20S") cohortEntry.human_dwell_20s += 1;
+        else if (ev.event_type === "PREVIEW_DPP_CLICK") cohortEntry.preview_dpp_click += 1;
+        else if (ev.event_type === "SAMPLE_CMYK_DOWNLOAD") cohortEntry.sample_cmyk_download += 1;
+        else if (ev.event_type === "ESCAPE_HATCH_EXPAND") cohortEntry.escape_hatch_expand += 1;
+        else if (ev.event_type === "CHECKOUT_79_CLICK") cohortEntry.checkout_79_click += 1;
+      }
+    }
+
+    if (
+      lead.outreach_status === "WARM_VISITED" ||
+      lead.outreach_status === "SAMPLE_DOWNLOADED"
+    ) {
+      unpaidWarmLeadsCount += 1;
+    }
+
+    const rev = estimateLeadNetRevenueUsd(lead);
+    if (rev > 0 && leadIn7d) {
+      netRevenue7dUsd += rev;
+      cohortEntry.net_revenue_usd += rev;
+      hookStats[hook].paidCount += 1;
+      hookStats[hook].revenueUsd += rev;
+      if (lead.outreach_status === "PAID_79") cohortEntry.paid_79 += 1;
+      else if (lead.outreach_status === "PAID_ANNUAL") cohortEntry.paid_annual += 1;
+    }
+    if (rev > 0 && leadIn24h) {
+      netRevenue24hUsd += rev;
+    }
+  }
+
+  // Standalone events for organic visitors not yet in gtm_leads
+  const standaloneDwell = new Set<string>();
+  const standaloneMicro = new Set<string>();
+  for (const ev of smbEvents) {
+    const d = ev.domain.trim().toLowerCase();
+    if (!knownLeadDomains.has(d)) {
+      if (ev.event_type === "HUMAN_DWELL_20S") standaloneDwell.add(d);
+      if (MICRO_SET.has(ev.event_type)) standaloneMicro.add(d);
+    }
+  }
+  humanViewsTotal += standaloneDwell.size;
+  humanViews7d += standaloneDwell.size;
+  microConversionsTotal += standaloneMicro.size;
+  microConversions7d += standaloneMicro.size;
+
+  for (const entry of cohort7dMap.values()) {
+    const cohortMicro = entry.sample_cmyk_download + entry.checkout_79_click;
+    entry.micro_conv_rate =
+      entry.human_dwell_20s > 0
+        ? Number((cohortMicro / entry.human_dwell_20s).toFixed(4))
+        : 0;
+  }
+
+  const window7d = Array.from(cohort7dMap.values()).sort((a, b) =>
+    a.sub_vertical === b.sub_vertical
+      ? a.entity_region.localeCompare(b.entity_region)
+      : a.sub_vertical.localeCompare(b.sub_vertical)
+  );
+
+  const sentQueueCount = smbQueue.filter((q) => q.status === "SENT").length;
+  const bouncedQueueCount = smbQueue.filter((q) => q.status === "FAILED_BOUNCE").length;
+  const effectiveSent7d = Math.max(sent7d, sentQueueCount);
+  const delivered7d = Math.max(0, effectiveSent7d - bouncedQueueCount);
+  const bounceRatePct =
+    autonomyRow && Number(autonomyRow.sent_rolling_50 ?? 0) > 0
+      ? Number(
+          (
+            (Number(autonomyRow.bounced_rolling_50 ?? 0) /
+              Number(autonomyRow.sent_rolling_50)) *
+            100
+          ).toFixed(2)
+        )
+      : effectiveSent7d > 0
+        ? Number(
+            ((bouncedQueueCount / Math.max(1, effectiveSent7d + bouncedQueueCount)) * 100).toFixed(2)
+          )
+        : 0;
+
+  // Compute exact post-commit micro-conversion rate if an un-reverted AUTO_COMMITTED row exists
+  let postCommitMicroConvRate: number | undefined;
+  let latestActiveCommit: Record<string, unknown> | null = null;
+  for (const dec of cooDecisions) {
+    if (dec.action_status === "AUTO_REVERTED_REGRESSION") break;
+    if (dec.action_status === "AUTO_COMMITTED") {
+      latestActiveCommit = dec;
+      break;
+    }
+  }
+  if (latestActiveCommit && typeof latestActiveCommit.created_at === "string") {
+    const commitIso = latestActiveCommit.created_at;
+    const postDwellDomains = new Set<string>();
+    const postMicroDomains = new Set<string>();
+    for (const ev of smbEvents) {
+      if (ev.created_at > commitIso) {
+        const d = ev.domain.trim().toLowerCase();
+        if (ev.event_type === "HUMAN_DWELL_20S") postDwellDomains.add(d);
+        if (ev.event_type === "SAMPLE_CMYK_DOWNLOAD" || ev.event_type === "CHECKOUT_79_CLICK") {
+          postMicroDomains.add(d);
+        }
+      }
+    }
+    if (postDwellDomains.size > 0) {
+      postCommitMicroConvRate = Number(
+        (postMicroDomains.size / postDwellDomains.size).toFixed(4)
+      );
+    }
+  }
+
+  return {
+    window: "7d",
+    window_7d_since: cutoff7dIso,
+    window_7d: window7d,
+    ops_config: {
+      ...opsConfig,
+      rows: opsRowsMap,
+    },
+    gtm_ops_config: opsConfig,
+    coo_decisions: cooDecisions,
+    last_coo_decision: lastCooDecision,
+    hook_stats: hookStats,
+    sent_7d: effectiveSent7d,
+    sent_total: Math.max(sentTotal, sentQueueCount),
+    delivered_7d: delivered7d,
+    bounce_rate_pct: bounceRatePct,
+    human_views_7d: humanViews7d,
+    human_views_total: humanViewsTotal,
+    micro_conversions_7d: microConversions7d,
+    micro_conversions_total: microConversionsTotal,
+    micro_conv_rate_7d:
+      humanViews7d > 0 ? Number((microConversions7d / humanViews7d).toFixed(4)) : 0,
+    micro_conv_rate_total:
+      humanViewsTotal > 0 ? Number((microConversionsTotal / humanViewsTotal).toFixed(4)) : 0,
+    net_revenue_7d_usd: netRevenue7dUsd,
+    net_revenue_24h_usd: netRevenue24hUsd,
+    unpaid_warm_leads_count: unpaidWarmLeadsCount,
+    ...(postCommitMicroConvRate !== undefined
+      ? { post_commit_micro_conv_rate: postCommitMicroConvRate }
+      : {}),
+  };
 }
 
 function clampWeightValue(raw: unknown, fallback: number): number {
@@ -1099,6 +1543,306 @@ async function handleGtmTelemetryActionPost(
         ok: true,
         action: "update_weights",
         autonomy_state: updatedState,
+      },
+      200
+    );
+  }
+
+  if (action === "commit_coo_decision") {
+    const rawNow = obj.now_iso ?? obj.nowIso;
+    const effectiveNowIso =
+      typeof rawNow === "string" && !Number.isNaN(Date.parse(rawNow))
+        ? new Date(Date.parse(rawNow)).toISOString()
+        : nowIso;
+
+    const rawCadence = String(obj.cadence ?? "DAILY_AUTO").trim().toUpperCase();
+    const cadence: CooCadence = (COO_CADENCES as readonly string[]).includes(rawCadence)
+      ? (rawCadence as CooCadence)
+      : "DAILY_AUTO";
+
+    const rawStatus = String(
+      obj.action_status ?? obj.actionStatus ?? "AUTO_COMMITTED"
+    )
+      .trim()
+      .toUpperCase();
+    const requestedStatus: CooActionStatus = (
+      COO_ACTION_STATUSES as readonly string[]
+    ).includes(rawStatus)
+      ? (rawStatus as CooActionStatus)
+      : "AUTO_COMMITTED";
+
+    const decisionId =
+      typeof (obj.decision_id ?? obj.decisionId) === "string" &&
+      String(obj.decision_id ?? obj.decisionId).trim()
+        ? String(obj.decision_id ?? obj.decisionId).trim()
+        : `coo_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+    const bottleneckStage =
+      typeof (obj.bottleneck_stage ?? obj.bottleneckStage) === "string" &&
+      String(obj.bottleneck_stage ?? obj.bottleneckStage).trim()
+        ? String(obj.bottleneck_stage ?? obj.bottleneckStage).trim()
+        : "NONE";
+
+    const redTeamFinding =
+      typeof (obj.red_team_finding ?? obj.redTeamFinding) === "string" &&
+      String(obj.red_team_finding ?? obj.redTeamFinding).trim()
+        ? String(obj.red_team_finding ?? obj.redTeamFinding).trim()
+        : "No structural anomaly detected.";
+
+    const cooRationale =
+      typeof (obj.coo_rationale ?? obj.cooRationale) === "string" &&
+      String(obj.coo_rationale ?? obj.cooRationale).trim()
+        ? String(obj.coo_rationale ?? obj.cooRationale).trim()
+        : "Bounded autonomous evaluation completed.";
+
+    const nextOptionalPlanCmd =
+      typeof (obj.next_optional_plan_cmd ?? obj.nextOptionalPlanCmd) === "string" &&
+      String(obj.next_optional_plan_cmd ?? obj.nextOptionalPlanCmd).trim()
+        ? String(obj.next_optional_plan_cmd ?? obj.nextOptionalPlanCmd).trim()
+        : null;
+
+    const viewsAtCommit = Math.max(
+      0,
+      Math.trunc(Number(obj.views_at_commit ?? obj.viewsAtCommit ?? 0) || 0)
+    );
+    const microConvRateAtCommit = Math.max(
+      0,
+      Number(obj.micro_conv_rate_at_commit ?? obj.microConvRateAtCommit ?? 0) || 0
+    );
+
+    const rawMutation = obj.mutation ?? {};
+
+    // 1. Regression Watchdog Auto-Revert path
+    if (requestedStatus === "AUTO_REVERTED_REGRESSION" || obj.revert === true) {
+      const revertedDecisionId =
+        typeof (obj.reverted_decision_id ?? obj.revertedDecisionId) === "string" &&
+        String(obj.reverted_decision_id ?? obj.revertedDecisionId).trim()
+          ? String(obj.reverted_decision_id ?? obj.revertedDecisionId).trim()
+          : null;
+
+      let undoRes = await undoCooConfigMutation(env.DB_EU, {
+        decisionId: revertedDecisionId,
+        nowIso: effectiveNowIso,
+        actor: `coo_watchdog:${decisionId}`,
+        kv: env.KV_LICENSES,
+      });
+      if (!undoRes.restored && revertedDecisionId) {
+        undoRes = await undoCooConfigMutation(env.DB_EU, {
+          nowIso: effectiveNowIso,
+          actor: `coo_watchdog:${decisionId}`,
+          kv: env.KV_LICENSES,
+        });
+      }
+
+      if (undoRes.restoredKeys.includes("vertical_quota_weights")) {
+        const vw = undoRes.config.vertical_quota_weights;
+        await getOrInitAutonomyState(env.DB_EU, env, effectiveNowIso);
+        await env.DB_EU.prepare(
+          `UPDATE gtm_autonomy_state
+           SET weight_ebike = ?, weight_balcony_storage = ?, weight_portable_power = ?, updated_at = ?
+           WHERE singleton_id = 1`
+        )
+          .bind(vw.EBIKE, vw.BALCONY_STORAGE, vw.PORTABLE_POWER, effectiveNowIso)
+          .run()
+          .catch(() => null);
+      }
+
+      await env.DB_EU.prepare(
+        `INSERT OR REPLACE INTO gtm_coo_decisions (
+          decision_id, cadence, action_status, bottleneck_stage, red_team_finding,
+          coo_rationale, applied_diff_json, next_optional_plan_cmd,
+          views_at_commit, micro_conv_rate_at_commit, created_at
+        ) VALUES (?, ?, 'AUTO_REVERTED_REGRESSION', ?, ?, ?, ?, NULL, ?, ?, ?)`
+      )
+        .bind(
+          decisionId,
+          cadence,
+          bottleneckStage,
+          redTeamFinding,
+          cooRationale,
+          JSON.stringify({
+            reverted_decision_id: revertedDecisionId,
+            restored: undoRes.restoredDiff,
+          }),
+          viewsAtCommit,
+          microConvRateAtCommit,
+          effectiveNowIso
+        )
+        .run();
+
+      return jsonNoCookie(
+        {
+          ok: true,
+          action: "commit_coo_decision",
+          committed: false,
+          reverted: undoRes.restored,
+          status: "AUTO_REVERTED_REGRESSION",
+          decision_id: decisionId,
+          restored_keys: undoRes.restoredKeys,
+          applied_diff: undoRes.restoredDiff,
+          config: undoRes.config,
+        },
+        200
+      );
+    }
+
+    // 2. Hold / Cooldown / Founder Lock audit record path (zero config overwrite)
+    if (
+      requestedStatus === "HOLD_SAMPLE_OR_COOLDOWN" ||
+      requestedStatus === "HOLD_FOUNDER_LOCKED"
+    ) {
+      const currentConfig = await getGtmOpsConfigSnapshot(env.DB_EU, effectiveNowIso);
+      await env.KV_LICENSES.put(GTM_OPS_CONFIG_KV_KEY, JSON.stringify(currentConfig));
+
+      await env.DB_EU.prepare(
+        `INSERT OR REPLACE INTO gtm_coo_decisions (
+          decision_id, cadence, action_status, bottleneck_stage, red_team_finding,
+          coo_rationale, applied_diff_json, next_optional_plan_cmd,
+          views_at_commit, micro_conv_rate_at_commit, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)`
+      )
+        .bind(
+          decisionId,
+          cadence,
+          requestedStatus,
+          bottleneckStage,
+          redTeamFinding,
+          cooRationale,
+          nextOptionalPlanCmd,
+          viewsAtCommit,
+          microConvRateAtCommit,
+          effectiveNowIso
+        )
+        .run();
+
+      return jsonNoCookie(
+        {
+          ok: true,
+          action: "commit_coo_decision",
+          committed: false,
+          status: requestedStatus,
+          decision_id: decisionId,
+          applied_diff: {},
+          config: currentConfig,
+        },
+        200
+      );
+    }
+
+    // 3. AUTO_COMMITTED bounded mutation path: check immutable boundaries & schema first
+    const currentConfig = await getGtmOpsConfigSnapshot(env.DB_EU, effectiveNowIso);
+    const preValidation = validateAutonomousMutationProposal(rawMutation, {
+      currentConfig,
+      nowIso: effectiveNowIso,
+    });
+
+    if (
+      !preValidation.ok &&
+      preValidation.status !== "HOLD_FOUNDER_LOCKED"
+    ) {
+      return jsonNoCookie(
+        {
+          ok: false,
+          error: preValidation.reason,
+          code: preValidation.code,
+          status: preValidation.status,
+        },
+        422
+      );
+    }
+
+    const baselineMetrics =
+      obj.baseline_metrics &&
+      typeof obj.baseline_metrics === "object" &&
+      !Array.isArray(obj.baseline_metrics)
+        ? (obj.baseline_metrics as Record<string, unknown>)
+        : obj.baselineMetrics &&
+            typeof obj.baselineMetrics === "object" &&
+            !Array.isArray(obj.baselineMetrics)
+          ? (obj.baselineMetrics as Record<string, unknown>)
+          : undefined;
+
+    const commitRes = await commitBoundedOpsMutation(env.DB_EU, {
+      cadence,
+      mutation: preValidation.ok ? preValidation.mutation : {},
+      bottleneckStage,
+      redTeamFinding,
+      cooRationale,
+      nextOptionalPlanCmd,
+      viewsAtCommit,
+      microConvRateAtCommit,
+      baselineMetrics,
+      decisionId,
+      nowIso: effectiveNowIso,
+      kv: env.KV_LICENSES,
+    });
+
+    if (
+      commitRes.committed &&
+      "vertical_quota_weights" in commitRes.appliedDiff
+    ) {
+      const vw = commitRes.config.vertical_quota_weights;
+      await getOrInitAutonomyState(env.DB_EU, env, effectiveNowIso);
+      await env.DB_EU.prepare(
+        `UPDATE gtm_autonomy_state
+         SET weight_ebike = ?, weight_balcony_storage = ?, weight_portable_power = ?, updated_at = ?
+         WHERE singleton_id = 1`
+      )
+        .bind(vw.EBIKE, vw.BALCONY_STORAGE, vw.PORTABLE_POWER, effectiveNowIso)
+        .run()
+        .catch(() => null);
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "commit_coo_decision",
+        committed: commitRes.committed,
+        status: commitRes.status,
+        decision_id: commitRes.decisionId,
+        applied_diff: commitRes.appliedDiff,
+        config: commitRes.config,
+        ...(commitRes.reason ? { reason: commitRes.reason } : {}),
+      },
+      200
+    );
+  }
+
+  if (action === "undo_coo_decision") {
+    const decisionId =
+      typeof (obj.decision_id ?? obj.decisionId) === "string" &&
+      String(obj.decision_id ?? obj.decisionId).trim()
+        ? String(obj.decision_id ?? obj.decisionId).trim()
+        : null;
+
+    const undoRes = await undoCooConfigMutation(env.DB_EU, {
+      decisionId,
+      nowIso,
+      actor: "api_coo_undo",
+      kv: env.KV_LICENSES,
+    });
+
+    if (undoRes.restoredKeys.includes("vertical_quota_weights")) {
+      const vw = undoRes.config.vertical_quota_weights;
+      await getOrInitAutonomyState(env.DB_EU, env, nowIso);
+      await env.DB_EU.prepare(
+        `UPDATE gtm_autonomy_state
+         SET weight_ebike = ?, weight_balcony_storage = ?, weight_portable_power = ?, updated_at = ?
+         WHERE singleton_id = 1`
+      )
+        .bind(vw.EBIKE, vw.BALCONY_STORAGE, vw.PORTABLE_POWER, nowIso)
+        .run()
+        .catch(() => null);
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "undo_coo_decision",
+        restored: undoRes.restored,
+        restored_keys: undoRes.restoredKeys,
+        restored_diff: undoRes.restoredDiff,
+        config: undoRes.config,
       },
       200
     );

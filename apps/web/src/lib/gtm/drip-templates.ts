@@ -1,5 +1,20 @@
-import { hmacSha256Hex } from "@/lib/dpp/runtime";
+import {
+  type D1DatabaseLike,
+  type KVNamespaceLike,
+  hmacSha256Hex,
+} from "@/lib/dpp/runtime";
 import { checkGtmNegativeIcp } from "@/lib/gtm/human-intent-guard";
+import {
+  type ActiveHookWeights,
+  COO_HOOK_KEYS,
+  type CooHookKey,
+  DEFAULT_GTM_OPS_CONFIG,
+  GTM_OPS_CONFIG_KV_KEY,
+  type GtmOpsConfigValues,
+  getGtmOpsConfigSnapshot,
+  selectWeightedHookDeterministic,
+} from "@/lib/gtm/ops-mutation-bounds";
+import { enforceSeasonalHookWeightCaps } from "@/lib/gtm/seasonality-clock";
 import {
   DEFAULT_SITE_ORIGIN,
   getSiteOrigin,
@@ -70,6 +85,8 @@ export interface DripSecretEnvLike {
   RESEND_WEBHOOK_SECRET?: string;
   GTM_ADMIN_TOKEN?: string;
   DPP_MAGIC_LINK_SECRET?: string;
+  DB_EU?: D1DatabaseLike;
+  KV_LICENSES?: KVNamespaceLike;
 }
 
 export interface BuildDripEmailTemplateInput {
@@ -83,6 +100,10 @@ export interface BuildDripEmailTemplateInput {
   wcagCriticalCount?: number | null;
   baseOrigin?: string;
   unsubscribeSecret?: string;
+  hookAngle?: CooHookKey | null;
+  hookWeights?: ActiveHookWeights | null;
+  useLiveOpsConfig?: boolean;
+  nowIso?: string;
   env?: DripSecretEnvLike | null;
 }
 
@@ -97,6 +118,61 @@ export interface BuiltDripEmailTemplate {
   singleLinkUrl: string;
   unsubscribeUrl: string;
   headers: DripRfc8058Headers;
+  hookAngle?: CooHookKey;
+}
+
+/**
+ * Reads live `gtm_ops_config` (`active_hook_weights`, `vertical_quota_weights`,
+ * `cta_79_microcopy_id`, `warm_nudge_delay_mins`, `seasonal_phase_mode`) from KV cache
+ * or `DB_EU.gtm_ops_config`, falling back gracefully to `DEFAULT_GTM_OPS_CONFIG`.
+ */
+export async function resolveLiveGtmOpsConfigForDrip(
+  env?: DripSecretEnvLike | null,
+  nowIso?: string
+): Promise<GtmOpsConfigValues> {
+  if (env?.KV_LICENSES) {
+    try {
+      const cached = await env.KV_LICENSES.get(GTM_OPS_CONFIG_KV_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as Partial<GtmOpsConfigValues>;
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          parsed.active_hook_weights &&
+          typeof parsed.warm_nudge_delay_mins === "number"
+        ) {
+          return {
+            active_hook_weights: parsed.active_hook_weights,
+            vertical_quota_weights:
+              parsed.vertical_quota_weights ?? DEFAULT_GTM_OPS_CONFIG.vertical_quota_weights,
+            cta_79_microcopy_id:
+              parsed.cta_79_microcopy_id ?? DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id,
+            warm_nudge_delay_mins: parsed.warm_nudge_delay_mins,
+            seasonal_phase_mode:
+              parsed.seasonal_phase_mode ?? DEFAULT_GTM_OPS_CONFIG.seasonal_phase_mode,
+          };
+        }
+      }
+    } catch {
+      // fall through to D1
+    }
+  }
+
+  if (env?.DB_EU) {
+    try {
+      return await getGtmOpsConfigSnapshot(env.DB_EU, nowIso);
+    } catch {
+      // fall through to defaults if gtm_ops_config table is absent in an isolated test DB
+    }
+  }
+
+  return {
+    active_hook_weights: { ...DEFAULT_GTM_OPS_CONFIG.active_hook_weights },
+    vertical_quota_weights: { ...DEFAULT_GTM_OPS_CONFIG.vertical_quota_weights },
+    cta_79_microcopy_id: DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id,
+    warm_nudge_delay_mins: DEFAULT_GTM_OPS_CONFIG.warm_nudge_delay_mins,
+    seasonal_phase_mode: DEFAULT_GTM_OPS_CONFIG.seasonal_phase_mode,
+  };
 }
 
 export function isGtmDripStepType(value: unknown): value is GtmDripStepType {
@@ -163,18 +239,34 @@ export function assertSafeOutreachFromEmail(fromEmail: unknown): ValidatedOutrea
 }
 
 /**
- * Schedules a delayed warm-intent nudge `+95` to `+120` minutes in the future.
+ * Schedules a delayed warm-intent nudge `+95` to `+120` minutes by default,
+ * or centered around `targetDelayMinutes` (`[90..150]` from `gtm_ops_config.warm_nudge_delay_mins`)
+ * when mutated by the Autonomous COO.
  */
 export function computeWarmNudgeScheduledIso(
   nowMs: number = Date.now(),
-  randomFn: () => number = Math.random
+  randomFn: () => number = Math.random,
+  targetDelayMinutes?: number | null
 ): { delayMinutes: number; scheduledForIso: string } {
   const baseMs = Number.isFinite(nowMs) ? nowMs : Date.now();
   const rawRand = typeof randomFn === "function" ? randomFn() : Math.random();
   const clampedRand = Number.isFinite(rawRand)
     ? Math.min(0.999999999, Math.max(0, rawRand))
     : 0;
-  const delayMinutes = 95 + Math.floor(clampedRand * 26);
+
+  let delayMinutes: number;
+  if (
+    typeof targetDelayMinutes === "number" &&
+    Number.isFinite(targetDelayMinutes) &&
+    Math.round(targetDelayMinutes) !== DEFAULT_GTM_OPS_CONFIG.warm_nudge_delay_mins
+  ) {
+    const clampedTarget = Math.min(150, Math.max(90, Math.round(targetDelayMinutes)));
+    const jitter = Math.floor((clampedRand - 0.4) * 16);
+    delayMinutes = Math.min(150, Math.max(90, clampedTarget + jitter));
+  } else {
+    delayMinutes = 95 + Math.floor(clampedRand * 26);
+  }
+
   const scheduledForIso = new Date(baseMs + delayMinutes * MINUTE_MS).toISOString();
 
   return {
@@ -347,32 +439,56 @@ function buildInitialCnyAuditCopy(params: {
   domain: string;
   rawSku: string | null | undefined;
   wcagCriticalCount: number;
+  hookAngle?: CooHookKey;
 }): { subject: string; textBody: string; singleLinkUrl: string } {
-  const { baseOrigin, domain, rawSku } = params;
+  const { baseOrigin, domain, rawSku, hookAngle } = params;
   const wcagCount = Math.max(1, Math.trunc(Number(params.wcagCriticalCount ?? 3)) || 3);
   const encodedDomain = encodeURIComponent(domain);
+  const hookSuffix = hookAngle ? `&h=${encodeURIComponent(hookAngle)}` : "";
 
   const skuLengths = [10, 8, 6, 4];
   for (const skuLen of skuLengths) {
     const sku = compactDripSkuSlug(rawSku, skuLen);
     const singleLinkUrl = `${baseOrigin}/scorecard/eu-audit/${encodedDomain}?domain=${encodedDomain}&sku=${encodeURIComponent(
       sku
-    )}&lock_mode=pre_cny`;
+    )}&lock_mode=pre_cny${hookSuffix}`;
 
-    const candidatePrefixes = [
-      `${sku}检出${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18欧盟电池自有域CMYK K100 QR `,
-      `${sku}:${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR `,
-      `${sku}:${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
-      `${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR `,
-      `${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
-    ];
+    let candidatePrefixes: string[];
+    let subjectTemplate: string;
+    const subjectSku = compactDripSkuSlug(rawSku, 14);
+
+    if (hookAngle === "bfsg_risk") {
+      candidatePrefixes = [
+        `${sku}检出${wcagCount}处德国BFSG无障碍与2/18欧盟电池QR缺陷;$79锁自有域CMYK K100合规页 `,
+        `${sku}:${wcagCount}处德国BFSG与2/18电池QR缺陷;$79锁自有域CMYK K100 `,
+        `${wcagCount}处德国BFSG与2/18电池QR缺陷;$79锁自有域CMYK K100 `,
+        `${wcagCount}处BFSG与2/18电池QR缺陷;$79锁CMYK K100 `,
+      ];
+      subjectTemplate = `[${domain}] ${subjectSku} 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR 合规预检`;
+    } else if (hookAngle === "ecoback_de") {
+      candidatePrefixes = [
+        `${sku}检出${wcagCount}处BFSG缺陷;$79锁2/18欧标CMYK QR并预备EcoBack德国回本计算器导流 `,
+        `${sku}:${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+EcoBack德国计算器列名 `,
+        `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+EcoBack德国计算器列名 `,
+        `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+德国导流 `,
+      ];
+      subjectTemplate = `[${domain}] ${subjectSku} EU Battery DPP ($79 CMYK锁版) & EcoBack DE 德国导流预检`;
+    } else {
+      candidatePrefixes = [
+        `${sku}检出${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18欧盟电池自有域CMYK K100 QR `,
+        `${sku}:${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR `,
+        `${sku}:${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
+        `${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR `,
+        `${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
+      ];
+      subjectTemplate = `[${domain}] ${subjectSku} 2/6春节印厂前 EU Battery QR (${wcagCount}处BFSG缺陷) CMYK K100 锁版`;
+    }
 
     for (const prefix of candidatePrefixes) {
       const candidate = `${prefix}${singleLinkUrl}`;
       if (candidate.length < 180 && Array.from(candidate).length < 180) {
-        const subjectSku = compactDripSkuSlug(rawSku, 14);
         return {
-          subject: `[${domain}] ${subjectSku} 2/6春节印厂前 EU Battery QR (${wcagCount}处BFSG缺陷) CMYK K100 锁版`,
+          subject: subjectTemplate,
           textBody: candidate,
           singleLinkUrl,
         };
@@ -543,14 +659,40 @@ export async function buildDripEmailTemplate(
   let textBody: string;
   let singleLinkUrl: string;
   let maxCharsExclusive: number | null = null;
+  let resolvedHookAngle: CooHookKey | undefined;
 
   if (input.stepType === "INITIAL_CNY_AUDIT") {
     maxCharsExclusive = 180;
+
+    if (
+      typeof input.hookAngle === "string" &&
+      (COO_HOOK_KEYS as readonly string[]).includes(input.hookAngle)
+    ) {
+      resolvedHookAngle = input.hookAngle;
+    } else if (input.hookWeights || input.useLiveOpsConfig) {
+      const baseWeights =
+        input.hookWeights ??
+        (await resolveLiveGtmOpsConfigForDrip(input.env, input.nowIso))
+          .active_hook_weights;
+      const isPinnedLock =
+        baseWeights.cny_print === 100 ||
+        baseWeights.bfsg_risk === 100 ||
+        baseWeights.ecoback_de === 100;
+      const effectiveWeights = isPinnedLock
+        ? baseWeights
+        : enforceSeasonalHookWeightCaps(baseWeights, input.nowIso).weights;
+      resolvedHookAngle = selectWeightedHookDeterministic(
+        effectiveWeights,
+        normalizedDomain
+      );
+    }
+
     const built = buildInitialCnyAuditCopy({
       baseOrigin,
       domain: normalizedDomain,
       rawSku: input.flagshipSku,
       wcagCriticalCount: input.wcagCriticalCount ?? 3,
+      hookAngle: resolvedHookAngle,
     });
     subject = built.subject;
     textBody = built.textBody;
@@ -594,5 +736,6 @@ export async function buildDripEmailTemplate(
     singleLinkUrl,
     unsubscribeUrl,
     headers,
+    ...(resolvedHookAngle ? { hookAngle: resolvedHookAngle } : {}),
   };
 }

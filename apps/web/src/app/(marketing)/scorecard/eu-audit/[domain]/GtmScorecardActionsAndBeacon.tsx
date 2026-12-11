@@ -13,12 +13,42 @@ import {
   QrCode,
 } from "lucide-react";
 import type { GtmIntentEventType } from "@/lib/gtm/human-intent-guard";
+import type { CooHookKey, Cta79MicrocopyId } from "@/lib/gtm/ops-mutation-bounds";
 
 export interface GtmScorecardActionsAndBeaconProps {
   domain: string;
   lock79Href: string;
   modelSku: string;
+  ctaMicrocopyId?: Cta79MicrocopyId;
+  stickyHook?: CooHookKey | null;
 }
+
+const CTA_79_MICROCOPY_VARIANTS: Record<
+  Cta79MicrocopyId,
+  { badge: string; heading: string; leadCopy: string }
+> = {
+  V1_CNY_LOCK_NO_GTIN: {
+    badge: "V1 · Pre-Shipment Print-House Lock (No 14-Digit GTIN Needed Today)",
+    heading:
+      "Karton- & Typenschild-Druck vor CNY-Werksschluss sichern — ohne auf Labor-PDFs zu warten",
+    leadCopy:
+      "im LOCKED_PRE_SHIPMENT-Modus (GTIN optional nachreichbar) inkl. CMYK K100 Vektor-EPS (0 0 0 1 setcmykcolor) & PDF-Druckbogen. Die $79 werden zu 100 % auf Ihr späteres $499 / $1.499 Jahres-Release angerechnet.",
+  },
+  V2_IMPORTER_GDPR_ZERO_COOKIE: {
+    badge: "V2 · German Importer & Dealer GDPR Zero-Cookie Proof (EU-WEUR)",
+    heading:
+      "Deutscher Importeur- & Händler-Nachweis (Zero-Cookie DSGVO + EU-WEUR Datenresidenz) sofort sichern",
+    leadCopy:
+      "inkl. teilbarem EN/DE Importer-Readiness-Sheet (0 Tracking-Cookies auf /01/*, GS1 Modulo-10 Check) sowie CMYK K100 Vektor-EPS (0 0 0 1 setcmykcolor) & PDF-Druckbogen (GTIN optional; $79 zu 100 % anrechenbar).",
+  },
+  V3_ECOBACK_DE_CHANNEL_PERK: {
+    badge: "V3 · EU-DPP QR Lock + getecoback.com German Buyer Showcase Perk",
+    heading:
+      "$79 CMYK K100 QR-Layout sichern & getecoback.com Deutscher Amortisations-Kanal vorbereiten",
+    leadCopy:
+      "unter Ihrer eigenen CNAME-Domain inkl. CMYK K100 Vektor-EPS (0 0 0 1 setcmykcolor) & PDF-Druckbogen (GTIN optional). Die $79 werden zu 100 % auf das Pro-Upgrade ($1.420 netto inkl. getecoback.com Siegel) angerechnet.",
+  },
+};
 
 /**
  * Cookie-free human-intent telemetry beacon & conversion proof bar for `/scorecard/eu-audit/[domain]`:
@@ -34,8 +64,13 @@ export function GtmScorecardActionsAndBeacon({
   domain,
   lock79Href,
   modelSku,
+  ctaMicrocopyId = "V1_CNY_LOCK_NO_GTIN",
+  stickyHook = null,
 }: GtmScorecardActionsAndBeaconProps) {
   const [escapeHatchOpen, setEscapeHatchOpen] = useState(false);
+  const activeVariant =
+    CTA_79_MICROCOPY_VARIANTS[ctaMicrocopyId] ??
+    CTA_79_MICROCOPY_VARIANTS.V1_CNY_LOCK_NO_GTIN;
 
   const pointerMovesRef = useRef(0);
   const maxScrollPctRef = useRef(0);
@@ -148,20 +183,23 @@ export function GtmScorecardActionsAndBeacon({
   };
 
   return (
-    <div className="relative z-10 rounded-2xl border border-emerald-400/40 bg-slate-950/95 p-5 sm:p-6 space-y-5">
+    <div
+      data-cta-microcopy-id={ctaMicrocopyId}
+      data-sticky-hook={stickyHook ?? undefined}
+      className="relative z-10 rounded-2xl border border-emerald-400/40 bg-slate-950/95 p-5 sm:p-6 space-y-5"
+    >
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1.5 max-w-2xl">
+          <span className="inline-block rounded-md bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-mono font-semibold text-emerald-200">
+            {activeVariant.badge}
+          </span>
           <h3 className="text-base sm:text-lg font-bold text-white">
-            Karton- &amp; Typenschild-Druck vor CNY-Werksschluss sichern — ohne auf Labor-PDFs zu warten
+            {activeVariant.heading}
           </h3>
           <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
             Reservieren Sie Ihre unveränderliche GS1 Digital Link Route für{" "}
-            <strong className="text-white">{modelSku}</strong> im{" "}
-            <code>LOCKED_PRE_SHIPMENT</code>-Modus (GTIN optional nachreichbar) inkl.{" "}
-            <strong className="text-white">
-              CMYK K100 Vektor-EPS (<code>0 0 0 1 setcmykcolor</code>) &amp; PDF-Druckbogen
-            </strong>
-            . Die $79 werden zu 100 % auf Ihr späteres $499 / $1.499 Jahres-Release angerechnet.
+            <strong className="text-white">{modelSku}</strong>{" "}
+            <span>{activeVariant.leadCopy}</span>
           </p>
         </div>
 

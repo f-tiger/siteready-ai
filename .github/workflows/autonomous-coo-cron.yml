@@ -1,0 +1,97 @@
+name: Autonomous Adversarial COO Cron (Daily 22:05 Mon-Sat / Sunday 21:00 Strategic UTC+8)
+
+on:
+  schedule:
+    # 22:05 UTC+8 Monday–Saturday (14:05 UTC) — Daily Autonomous COO bounded tuning & regression watchdog
+    - cron: "5 14 * * 1-6"
+    # 21:00 UTC+8 Sunday (13:00 UTC) — Sunday Deep Strategic COO vertical quota rebalance & seasonal pivot
+    - cron: "0 13 * * 0"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Autonomous COO execution cadence (daily | sunday)"
+        required: false
+        type: choice
+        default: "daily"
+        options:
+          - "daily"
+          - "sunday"
+      dry_run:
+        description: "Force deterministic offline dry-run mode (zero remote API or Telegram network calls)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autonomous-coo-cron-${{ github.event.schedule || inputs.mode || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  autonomous-coo-runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Execute Unattended Autonomous COO Cycle
+        env:
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COO_GEMINI_MODEL: ${{ vars.COO_GEMINI_MODEL || 'gemini-2.5-pro' }}
+          COO_MIN_SENDS_GATE: ${{ vars.COO_MIN_SENDS_GATE || '30' }}
+          COO_MIN_VIEWS_GATE: ${{ vars.COO_MIN_VIEWS_GATE || '15' }}
+          COO_COOLDOWN_HOURS: ${{ vars.COO_COOLDOWN_HOURS || '48' }}
+          COO_MIN_EVAL_VIEWS: ${{ vars.COO_MIN_EVAL_VIEWS || '20' }}
+          COO_REGRESSION_DROP_RATIO: ${{ vars.COO_REGRESSION_DROP_RATIO || '0.45' }}
+          COO_WEEKLY_REV_TARGET_USD: ${{ vars.COO_WEEKLY_REV_TARGET_USD || '1500' }}
+        run: |
+          mkdir -p /tmp/autonomous-coo-artifacts
+          MODE="daily"
+          if [ "${EVENT_SCHEDULE}" = "0 13 * * 0" ]; then
+            MODE="sunday"
+          elif [ -n "${INPUT_MODE}" ]; then
+            MODE="${INPUT_MODE}"
+          fi
+
+          DRY_FLAG=""
+          if [ "${INPUT_DRY_RUN}" = "true" ] || [ -z "${GTM_ADMIN_TOKEN}" ]; then
+            echo "[autonomous-coo-cron] GTM_ADMIN_TOKEN unconfigured or dry_run=true -> falling back safely to --dry-run"
+            DRY_FLAG="--dry-run"
+          fi
+
+          node tools/gtm/run-autonomous-coo.mjs \
+            --mode "${MODE}" \
+            ${DRY_FLAG} \
+            --out "/tmp/autonomous-coo-artifacts/coo-${MODE}-decision.json"
+
+      - name: Upload Autonomous COO Decision Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: autonomous-coo-decision-report
+          path: /tmp/autonomous-coo-artifacts/*.json
+          retention-days: 30

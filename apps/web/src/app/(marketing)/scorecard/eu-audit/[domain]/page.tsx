@@ -14,6 +14,15 @@ import {
 import { WCAG_AUTOMATED_DISCLAIMER } from "@siteready/core-audit";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
 import { resolveDppEnv } from "@/lib/dpp/runtime";
+import {
+  COO_HOOK_KEYS,
+  CTA_79_MICROCOPY_IDS,
+  type CooHookKey,
+  type Cta79MicrocopyId,
+  DEFAULT_GTM_OPS_CONFIG,
+  GTM_OPS_CONFIG_KV_KEY,
+  getGtmOpsConfigSnapshot,
+} from "@/lib/gtm/ops-mutation-bounds";
 import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
 import { GtmScorecardActionsAndBeacon } from "./GtmScorecardActionsAndBeacon";
 import {
@@ -115,18 +124,86 @@ function EnterpriseOutOfScopeNotice({
   );
 }
 
-async function loadSyncedGtmLeadRow(domain: string): Promise<SyncedGtmLeadAuditRow | null> {
+const STICKY_HOOK_HERO_COPY: Record<
+  CooHookKey,
+  { pill: string; headline: string; body: string }
+> = {
+  cny_print: {
+    pill: "Pre-CNY Print-House Lock · VO (EU) 2023/1542 Stichtag 18.02.2027",
+    headline:
+      "Karton- & Typenschild-Druckfenster vor CNY-Werksschluss sichern (ohne 14-stellige GTIN heute)",
+    body: "Reservieren Sie Ihre unveränderliche eigene GS1 Digital Link CNAME-Route inkl. DeviceCMYK K100 Vektor-EPS (0 0 0 1 setcmykcolor) vor der Druckabgabe — Labor- & CO2-PDFs können während der Seefracht nachgereicht werden.",
+  },
+  bfsg_risk: {
+    pill: "Akuter Doppel-Befund · Deutsches BFSG (WCAG 2.2 AA) & EU-Batterie-QR",
+    headline:
+      "Abmahn- & Import-Compliance für deutsche D2C-Storefronts & Batterie-Kennzeichnung schließen",
+    body: "Unten sehen Sie die automatisierten BFSG / WCAG 2.2 AA Storefront-Befunde neben den fehlenden VO (EU) 2023/1542 Pflichtfeldern — sichern Sie Ihre Cookie-freie EU-WEUR GS1-Route unter Ihrer eigenen Domain.",
+  },
+  ecoback_de: {
+    pill: "Deutscher Käufer-Kanal · getecoback.com Stromtarif-Rechner & EU-DPP Feed",
+    headline:
+      "Verifiziertes EU-DPP Datenblatt als objektiver Vertrauensanker im deutschen Amortisationsrechner",
+    body: "Reservieren Sie heute Ihr $79 CMYK K100 QR-Layout (100 % anrechenbar) und aktivieren Sie mit dem Pro-Release das Siegel „EU-DPP Datenblatt Verifiziert“ direkt in der deutschen Amortisationsvorschau auf getecoback.com.",
+  },
+};
+
+function resolveStickyHookParam(
+  query: Record<string, string | string[] | undefined> | undefined
+): CooHookKey | null {
+  const raw = query?.h ?? query?.hook;
+  const candidate = (Array.isArray(raw) ? raw[0] : raw)?.trim().toLowerCase();
+  if (candidate && (COO_HOOK_KEYS as readonly string[]).includes(candidate)) {
+    return candidate as CooHookKey;
+  }
+  return null;
+}
+
+async function loadScorecardEdgeContext(domain: string): Promise<{
+  syncedGtmRow: SyncedGtmLeadAuditRow | null;
+  ctaMicrocopyId: Cta79MicrocopyId;
+}> {
+  let syncedGtmRow: SyncedGtmLeadAuditRow | null = null;
+  let ctaMicrocopyId: Cta79MicrocopyId = DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id;
+
   try {
     const env = await resolveDppEnv();
-    const row = await env.DB_EU.prepare(
-      "SELECT domain, brand_name, flagship_sku, sub_vertical, wcag_critical_count, audit_snapshot_json FROM gtm_leads WHERE domain = ?"
-    )
-      .bind(domain)
-      .first<SyncedGtmLeadAuditRow>();
-    return row ?? null;
+    const [leadRow, cachedConfigJson] = await Promise.all([
+      env.DB_EU.prepare(
+        "SELECT domain, brand_name, flagship_sku, sub_vertical, wcag_critical_count, audit_snapshot_json FROM gtm_leads WHERE domain = ?"
+      )
+        .bind(domain)
+        .first<SyncedGtmLeadAuditRow>()
+        .catch(() => null),
+      env.KV_LICENSES.get(GTM_OPS_CONFIG_KV_KEY).catch(() => null),
+    ]);
+
+    syncedGtmRow = leadRow ?? null;
+
+    if (cachedConfigJson) {
+      try {
+        const parsed = JSON.parse(cachedConfigJson) as { cta_79_microcopy_id?: unknown };
+        if (
+          typeof parsed?.cta_79_microcopy_id === "string" &&
+          (CTA_79_MICROCOPY_IDS as readonly string[]).includes(parsed.cta_79_microcopy_id)
+        ) {
+          ctaMicrocopyId = parsed.cta_79_microcopy_id as Cta79MicrocopyId;
+          return { syncedGtmRow, ctaMicrocopyId };
+        }
+      } catch {
+        // fall back to D1 snapshot
+      }
+    }
+
+    const dbConfig = await getGtmOpsConfigSnapshot(env.DB_EU).catch(() => null);
+    if (dbConfig?.cta_79_microcopy_id) {
+      ctaMicrocopyId = dbConfig.cta_79_microcopy_id;
+    }
   } catch {
-    return null;
+    // Graceful fallback when bindings are unavailable
   }
+
+  return { syncedGtmRow, ctaMicrocopyId };
 }
 
 export default async function EuSmbAuditScorecardPage({
@@ -180,10 +257,13 @@ export default async function EuSmbAuditScorecardPage({
     );
   }
 
-  const [syncedGtmRow, resolvedQuery] = await Promise.all([
-    loadSyncedGtmLeadRow(domain),
+  const [edgeCtx, resolvedQuery] = await Promise.all([
+    loadScorecardEdgeContext(domain),
     searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
   ]);
+  const { syncedGtmRow, ctaMicrocopyId } = edgeCtx;
+  const stickyHook = resolveStickyHookParam(resolvedQuery);
+  const stickyHeroCopy = stickyHook ? STICKY_HOOK_HERO_COPY[stickyHook] : null;
 
   const hasSyncedSnapshot = Boolean(
     typeof syncedGtmRow?.audit_snapshot_json === "string" &&
@@ -214,6 +294,9 @@ export default async function EuSmbAuditScorecardPage({
     syncedGtmRow,
     querySkuOverride
   );
+  const effectiveLock79Href = stickyHook
+    ? `${diagnostic.lock79Href}&h=${encodeURIComponent(stickyHook)}`
+    : diagnostic.lock79Href;
 
   const paybackSampleKwh = diagnostic.cut2.detectedCapacityKwh ?? 2.56;
   const annualSavingsSampleEur = Math.round(
@@ -225,15 +308,21 @@ export default async function EuSmbAuditScorecardPage({
       <SiteHeader />
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-10 space-y-10">
-        {/* Hero Header */}
-        <section aria-labelledby="three-cut-title" className="space-y-4">
+        {/* Hero Header (matched dynamically to sticky ?h=<hook> when present) */}
+        <section
+          aria-labelledby="three-cut-title"
+          data-hero-hook={stickyHook ?? "default"}
+          className="space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="inline-flex items-center gap-2 rounded-full bg-indigo-500/15 border border-indigo-400/30 px-3.5 py-1 text-xs font-semibold text-indigo-200">
               <ShieldCheck className="h-4 w-4 text-indigo-300" aria-hidden="true" />
-              3-Cut EU Exporter Readiness Diagnose · SMB &amp; Mid-Market D2C
+              {stickyHeroCopy
+                ? stickyHeroCopy.pill
+                : "3-Cut EU Exporter Readiness Diagnose · SMB & Mid-Market D2C"}
             </div>
             <Link
-              href={diagnostic.lock79Href}
+              href={effectiveLock79Href}
               className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-bold px-4 py-2.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
             >
               <QrCode className="h-4 w-4" aria-hidden="true" />
@@ -244,6 +333,20 @@ export default async function EuSmbAuditScorecardPage({
           <h1 id="three-cut-title" className="text-3xl sm:text-4xl font-bold text-white break-all">
             {diagnostic.domain} — EU-Batteriepass (VO 2023/1542), BFSG &amp; KI-Beschaffungs-Audit
           </h1>
+
+          {stickyHeroCopy && (
+            <div
+              data-sticky-hook-card={stickyHook ?? undefined}
+              className="rounded-2xl border border-emerald-400/35 bg-emerald-950/25 p-4 sm:p-5 space-y-1.5"
+            >
+              <p className="text-sm sm:text-base font-bold text-emerald-200">
+                {stickyHeroCopy.headline}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                {stickyHeroCopy.body}
+              </p>
+            </div>
+          )}
 
           <p className="text-sm text-slate-300 max-w-4xl leading-relaxed">
             Technische 3-Schichten-Diagnose für agile D2C-Marken und OEM-Exporteure in den
@@ -432,8 +535,10 @@ export default async function EuSmbAuditScorecardPage({
           {/* Cookie-Free Human Intent Beacon + 1-Click Sample CMYK K100 + Pre-Filled $79 Checkout + Virtual Card / Invoice Copy */}
           <GtmScorecardActionsAndBeacon
             domain={diagnostic.domain}
-            lock79Href={diagnostic.lock79Href}
+            lock79Href={effectiveLock79Href}
             modelSku={diagnostic.modelSku}
+            ctaMicrocopyId={ctaMicrocopyId}
+            stickyHook={stickyHook}
           />
         </section>
 

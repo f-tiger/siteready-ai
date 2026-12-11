@@ -378,12 +378,103 @@ export function createDryRunSeedStorefrontFetchFn(extraFixtures = []) {
   };
 }
 
-function readCsvDomainsIfExists(csvPath) {
+function readCsvRowsIfExists(csvPath) {
   if (!csvPath) return [];
   const resolved = path.resolve(csvPath);
   if (!fs.existsSync(resolved)) return [];
   const content = fs.readFileSync(resolved, "utf8");
-  return parseTargetsCsv(content).map((row) => row.domain);
+  return parseTargetsCsv(content);
+}
+
+function readCsvDomainsIfExists(csvPath) {
+  return readCsvRowsIfExists(csvPath).map((row) => row.domain);
+}
+
+function mapSegmentToSubVertical(rawSegment, domain = "") {
+  const seg = String(rawSegment || "").toUpperCase();
+  if (seg.includes("EBIKE") || seg.includes("LMT")) return "EBIKE";
+  if (seg.includes("INDUSTRIAL") || seg.includes("OVER_2KWH") || seg.includes("BALCONY")) {
+    return "BALCONY_STORAGE";
+  }
+  if (seg.includes("PORTABLE")) return "PORTABLE_POWER";
+  const dom = String(domain || "").toLowerCase();
+  if (/ebike|pedelec|rad|bike/.test(dom)) return "EBIKE";
+  if (/balkon|speicher|solar|thuisbatterij/.test(dom)) return "BALCONY_STORAGE";
+  return "PORTABLE_POWER";
+}
+
+function normalizeVerticalQuotaWeights(raw) {
+  const clampFloor = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 100;
+    return Math.max(15, Math.min(150, Math.round(n)));
+  };
+  if (!raw || typeof raw !== "object") {
+    return { EBIKE: 100, BALCONY_STORAGE: 100, PORTABLE_POWER: 100 };
+  }
+  return {
+    EBIKE: clampFloor(raw.EBIKE),
+    BALCONY_STORAGE: clampFloor(raw.BALCONY_STORAGE),
+    PORTABLE_POWER: clampFloor(raw.PORTABLE_POWER),
+  };
+}
+
+/**
+ * Interleaves SMB candidate domains using Smooth Weighted Round-Robin according to
+ * `gtm_ops_config.vertical_quota_weights` (`[15..150]`) so morning discovery ratios
+ * automatically track the Autonomous COO's vertical allocation while keeping a >=15 floor.
+ */
+function orderCandidatesByVerticalWeights(entries, weights) {
+  if (
+    weights.EBIKE === weights.BALCONY_STORAGE &&
+    weights.BALCONY_STORAGE === weights.PORTABLE_POWER
+  ) {
+    return entries.map((e) => e.domain);
+  }
+
+  const queues = {
+    EBIKE: [],
+    BALCONY_STORAGE: [],
+    PORTABLE_POWER: [],
+  };
+  const traps = [];
+
+  for (const entry of entries) {
+    if (entry.isTrap) {
+      traps.push(entry.domain);
+      continue;
+    }
+    const sv = queues[entry.subVertical] ? entry.subVertical : "BALCONY_STORAGE";
+    queues[sv].push(entry.domain);
+  }
+
+  const current = { EBIKE: 0, BALCONY_STORAGE: 0, PORTABLE_POWER: 0 };
+  const ordered = [...traps];
+  const verticals = ["BALCONY_STORAGE", "EBIKE", "PORTABLE_POWER"];
+
+  while (
+    queues.EBIKE.length > 0 ||
+    queues.BALCONY_STORAGE.length > 0 ||
+    queues.PORTABLE_POWER.length > 0
+  ) {
+    let bestSv = null;
+    let totalActiveWeight = 0;
+
+    for (const sv of verticals) {
+      if (queues[sv].length === 0) continue;
+      current[sv] += weights[sv];
+      totalActiveWeight += weights[sv];
+      if (bestSv === null || current[sv] > current[bestSv]) {
+        bestSv = sv;
+      }
+    }
+
+    if (!bestSv) break;
+    current[bestSv] -= totalActiveWeight;
+    ordered.push(queues[bestSv].shift());
+  }
+
+  return ordered;
 }
 
 /**
@@ -396,6 +487,7 @@ function readCsvDomainsIfExists(csvPath) {
  *   csvPath?: string;
  *   includeSampleCsv?: boolean;
  *   candidates?: string[];
+ *   verticalQuotaWeights?: { EBIKE?: number; BALCONY_STORAGE?: number; PORTABLE_POWER?: number };
  *   fetchFn?: typeof fetch;
  *   skipPreflight?: boolean;
  *   skippedLogPath?: string | false | null;
@@ -407,6 +499,7 @@ export async function discoverDeSmbSeeds(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const rawLimit = Number(options.limit ?? DEFAULT_DISCOVERY_LIMIT);
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : DEFAULT_DISCOVERY_LIMIT;
+  const verticalQuotaWeights = normalizeVerticalQuotaWeights(options.verticalQuotaWeights);
   const skippedLogPath =
     options.skippedLogPath !== undefined
       ? options.skippedLogPath
@@ -419,24 +512,48 @@ export async function discoverDeSmbSeeds(options = {}) {
   if (Array.isArray(options.candidates) && options.candidates.length > 0) {
     rawPool.push(...options.candidates);
   } else {
+    const taggedEntries = [];
+    const addCsvEntries = (rows) => {
+      for (const r of rows) {
+        const deny = checkEnterpriseDenylistSync(r.domain);
+        taggedEntries.push({
+          domain: r.domain,
+          isTrap: deny.blocked,
+          subVertical: mapSegmentToSubVertical(r.segment, r.domain),
+        });
+      }
+    };
+
     if (options.csvPath) {
-      rawPool.push(...readCsvDomainsIfExists(options.csvPath));
+      addCsvEntries(readCsvRowsIfExists(options.csvPath));
     } else if (!dryRun) {
       // Live discovery mode: use curated real HTTP-200 German/EU SMB storefronts
       // plus enterprise trap domains to deterministically verify <1ms Negative ICP blocking.
-      rawPool.push(...BUILTIN_ENTERPRISE_TRAP_DOMAINS);
-      rawPool.push(...readCsvDomainsIfExists(DEFAULT_LIVE_SEEDS_CSV_PATH));
+      for (const trap of BUILTIN_ENTERPRISE_TRAP_DOMAINS) {
+        taggedEntries.push({ domain: trap, isTrap: true, subVertical: "PORTABLE_POWER" });
+      }
+      addCsvEntries(readCsvRowsIfExists(DEFAULT_LIVE_SEEDS_CSV_PATH));
       if (options.includeSampleCsv === true) {
-        rawPool.push(...readCsvDomainsIfExists(DEFAULT_SAMPLE_CSV_PATH));
+        addCsvEntries(readCsvRowsIfExists(DEFAULT_SAMPLE_CSV_PATH));
       }
     }
     if (dryRun) {
       if (options.includeSampleCsv !== false) {
-        rawPool.push(...readCsvDomainsIfExists(DEFAULT_SAMPLE_CSV_PATH));
+        addCsvEntries(readCsvRowsIfExists(DEFAULT_SAMPLE_CSV_PATH));
       }
-      rawPool.push(...BUILTIN_ENTERPRISE_TRAP_DOMAINS);
-      rawPool.push(...BUILTIN_DRY_RUN_SMB_SEEDS.map((s) => s.domain));
+      for (const trap of BUILTIN_ENTERPRISE_TRAP_DOMAINS) {
+        taggedEntries.push({ domain: trap, isTrap: true, subVertical: "PORTABLE_POWER" });
+      }
+      for (const s of BUILTIN_DRY_RUN_SMB_SEEDS) {
+        taggedEntries.push({
+          domain: s.domain,
+          isTrap: false,
+          subVertical: mapSegmentToSubVertical(s.segment, s.domain),
+        });
+      }
     }
+
+    rawPool.push(...orderCandidatesByVerticalWeights(taggedEntries, verticalQuotaWeights));
   }
 
   const effectiveFetchFn =

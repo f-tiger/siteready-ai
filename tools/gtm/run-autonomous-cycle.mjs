@@ -54,6 +54,12 @@ import {
   isBlockedEuRepDomain,
   isBlockedNonBuyerEmail,
 } from "./harvest-smb-contacts.mjs";
+import {
+  COO_HOOK_KEYS,
+  DEFAULT_GTM_OPS_CONFIG,
+  enforceSeasonalHookWeightCaps,
+  readOpsConfigFromDb,
+} from "./run-autonomous-coo.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.resolve(__dirname, "../../migrations");
@@ -343,10 +349,39 @@ export function buildStaggeredWorkingHoursSchedule({
   return scheduleIsos;
 }
 
+function selectWeightedHookDeterministicForCycle(weights, seedDomain) {
+  const wCny = Math.max(0, Number(weights?.cny_print) || 0);
+  const wBfsg = Math.max(0, Number(weights?.bfsg_risk) || 0);
+  const wEco = Math.max(0, Number(weights?.ecoback_de) || 0);
+  const total = wCny + wBfsg + wEco;
+  if (total <= 0) return "cny_print";
+
+  let hash = 2166136261;
+  const s = String(seedDomain || "");
+  for (let i = 0; i < s.length; i += 1) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const bucket = (hash >>> 0) % total;
+  if (bucket < wCny) return "cny_print";
+  if (bucket < wCny + wBfsg) return "bfsg_risk";
+  return "ecoback_de";
+}
+
 /**
- * Builds a `< 180` character plain-text, single-link `INITIAL_CNY_AUDIT` payload for a `CN_HK` lead.
+ * Builds a `< 180` character plain-text, single-link `INITIAL_CNY_AUDIT` payload for a `CN_HK` lead,
+ * reading live `active_hook_weights` from `gtm_ops_config` and stamping `&h=<hook>` on the audit link.
  */
-export function buildInitialCnyAuditQueueItem(lead, { prodBaseUrl = DEFAULT_PROD_BASE_URL, scheduledFor }) {
+export function buildInitialCnyAuditQueueItem(
+  lead,
+  {
+    prodBaseUrl = DEFAULT_PROD_BASE_URL,
+    scheduledFor,
+    activeHookWeights = null,
+    hookAngle = null,
+    nowIso = undefined,
+  } = {}
+) {
   const domain = String(lead.domain || "")
     .trim()
     .toLowerCase()
@@ -374,21 +409,57 @@ export function buildInitialCnyAuditQueueItem(lead, { prodBaseUrl = DEFAULT_PROD
   const emailDomain = extractDomainFromEmailOrHost(email);
   if (!emailDomain || checkEnterpriseDenylistSync(emailDomain).blocked) return null;
 
-  const wcagCount = Math.max(1, Number(lead.wcag_critical_count ?? 3));
-  let skuSlug = compactSkuSlug(lead.flagship_sku || "DPP-SKU1", 10);
-  let singleUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 10);
-  if (singleUrl.length > 136) {
-    skuSlug = compactSkuSlug(lead.flagship_sku || "SKU1", 4);
-    singleUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 4);
+  let resolvedHook = null;
+  if (hookAngle && COO_HOOK_KEYS.includes(hookAngle)) {
+    resolvedHook = hookAngle;
+  } else if (activeHookWeights && typeof activeHookWeights === "object") {
+    const isPinnedLock =
+      Number(activeHookWeights.cny_print) === 100 ||
+      Number(activeHookWeights.bfsg_risk) === 100 ||
+      Number(activeHookWeights.ecoback_de) === 100;
+    const effectiveWeights = isPinnedLock
+      ? activeHookWeights
+      : enforceSeasonalHookWeightCaps(activeHookWeights, nowIso).weights;
+    resolvedHook = selectWeightedHookDeterministicForCycle(effectiveWeights, domain);
   }
 
-  const candidatePrefixes = [
-    `[${skuSlug}]测出${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧盟电池QR自有域CMYK K100: `,
-    `[${skuSlug}]${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧标QR(CMYK): `,
-    `${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧标QR(CMYK): `,
-    `2/6春节印厂前$79锁2/18欧标QR(${wcagCount}处缺陷): `,
-    `2/6锁2/18欧标QR($79CMYK): `,
-  ];
+  const hookSuffix = resolvedHook ? `&h=${encodeURIComponent(resolvedHook)}` : "";
+  const wcagCount = Math.max(1, Number(lead.wcag_critical_count ?? 3));
+  let skuSlug = compactSkuSlug(lead.flagship_sku || "DPP-SKU1", 10);
+  let singleUrl = `${buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 10)}${hookSuffix}`;
+  if (singleUrl.length > 136) {
+    skuSlug = compactSkuSlug(lead.flagship_sku || "SKU1", 4);
+    singleUrl = `${buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 4)}${hookSuffix}`;
+  }
+
+  let candidatePrefixes;
+  let subject;
+  if (resolvedHook === "bfsg_risk") {
+    candidatePrefixes = [
+      `[${skuSlug}]检出${wcagCount}处德国BFSG与2/18欧盟电池QR缺陷；$79锁自有域CMYK K100: `,
+      `[${skuSlug}]${wcagCount}处德国BFSG与2/18电池QR缺陷；$79锁自有域CMYK: `,
+      `${wcagCount}处德国BFSG与2/18电池QR缺陷；$79锁CMYK K100: `,
+      `德国BFSG(${wcagCount}处缺陷)&2/18欧标QR($79锁版): `,
+    ];
+    subject = `[${domain}] 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR (${skuSlug}) 合规预检`;
+  } else if (resolvedHook === "ecoback_de") {
+    candidatePrefixes = [
+      `[${skuSlug}]测出${wcagCount}处BFSG缺陷；$79锁2/18欧标CMYK QR并预备EcoBack德国计算器导流: `,
+      `[${skuSlug}]${wcagCount}处BFSG缺陷；$79锁2/18欧标QR+EcoBack德国导流: `,
+      `${wcagCount}处BFSG缺陷；$79锁2/18欧标QR+EcoBack德国导流: `,
+      `2/18欧标QR($79锁版)+EcoBack德国导流: `,
+    ];
+    subject = `[${domain}] EU Battery DPP (${skuSlug}) $79 CMYK锁版 & EcoBack DE 德国导流预检`;
+  } else {
+    candidatePrefixes = [
+      `[${skuSlug}]测出${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧盟电池QR自有域CMYK K100: `,
+      `[${skuSlug}]${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧标QR(CMYK): `,
+      `${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧标QR(CMYK): `,
+      `2/6春节印厂前$79锁2/18欧标QR(${wcagCount}处缺陷): `,
+      `2/6锁2/18欧标QR($79CMYK): `,
+    ];
+    subject = `[${domain}] 2/6春节印厂前 EU Battery QR (${skuSlug}) & ${wcagCount}处BFSG预检`;
+  }
 
   let textBody = "";
   for (const prefix of candidatePrefixes) {
@@ -408,8 +479,6 @@ export function buildInitialCnyAuditQueueItem(lead, { prodBaseUrl = DEFAULT_PROD
     throw new Error(`INITIAL_CNY_AUDIT single-link invariant failed for "${domain}".`);
   }
 
-  const subject = `[${domain}] 2/6春节印厂前 EU Battery QR (${skuSlug}) & ${wcagCount}处BFSG预检`;
-
   return {
     queue_id: `q_init_${crypto.randomUUID()}`,
     domain,
@@ -418,6 +487,7 @@ export function buildInitialCnyAuditQueueItem(lead, { prodBaseUrl = DEFAULT_PROD
     subject,
     text_body: textBody,
     scheduled_for: scheduledFor,
+    ...(resolvedHook ? { hook_angle: resolvedHook } : {}),
   };
 }
 
@@ -1179,6 +1249,56 @@ export async function runAutonomousCycle(options = {}) {
 
   const randomFn = typeof options.randomFn === "function" ? options.randomFn : Math.random;
 
+  let liveOpsConfig = {
+    active_hook_weights: { ...DEFAULT_GTM_OPS_CONFIG.active_hook_weights },
+    vertical_quota_weights: { ...DEFAULT_GTM_OPS_CONFIG.vertical_quota_weights },
+    cta_79_microcopy_id: DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id,
+    warm_nudge_delay_mins: DEFAULT_GTM_OPS_CONFIG.warm_nudge_delay_mins,
+    seasonal_phase_mode: DEFAULT_GTM_OPS_CONFIG.seasonal_phase_mode,
+    manual_lock_until: null,
+  };
+
+  if (options.opsConfig && typeof options.opsConfig === "object") {
+    liveOpsConfig = {
+      ...liveOpsConfig,
+      ...options.opsConfig,
+    };
+  } else if (db) {
+    try {
+      liveOpsConfig = await readOpsConfigFromDb(db, nowIso);
+    } catch {
+      // Fallback to default config if gtm_ops_config table is absent in isolated test DB
+    }
+  } else if (!dryRun && gtmAdminToken) {
+    try {
+      const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+      const cfgRes = await telemetryFetch(
+        `${prodBaseUrl}/api/internal/gtm-telemetry?window=7d`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${gtmAdminToken}`,
+            Accept: "application/json",
+            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutonomousCycle/1.0",
+          },
+          signal: AbortSignal.timeout(8_000),
+        }
+      );
+      if (cfgRes.ok) {
+        const cfgJson = await cfgRes.json();
+        const remoteCfg = cfgJson?.gtm_ops_config || cfgJson?.ops_config;
+        if (remoteCfg && typeof remoteCfg === "object") {
+          liveOpsConfig = {
+            ...liveOpsConfig,
+            ...remoteCfg,
+          };
+        }
+      }
+    } catch {
+      // Non-fatal: continue with safe defaults
+    }
+  }
+
   const cycleReport = {
     ok: true,
     slot: requestedSlot,
@@ -1187,6 +1307,13 @@ export async function runAutonomousCycle(options = {}) {
     senderEmail: validatedSender.email,
     senderDomain: validatedSender.senderDomain,
     prodBaseUrl,
+    opsConfig: {
+      active_hook_weights: liveOpsConfig.active_hook_weights,
+      vertical_quota_weights: liveOpsConfig.vertical_quota_weights,
+      cta_79_microcopy_id: liveOpsConfig.cta_79_microcopy_id,
+      warm_nudge_delay_mins: liveOpsConfig.warm_nudge_delay_mins,
+      seasonal_phase_mode: liveOpsConfig.seasonal_phase_mode,
+    },
     discovery: null,
     dispatch: null,
     governance: null,
@@ -1218,6 +1345,7 @@ export async function runAutonomousCycle(options = {}) {
         dryRun,
         csvPath: options.csvPath,
         candidates: options.candidates,
+        verticalQuotaWeights: liveOpsConfig.vertical_quota_weights,
         fetchFn: storefrontFetchFn,
         skippedLogPath,
       });
@@ -1379,6 +1507,8 @@ export async function runAutonomousCycle(options = {}) {
       const draftItem = buildInitialCnyAuditQueueItem(lead, {
         prodBaseUrl,
         scheduledFor: nowIso,
+        activeHookWeights: liveOpsConfig.active_hook_weights,
+        nowIso,
       });
       if (draftItem) {
         preliminaryJobs.push(draftItem);

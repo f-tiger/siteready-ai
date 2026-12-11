@@ -6,9 +6,18 @@ import {
 import {
   type GtmAutonomyStatusSummary,
   getAutonomyStatusSummary,
+  getOrInitAutonomyState,
   sendAutonomyTelegramMessage,
   setAutonomyPauseState,
 } from "@/lib/gtm/autonomy-controller";
+import {
+  COO_HOOK_KEYS,
+  type CooHookKey,
+  applyFounderManualHookLock,
+  clearFounderManualLock,
+  getGtmOpsConfigSnapshot,
+  undoCooConfigMutation,
+} from "@/lib/gtm/ops-mutation-bounds";
 
 function jsonNoCookie(body: unknown, status: number): Response {
   const headers = new Headers({
@@ -38,18 +47,33 @@ interface TelegramUpdatePayload {
       type?: string;
     };
   };
+  callback_query?: {
+    id?: string;
+    from?: {
+      id?: number | string;
+    };
+    message?: {
+      message_id?: number;
+      chat?: {
+        id?: number | string;
+        type?: string;
+      };
+    };
+    data?: string;
+  };
 }
 
 function formatTelegramStatusCard(
   heading: string,
-  summary: GtmAutonomyStatusSummary
+  summary: GtmAutonomyStatusSummary,
+  cooLine?: string | null
 ): string {
   const pausedLine =
     summary.state.system_paused === 1
       ? `State: PAUSED (${summary.state.pause_reason ?? "manual pause"})`
       : "State: ACTIVE (dispatching)";
 
-  return [
+  const lines = [
     heading,
     pausedLine,
     `Warm-up Quota: ${summary.warmup.dailyQuota}/day (Day ${summary.warmup.dayNumber}, cap ${summary.warmup.maxDailyCap})`,
@@ -57,11 +81,23 @@ function formatTelegramStatusCard(
     `Rolling-50: ${summary.state.bounced_rolling_50}/${summary.state.sent_rolling_50} bounced (${summary.bounceRatePct.toFixed(1)}%, breaker ${summary.bounceBreakerPct}%) | Complaints: ${summary.state.complaints_total}`,
     `Queue: QUEUED=${summary.queueCounts.QUEUED} | SENT=${summary.queueCounts.SENT} | FAILED_BOUNCE=${summary.queueCounts.FAILED_BOUNCE} | SKIPPED_PAID=${summary.queueCounts.SKIPPED_ALREADY_PAID} | SKIPPED_UNSUB=${summary.queueCounts.SKIPPED_UNSUB}`,
     `Suppressions: ${summary.suppressionsCount}`,
-  ].join("\n");
+  ];
+  if (cooLine) {
+    lines.push(cooLine);
+  }
+  return lines.join("\n");
 }
 
+export type TelegramOpsCommandName =
+  | "pause"
+  | "resume"
+  | "status"
+  | "undo"
+  | "lock"
+  | "unlock";
+
 export function parseTelegramOpsCommand(rawText: string): {
-  command: "pause" | "resume" | "status" | null;
+  command: TelegramOpsCommandName | null;
   args: string;
 } {
   const trimmed = rawText.trim();
@@ -73,10 +109,68 @@ export function parseTelegramOpsCommand(rawText: string): {
   }
   const cmd = match[1].toLowerCase();
   const args = (match[2] ?? "").trim();
-  if (cmd === "pause" || cmd === "resume" || cmd === "status") {
+  if (
+    cmd === "pause" ||
+    cmd === "resume" ||
+    cmd === "status" ||
+    cmd === "undo" ||
+    cmd === "lock" ||
+    cmd === "unlock"
+  ) {
     return { command: cmd, args };
   }
   return { command: null, args };
+}
+
+async function answerTelegramCallbackQuerySafe(params: {
+  env: DppCloudflareEnv;
+  callbackQueryId?: string;
+  text: string;
+  fetchFn?: typeof fetch;
+}): Promise<void> {
+  const botToken = params.env.TELEGRAM_BOT_TOKEN?.trim();
+  const cbId = params.callbackQueryId?.trim();
+  if (!botToken || !cbId) return;
+
+  const httpFetch = params.fetchFn ?? globalThis.fetch;
+  try {
+    await httpFetch(
+      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/answerCallbackQuery`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          callback_query_id: cbId,
+          text: params.text.slice(0, 190),
+          show_alert: false,
+        }),
+        signal: AbortSignal.timeout(4_000),
+      }
+    );
+  } catch {
+    // Non-fatal UI toast acknowledgement
+  }
+}
+
+async function syncAutonomyVerticalWeightsIfRestored(
+  env: DppCloudflareEnv,
+  restoredKeys: readonly string[],
+  weights: { EBIKE: number; BALCONY_STORAGE: number; PORTABLE_POWER: number },
+  nowIso: string
+): Promise<void> {
+  if (!restoredKeys.includes("vertical_quota_weights")) return;
+  try {
+    await getOrInitAutonomyState(env.DB_EU, env, nowIso);
+    await env.DB_EU.prepare(
+      `UPDATE gtm_autonomy_state
+       SET weight_ebike = ?, weight_balcony_storage = ?, weight_portable_power = ?, updated_at = ?
+       WHERE singleton_id = 1`
+    )
+      .bind(weights.EBIKE, weights.BALCONY_STORAGE, weights.PORTABLE_POWER, nowIso)
+      .run();
+  } catch {
+    // Non-fatal if gtm_autonomy_state is absent
+  }
 }
 
 export interface HandleTelegramOpsOptions {
@@ -126,6 +220,98 @@ export async function handleTelegramOpsPost(
     return jsonNoCookie({ ok: false, error: "Malformed JSON body." }, 400);
   }
 
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  // 1. Handle Inline Button Callback (`coo_undo:<decision_id>`)
+  if (payload.callback_query) {
+    const cb = payload.callback_query;
+    const rawCbChatId = cb.message?.chat?.id ?? cb.from?.id;
+    const cbChatId =
+      rawCbChatId !== undefined && rawCbChatId !== null
+        ? String(rawCbChatId).trim()
+        : "";
+
+    if (!cbChatId || !timingSafeStringEqual(cbChatId, authorizedChatId)) {
+      return jsonNoCookie(
+        { ok: false, error: "Unauthorized Telegram chat ID." },
+        403
+      );
+    }
+
+    const cbData = (cb.data ?? "").trim();
+    if (cbData.startsWith("coo_undo:")) {
+      const targetDecisionId = cbData.slice("coo_undo:".length).trim() || null;
+      let undoRes = await undoCooConfigMutation(env.DB_EU, {
+        decisionId: targetDecisionId,
+        nowIso,
+        actor: "founder_telegram_callback_undo",
+        kv: env.KV_LICENSES,
+      });
+      if (!undoRes.restored && targetDecisionId) {
+        undoRes = await undoCooConfigMutation(env.DB_EU, {
+          nowIso,
+          actor: "founder_telegram_callback_undo",
+          kv: env.KV_LICENSES,
+        });
+      }
+
+      await syncAutonomyVerticalWeightsIfRestored(
+        env,
+        undoRes.restoredKeys,
+        undoRes.config.vertical_quota_weights,
+        nowIso
+      );
+
+      const toastText = undoRes.restored
+        ? `已撤销变更 (${undoRes.restoredKeys.join(", ")})`
+        : "当前无可回滚的历史参数";
+      await answerTelegramCallbackQuerySafe({
+        env,
+        callbackQueryId: cb.id,
+        text: toastText,
+        fetchFn: options.fetchFn,
+      });
+
+      const replyText = undoRes.restored
+        ? [
+            `[SiteReady COO] ↩️ 已撤销变更 ${targetDecisionId ?? "(latest)"}`,
+            `恢复字段: ${undoRes.restoredKeys.join(", ")}`,
+            `当前Hooks: CNY=${undoRes.config.active_hook_weights.cny_print} | BFSG=${undoRes.config.active_hook_weights.bfsg_risk} | ECO=${undoRes.config.active_hook_weights.ecoback_de}`,
+            `当前CTA: ${undoRes.config.cta_79_microcopy_id} | Nudge: ${undoRes.config.warm_nudge_delay_mins}m`,
+          ].join("\n")
+        : `[SiteReady COO] 当前没有待回滚的 previous_value_json (${targetDecisionId ?? "none"})。`;
+
+      const reply = await sendAutonomyTelegramMessage({
+        env,
+        chatIdOverride: authorizedChatId,
+        text: replyText,
+        fetchFn: options.fetchFn,
+      });
+
+      return jsonNoCookie(
+        {
+          ok: true,
+          command: "undo",
+          source: "callback_query",
+          decisionId: targetDecisionId,
+          restored: undoRes.restored,
+          restoredKeys: undoRes.restoredKeys,
+          restoredDiff: undoRes.restoredDiff,
+          config: undoRes.config,
+          replySent: reply.sent,
+          replyText,
+        },
+        200
+      );
+    }
+
+    return jsonNoCookie(
+      { ok: true, ignored: true, reason: "unsupported_callback_query" },
+      200
+    );
+  }
+
+  // 2. Handle Text Slash Commands (`/pause`, `/resume`, `/status`, `/undo`, `/lock`, `/unlock`)
   const message = payload.message ?? payload.edited_message;
   if (!message) {
     return jsonNoCookie(
@@ -149,7 +335,6 @@ export async function handleTelegramOpsPost(
     );
   }
 
-  const nowIso = options.nowIso ?? new Date().toISOString();
   const parsed = parseTelegramOpsCommand(message.text ?? "");
 
   if (parsed.command === "pause") {
@@ -227,9 +412,21 @@ export async function handleTelegramOpsPost(
 
   if (parsed.command === "status") {
     const summary = await getAutonomyStatusSummary(env.DB_EU, env, nowIso);
+    let cooLine: string | null = null;
+    try {
+      const cfg = await getGtmOpsConfigSnapshot(env.DB_EU, nowIso);
+      const lockBadge = cfg.is_founder_locked
+        ? `LOCKED until ${cfg.manual_lock_until?.slice(0, 10)}`
+        : "AUTO";
+      cooLine = `COO Config (${lockBadge}): Hooks CNY=${cfg.active_hook_weights.cny_print}/BFSG=${cfg.active_hook_weights.bfsg_risk}/ECO=${cfg.active_hook_weights.ecoback_de} | CTA=${cfg.cta_79_microcopy_id} | Nudge=${cfg.warm_nudge_delay_mins}m`;
+    } catch {
+      // Optional if gtm_ops_config is not migrated in an isolated test DB
+    }
+
     const replyText = formatTelegramStatusCard(
       "[SiteReady GTM Ops] AUTONOMY STATUS",
-      summary
+      summary,
+      cooLine
     );
     const reply = await sendAutonomyTelegramMessage({
       env,
@@ -255,11 +452,167 @@ export async function handleTelegramOpsPost(
     );
   }
 
+  if (parsed.command === "undo") {
+    const targetDecisionId = parsed.args.split(/\s+/)[0]?.trim() || null;
+    let undoRes = await undoCooConfigMutation(env.DB_EU, {
+      decisionId: targetDecisionId,
+      nowIso,
+      actor: "founder_telegram_undo",
+      kv: env.KV_LICENSES,
+    });
+    if (!undoRes.restored && targetDecisionId) {
+      undoRes = await undoCooConfigMutation(env.DB_EU, {
+        nowIso,
+        actor: "founder_telegram_undo",
+        kv: env.KV_LICENSES,
+      });
+    }
+
+    await syncAutonomyVerticalWeightsIfRestored(
+      env,
+      undoRes.restoredKeys,
+      undoRes.config.vertical_quota_weights,
+      nowIso
+    );
+
+    const replyText = undoRes.restored
+      ? [
+          `[SiteReady COO] ↩️ 已恢复上一版参数`,
+          `恢复字段: ${undoRes.restoredKeys.join(", ")}`,
+          `当前Hooks: CNY=${undoRes.config.active_hook_weights.cny_print} | BFSG=${undoRes.config.active_hook_weights.bfsg_risk} | ECO=${undoRes.config.active_hook_weights.ecoback_de}`,
+          `当前CTA: ${undoRes.config.cta_79_microcopy_id} | Nudge: ${undoRes.config.warm_nudge_delay_mins}m`,
+        ].join("\n")
+      : "[SiteReady COO] 当前无可回滚的历史参数 (previous_value_json 为空)。";
+
+    const reply = await sendAutonomyTelegramMessage({
+      env,
+      chatIdOverride: authorizedChatId,
+      text: replyText,
+      fetchFn: options.fetchFn,
+    });
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        command: "undo",
+        source: "slash_command",
+        decisionId: targetDecisionId,
+        restored: undoRes.restored,
+        restoredKeys: undoRes.restoredKeys,
+        restoredDiff: undoRes.restoredDiff,
+        config: undoRes.config,
+        replySent: reply.sent,
+        replyText,
+      },
+      200
+    );
+  }
+
+  if (parsed.command === "lock") {
+    const rawHook = parsed.args.split(/\s+/)[0]?.trim().toLowerCase() ?? "";
+    if (!(COO_HOOK_KEYS as readonly string[]).includes(rawHook)) {
+      const replyText =
+        "[SiteReady COO] 用法错误: 请输入 /lock <cny_print|bfsg_risk|ecoback_de>";
+      const reply = await sendAutonomyTelegramMessage({
+        env,
+        chatIdOverride: authorizedChatId,
+        text: replyText,
+        fetchFn: options.fetchFn,
+      });
+      return jsonNoCookie(
+        {
+          ok: false,
+          command: "lock",
+          error: "Invalid hook. Expected one of: cny_print, bfsg_risk, ecoback_de.",
+          supportedHooks: COO_HOOK_KEYS,
+          replySent: reply.sent,
+          replyText,
+        },
+        400
+      );
+    }
+
+    const lockRes = await applyFounderManualHookLock(env.DB_EU, {
+      hook: rawHook as CooHookKey,
+      lockDays: 7,
+      nowIso,
+      actor: "founder_telegram_lock",
+      kv: env.KV_LICENSES,
+    });
+
+    const replyText = [
+      `[SiteReady COO] 🔒 已锁定 Hook = ${lockRes.hook} (100%权重，7天内禁止AI自动覆盖)`,
+      `锁定截止: ${lockRes.manualLockUntil}`,
+      `解除锁定指令: /unlock`,
+    ].join("\n");
+
+    const reply = await sendAutonomyTelegramMessage({
+      env,
+      chatIdOverride: authorizedChatId,
+      text: replyText,
+      fetchFn: options.fetchFn,
+    });
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        command: "lock",
+        locked: true,
+        hook: lockRes.hook,
+        manualLockUntil: lockRes.manualLockUntil,
+        config: lockRes.config,
+        replySent: reply.sent,
+        replyText,
+      },
+      200
+    );
+  }
+
+  if (parsed.command === "unlock") {
+    const unlockRes = await clearFounderManualLock(env.DB_EU, {
+      nowIso,
+      actor: "founder_telegram_unlock",
+      kv: env.KV_LICENSES,
+    });
+
+    const replyText = [
+      "[SiteReady COO] 🔓 已解除手动锁定，恢复 AI 全自治调优",
+      `当前Hooks: CNY=${unlockRes.config.active_hook_weights.cny_print} | BFSG=${unlockRes.config.active_hook_weights.bfsg_risk} | ECO=${unlockRes.config.active_hook_weights.ecoback_de}`,
+    ].join("\n");
+
+    const reply = await sendAutonomyTelegramMessage({
+      env,
+      chatIdOverride: authorizedChatId,
+      text: replyText,
+      fetchFn: options.fetchFn,
+    });
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        command: "unlock",
+        unlocked: true,
+        manualLockUntil: null,
+        config: unlockRes.config,
+        replySent: reply.sent,
+        replyText,
+      },
+      200
+    );
+  }
+
   return jsonNoCookie(
     {
       ok: true,
       command: "unknown",
-      supportedCommands: ["/pause [reason]", "/resume", "/status"],
+      supportedCommands: [
+        "/pause [reason]",
+        "/resume",
+        "/status",
+        "/undo [decision_id]",
+        "/lock <cny_print|bfsg_risk|ecoback_de>",
+        "/unlock",
+      ],
     },
     200
   );

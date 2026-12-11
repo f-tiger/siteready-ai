@@ -7,6 +7,7 @@ import { enqueueStepIfEligible } from "@/lib/gtm/autonomy-controller";
 import {
   buildDripEmailTemplate,
   computeWarmNudgeScheduledIso,
+  resolveLiveGtmOpsConfigForDrip,
 } from "@/lib/gtm/drip-templates";
 import {
   type GtmIntentEventType,
@@ -348,9 +349,11 @@ export async function handleIntentPingPost(
     if (qualifiesForWarmNudge) {
       try {
         const parsedNowMs = Date.parse(nowIso);
+        const liveOpsConfig = await resolveLiveGtmOpsConfigForDrip(env, nowIso);
         const schedule = computeWarmNudgeScheduledIso(
           Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now(),
-          deps?.randomFn
+          deps?.randomFn,
+          liveOpsConfig.warm_nudge_delay_mins
         );
         const tpl = await buildDripEmailTemplate({
           stepType: "WARM_NUDGE_DELAYED",
