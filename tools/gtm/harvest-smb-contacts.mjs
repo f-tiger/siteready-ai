@@ -2113,54 +2113,53 @@ export async function harvestSmbContacts(options = {}) {
   }
   const syncFetchFn = options.syncFetchFn ?? options.fetchFn ?? globalThis.fetch;
   const SYNC_CHUNK_SIZE = 15;
-  const pendingSyncBuffer = [];
-  let syncChain = Promise.resolve();
 
-  const flushSyncChunk = (chunkToSync) => {
-    if (!sync || dryRun || chunkToSync.length === 0) return;
-    syncResult.attempted = true;
-    syncChain = syncChain.then(async () => {
-      let lastErr = null;
-      for (let attempt = 1; attempt <= 3; attempt += 1) {
-        try {
-          const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${gtmAdminToken}`,
-              "Content-Type": "application/json",
-              "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
-            },
-            body: JSON.stringify({ leads: chunkToSync }),
-            signal: AbortSignal.timeout(30_000),
-          });
-          syncResult.status = res.status;
-          if (res.ok) {
-            syncResult.synced = true;
-            syncResult.skippedReason = null;
-            return;
-          }
-          const errBody = await res.text().catch(() => "");
-          lastErr = new Error(
-            `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
-          );
-          if (res.status < 500 && res.status !== 429) {
-            throw lastErr;
-          }
-        } catch (err) {
-          lastErr = err instanceof Error ? err : new Error(String(err));
-          if (
-            lastErr.message.startsWith("GTM telemetry sync failed with HTTP 4") &&
-            !lastErr.message.includes("HTTP 429")
-          ) {
-            throw lastErr;
-          }
+  const postSyncChunkWithRetry = async (chunkToSync) => {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      try {
+        const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${gtmAdminToken}`,
+            "Content-Type": "application/json",
+            "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
+          },
+          body: JSON.stringify({ leads: chunkToSync }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        syncResult.status = res.status;
+        if (res.ok) {
+          return;
         }
-        if (attempt < 3) {
-          await new Promise((r) => setTimeout(r, 1200 * attempt));
+        const errBody = await res.text().catch(() => "");
+        lastErr = new Error(
+          `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
+        );
+        if (res.status < 500 && res.status !== 429) {
+          throw lastErr;
+        }
+      } catch (err) {
+        const causeDetail =
+          err && typeof err === "object" && "cause" in err && err.cause
+            ? ` (${err.cause.code || err.cause.message || String(err.cause)})`
+            : "";
+        lastErr =
+          err instanceof Error
+            ? new Error(`${err.message}${causeDetail}`)
+            : new Error(`${String(err)}${causeDetail}`);
+        if (
+          lastErr.message.startsWith("GTM telemetry sync failed with HTTP 4") &&
+          !lastErr.message.includes("HTTP 429")
+        ) {
+          throw lastErr;
         }
       }
-      throw lastErr || new Error("GTM telemetry sync exhausted retries");
-    });
+      if (attempt < 4) {
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+      }
+    }
+    throw lastErr || new Error("GTM telemetry sync exhausted retries");
   };
 
   // Sliding-window worker pool (zero batch-barrier head-of-line blocking)
@@ -2207,14 +2206,6 @@ export async function harvestSmbContacts(options = {}) {
         };
       }
       outcomesByIdx[idx] = outcome;
-
-      if (!outcome.skipped && sync && !dryRun) {
-        pendingSyncBuffer.push(outcome.lead);
-        if (pendingSyncBuffer.length >= SYNC_CHUNK_SIZE) {
-          const chunk = pendingSyncBuffer.splice(0, SYNC_CHUNK_SIZE);
-          flushSyncChunk(chunk);
-        }
-      }
     }
   });
 
@@ -2230,10 +2221,15 @@ export async function harvestSmbContacts(options = {}) {
     }
   }
 
-  if (pendingSyncBuffer.length > 0) {
-    flushSyncChunk(pendingSyncBuffer.splice(0, pendingSyncBuffer.length));
+  // Sync in clean 15-lead batches AFTER crawl worker sockets close (zero Undici DNS/TLS contention)
+  if (sync && !dryRun && leads.length > 0) {
+    syncResult.attempted = true;
+    for (let offset = 0; offset < leads.length; offset += SYNC_CHUNK_SIZE) {
+      await postSyncChunkWithRetry(leads.slice(offset, offset + SYNC_CHUNK_SIZE));
+    }
+    syncResult.synced = true;
+    syncResult.skippedReason = null;
   }
-  await syncChain;
 
   const report = {
     mode: "gtm-harvester",
