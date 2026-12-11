@@ -489,9 +489,13 @@ export function formatMorningCroDigestText(report) {
     }
   }
 
+  const autoSendModeLabel =
+    report.dispatchReadiness?.effective_mode === "LIVE_RESEND_ACTIVE"
+      ? "auto-send=ACTIVE · 09:00-18:00 UTC+8 <=10/day"
+      : `auto-send=${report.dispatchReadiness?.effective_mode || "DRY_RUN"}`;
   lines.push(
     "",
-    `Top Live-Verified Outreach Packs Ready for Founder Review (${report.top20OutreachQueue.length}/20, auto-send=OFF):`
+    `Top Live-Verified Outreach Queue Preview (${report.top20OutreachQueue.length}/20, ${autoSendModeLabel}):`
   );
 
   if (report.top20OutreachQueue.length === 0) {

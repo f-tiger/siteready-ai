@@ -797,7 +797,7 @@ function computeEmailCandidateScore(email, targetDomain, sourcePath) {
 }
 
 const THIRD_PARTY_SAAS_LIMITED_NOISE_RE =
-  /\b(?:Shopify\s+International\s+Limited|Shopify\s+Inc\.?|Google\s+Ireland\s+Limited|Meta\s+Platforms\s+Ireland\s+Limited|Facebook\s+Ireland\s+Limited|Stripe\s+Payments\s+Europe,?\s*Limited|TikTok\s+Information\s+Technologies\s+UK\s+Limited|PayPal\s*\(Europe\)|Klarna\s+Bank\s+AB)\b/gi;
+  /\b(?:Shopify\s+International\s+Limited|Shopify\s+Inc\.?|Google\s+Ireland\s+Limited|Meta\s+Platforms\s+Ireland\s+Limited|Facebook\s+Ireland\s+Limited|Stripe\s+Payments\s+Europe,?\s*Limited|Stripe\s+Technology\s+Company\s+Limited|OpenAI\s+Ireland\s+Limited|Microsoft\s+Ireland\s+Operations\s+Limited|TikTok\s+Information\s+Technologies\s+UK\s+Limited|PayPal\s*\(Europe\)|Klarna\s+Bank\s+AB)\b/gi;
 
 function stripHtmlToText(html) {
   return String(html || "")
