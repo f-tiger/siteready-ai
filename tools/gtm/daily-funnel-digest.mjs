@@ -430,6 +430,12 @@ export function formatMorningCroDigestText(report) {
   const lines = [
     `[SiteReady GTM · 07:00 Morning CRO Digest]${report.dryRun ? " (DRY-RUN)" : ""}`,
   ];
+  if (report.dispatchReadiness) {
+    const dr = report.dispatchReadiness;
+    lines.push(
+      `Dispatch Readiness: ${dr.effective_mode} (RESEND_API_KEY=${dr.resend_api_key_ready ? "ACTIVE" : "DRY_RUN_UNSET"} | GTM_LIVE_DISPATCH_ENABLED=${dr.live_dispatch_flag_active ? "ACTIVE" : "OFF"} | paused=${dr.system_paused ? "YES" : "NO"})`
+    );
+  }
   if (report.queueSummary) {
     const qs = report.queueSummary;
     lines.push(
@@ -444,6 +450,30 @@ export function formatMorningCroDigestText(report) {
     for (const lead of report.unpaidWarmLeads) {
       lines.push(
         `- ${lead.domain} [${lead.sub_vertical}/${lead.entity_region}] status=${lead.outreach_status} events=${lead.intent_event_count} -> ${lead.scorecard_url}`
+      );
+    }
+  }
+
+  if (Array.isArray(report.topDeEuLinkedinLeads) && report.topDeEuLinkedinLeads.length > 0) {
+    lines.push(
+      "",
+      `Top DE_EU High-ACV LinkedIn-Only Leads (UWG § 7 Safe, ${report.topDeEuLinkedinLeads.length}/3):`
+    );
+    for (const item of report.topDeEuLinkedinLeads) {
+      lines.push(
+        `- ${item.domain} [${item.sub_vertical}] wcag_err=${item.wcag_critical_count ?? 0}${item.linkedin_url ? ` -> ${item.linkedin_url}` : ""}`
+      );
+    }
+  }
+
+  if (Array.isArray(report.topCommunityThreads) && report.topCommunityThreads.length > 0) {
+    lines.push(
+      "",
+      `Top Unsurfaced Community Intent Threads (Zero Auto-Post, ${report.topCommunityThreads.length}/3):`
+    );
+    for (const t of report.topCommunityThreads) {
+      lines.push(
+        `- [${t.intent_category} · ${t.intent_score}] ${t.subreddit_or_site}: ${String(t.title).slice(0, 90)} -> ${t.url}`
       );
     }
   }
@@ -527,6 +557,53 @@ async function sendFounderTelegramDigest({ text, botToken, chatId, fetchFn }) {
   }
 }
 
+function buildEffectiveDispatchReadiness(telemetryDispatchReadiness, dryRun) {
+  const cliResendSet = Boolean(
+    typeof process.env.RESEND_API_KEY === "string" &&
+      process.env.RESEND_API_KEY.trim().length > 0
+  );
+  const rawCliFlag =
+    typeof process.env.GTM_LIVE_DISPATCH_ENABLED === "string"
+      ? process.env.GTM_LIVE_DISPATCH_ENABLED.trim().toLowerCase()
+      : "";
+  const cliFlagDisabled =
+    rawCliFlag === "false" || rawCliFlag === "0" || rawCliFlag === "off";
+
+  const tel = telemetryDispatchReadiness && typeof telemetryDispatchReadiness === "object"
+    ? telemetryDispatchReadiness
+    : {};
+
+  const resendReady =
+    cliResendSet ||
+    Boolean(tel.worker_resend_api_key_configured) ||
+    Number(tel.observed_live_resend_deliveries ?? 0) > 0;
+  const flagActive =
+    !cliFlagDisabled && (tel.live_dispatch_flag_active !== false);
+  const systemPaused = Boolean(tel.system_paused);
+
+  let effectiveMode = "DRY_RUN_ONLY";
+  if (dryRun) {
+    effectiveMode = "DRY_RUN_CLI";
+  } else if (systemPaused) {
+    effectiveMode = "PAUSED_CIRCUIT_BREAKER";
+  } else if (!flagActive) {
+    effectiveMode = "DRY_RUN_FORCED_BY_FLAG";
+  } else if (resendReady) {
+    effectiveMode = "LIVE_RESEND_ACTIVE";
+  }
+
+  return {
+    resend_api_key_ready: resendReady,
+    cli_resend_api_key_configured: cliResendSet,
+    worker_resend_api_key_configured: Boolean(tel.worker_resend_api_key_configured),
+    live_dispatch_flag_active: flagActive,
+    system_paused: systemPaused,
+    observed_live_resend_deliveries: Number(tel.observed_live_resend_deliveries ?? 0),
+    observed_dry_run_deliveries: Number(tel.observed_dry_run_deliveries ?? 0),
+    effective_mode: effectiveMode,
+  };
+}
+
 /**
  * Executes either the 07:00 `morning-cro` or 22:00 `evening-ic` GTM governance digest.
  */
@@ -567,6 +644,36 @@ export async function runDailyFunnelDigest(options = {}) {
       : [];
   const cohortEvaluations = evaluateAllCohortsStopLoss(cumulativeRows, thresholds);
   const redLightCount = cohortEvaluations.filter((c) => c.pauseAutoQueue).length;
+
+  const dispatchReadiness = buildEffectiveDispatchReadiness(
+    telemetry.dispatch_readiness,
+    dryRun
+  );
+
+  const topDeEuLinkedinLeads = (Array.isArray(telemetry.top_de_eu_linkedin_leads)
+    ? telemetry.top_de_eu_linkedin_leads
+    : []
+  )
+    .filter((item) => {
+      const dom = String(item?.domain || "").trim().toLowerCase();
+      return Boolean(dom) && !checkEnterpriseDenylistSync(dom).blocked;
+    })
+    .slice(0, 3);
+
+  const topCommunityThreads = (Array.isArray(telemetry.community_radar_top3)
+    ? telemetry.community_radar_top3
+    : []
+  )
+    .filter((t) => {
+      const title = String(t?.title || "");
+      const urlStr = String(t?.url || "");
+      return (
+        Boolean(title) &&
+        !checkEnterpriseDenylistSync(title).blocked &&
+        !checkEnterpriseDenylistSync(urlStr).blocked
+      );
+    })
+    .slice(0, 3);
 
   let top20OutreachQueue = [];
   if (slot === "morning-cro") {
@@ -641,6 +748,9 @@ export async function runDailyFunnelDigest(options = {}) {
     hasRedLight: redLightCount > 0,
     cohortEvaluations,
     queueSummary: telemetry.queue_summary ?? null,
+    dispatchReadiness,
+    topDeEuLinkedinLeads,
+    topCommunityThreads,
     unpaidWarmLeads,
     top20OutreachQueue,
     digestText: "",
@@ -662,6 +772,28 @@ export async function runDailyFunnelDigest(options = {}) {
         process.env.TELEGRAM_CHAT_ID,
       fetchFn: options.telegramFetchFn ?? options.fetchFn,
     });
+
+    if (
+      !dryRun &&
+      slot === "morning-cro" &&
+      report.telegram.sent &&
+      gtmAdminToken &&
+      topCommunityThreads.length > 0
+    ) {
+      const effectiveFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+      await effectiveFetch(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${gtmAdminToken}`,
+          "Content-Type": "application/json",
+          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmGovernance/1.0",
+        },
+        body: JSON.stringify({
+          action: "mark_community_surfaced",
+          thread_ids: topCommunityThreads.map((t) => t.thread_id),
+        }),
+      }).catch(() => null);
+    }
   }
 
   if (options.outPath) {

@@ -112,6 +112,7 @@ export interface DppCloudflareEnv {
   COO_COOLDOWN_HOURS?: string;
   COO_REGRESSION_DROP_RATIO?: string;
   COO_WEEKLY_REV_TARGET_USD?: string;
+  GTM_LIVE_DISPATCH_ENABLED?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }

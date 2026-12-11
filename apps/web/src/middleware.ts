@@ -62,6 +62,35 @@ export async function middleware(req: NextRequest): Promise<Response> {
     });
   }
 
+  // Attach `X-Robots-Tag: noindex` HTTP header on `/scorecard/eu-audit/[domain]` when opted out
+  if (pathname.startsWith("/scorecard/eu-audit/")) {
+    const rawSeg = pathname.slice("/scorecard/eu-audit/".length).split("/")[0] ?? "";
+    let candidateDomain = "";
+    try {
+      candidateDomain = decodeURIComponent(rawSeg).trim().toLowerCase().replace(/\.+$/, "");
+    } catch {
+      candidateDomain = "";
+    }
+    const nextRes = NextResponse.next();
+    if (candidateDomain) {
+      try {
+        const env = await resolveDppEnv();
+        const optRow = await env.DB_EU.prepare(
+          "SELECT domain FROM gtm_public_optouts WHERE domain = ? LIMIT 1"
+        )
+          .bind(candidateDomain)
+          .first<{ domain: string }>()
+          .catch(() => null);
+        if (optRow?.domain) {
+          nextRes.headers.set("X-Robots-Tag", "noindex");
+        }
+      } catch {
+        // Non-blocking if DB_EU binding is absent
+      }
+    }
+    return nextRes;
+  }
+
   // Leave all existing SiteReady marketing, core API, and fleet-account routes untouched
   if (!isGs1Path) {
     return NextResponse.next();

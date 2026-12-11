@@ -39,7 +39,8 @@ export const DEFAULT_LIVE_SEEDS_CSV_PATH = path.resolve(
   "./de-smb-live-seeds.csv"
 );
 
-export const DEFAULT_DISCOVERY_LIMIT = 25;
+export const DEFAULT_DISCOVERY_LIMIT = 45;
+export const MAX_DISCOVERY_LIMIT = 250;
 
 /**
  * Curated German/EU D2C SMB seed fixtures spanning E-bike (`LMT_EBIKE`),
@@ -498,7 +499,10 @@ export async function discoverDeSmbSeeds(options = {}) {
   const startedAt = performance.now();
   const dryRun = Boolean(options.dryRun);
   const rawLimit = Number(options.limit ?? DEFAULT_DISCOVERY_LIMIT);
-  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : DEFAULT_DISCOVERY_LIMIT;
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(MAX_DISCOVERY_LIMIT, Math.floor(rawLimit))
+      : DEFAULT_DISCOVERY_LIMIT;
   const verticalQuotaWeights = normalizeVerticalQuotaWeights(options.verticalQuotaWeights);
   const skippedLogPath =
     options.skippedLogPath !== undefined
@@ -562,6 +566,7 @@ export async function discoverDeSmbSeeds(options = {}) {
   const seenCandidates = new Set();
   const qualifiedSeeds = [];
   const rejected = [];
+  const syncPassedHosts = [];
 
   for (const rawCandidate of rawPool) {
     const trimmed = String(rawCandidate || "").trim().toLowerCase();
@@ -586,37 +591,57 @@ export async function discoverDeSmbSeeds(options = {}) {
       continue;
     }
     seenCandidates.add(syncCheck.hostname);
+    syncPassedHosts.push(syncCheck.hostname);
+  }
 
-    if (qualifiedSeeds.length >= limit) {
-      continue;
+  // Stage 2: Pre-flight `qualifySmbTarget` check (offline fixture in `--dry-run`, bounded concurrency in live HTTP)
+  const preflightConcurrency =
+    !dryRun && !options.fetchFn && !options.skipPreflight ? 8 : 1;
+
+  for (let offset = 0; offset < syncPassedHosts.length; offset += preflightConcurrency) {
+    if (qualifiedSeeds.length >= limit) break;
+    const remainingNeeded = limit - qualifiedSeeds.length;
+    const batchSize =
+      preflightConcurrency === 1
+        ? 1
+        : Math.min(preflightConcurrency, Math.max(remainingNeeded, Math.min(preflightConcurrency, syncPassedHosts.length - offset)));
+    const batchHosts = syncPassedHosts.slice(offset, offset + batchSize);
+
+    const batchQuals = await Promise.all(
+      batchHosts.map((host) =>
+        qualifySmbTarget(host, {
+          fetchFn: effectiveFetchFn,
+          skipPreflight: Boolean(options.skipPreflight),
+          skippedLogPath,
+          timeoutMs: 5_000,
+        })
+      )
+    );
+
+    for (let idx = 0; idx < batchQuals.length; idx++) {
+      const qual = batchQuals[idx];
+      const fallbackHost = batchHosts[idx];
+      if (!qual.qualified || qual.skipped) {
+        rejected.push({
+          domain: qual.domain || fallbackHost,
+          reason: qual.reason,
+          matchedRule: qual.matchedRule ?? null,
+          detail: qual.detail,
+          stage: "preflight_qualification",
+        });
+        continue;
+      }
+
+      if (qualifiedSeeds.length < limit) {
+        qualifiedSeeds.push({
+          domain: qual.domain,
+          score: qual.score,
+          platform: qual.platform,
+          verticals: qual.verticals,
+          signals: qual.signals,
+        });
+      }
     }
-
-    // Stage 2: Pre-flight `qualifySmbTarget` check (offline fixture in `--dry-run`, live HTTP when `!dryRun`)
-    const qual = await qualifySmbTarget(syncCheck.hostname, {
-      fetchFn: effectiveFetchFn,
-      skipPreflight: Boolean(options.skipPreflight),
-      skippedLogPath,
-      timeoutMs: 5_000,
-    });
-
-    if (!qual.qualified || qual.skipped) {
-      rejected.push({
-        domain: qual.domain || syncCheck.hostname,
-        reason: qual.reason,
-        matchedRule: qual.matchedRule ?? null,
-        detail: qual.detail,
-        stage: "preflight_qualification",
-      });
-      continue;
-    }
-
-    qualifiedSeeds.push({
-      domain: qual.domain,
-      score: qual.score,
-      platform: qual.platform,
-      verticals: qual.verticals,
-      signals: qual.signals,
-    });
   }
 
   const domains = qualifiedSeeds.map((s) => s.domain);

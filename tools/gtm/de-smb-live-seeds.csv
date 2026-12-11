@@ -1,36 +1,96 @@
 domain,segment,country,notes
-ipowerqueen.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK LiFePO4 battery D2C storefront
-timeusbpower.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK LiFePO4 battery D2C storefront
-wattcycle.de,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK 48V/51.2V LiFePO4 storage D2C storefront
-creabest.de,PORTABLE_UNDER_2KWH,DE,Shopify LiFePO4 RV and solar battery D2C storefront
+ipowerqueen.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK Power Queen DE LiFePO4 battery D2C storefront
+timeusbpower.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK Timeusb DE LiFePO4 battery D2C storefront
+wattcycle.de,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK WattCycle DE 48V/51.2V LiFePO4 storage D2C storefront
+dabbsson.de,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK Dabbsson DE home & balcony LiFePO4 storage storefront
+basengreen.com,INDUSTRIAL_OVER_2KWH,EU,WooCommerce CN_HK BasenGreen EU 48V LiFePO4 energy storage storefront
+iscooterglobal.de,LMT_EBIKE,DE,Shopify CN_HK folding & commuter e-bike D2C storefront
+fafreesebike.com,LMT_EBIKE,EU,Shopify CN_HK Fafrees EU cargo & commuter e-bike D2C storefront
+shengmilo-bikes.com,LMT_EBIKE,EU,Shopify CN_HK Shengmilo EU dual-battery e-bike D2C storefront
+creabest.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK Creabest DE LiFePO4 RV and solar battery D2C storefront
 allweipower.de,PORTABLE_UNDER_2KWH,DE,Shopify portable power station D2C storefront
 runhoodpower.de,PORTABLE_UNDER_2KWH,DE,Shopify modular portable power station storefront
 sunstonepower.de,INDUSTRIAL_OVER_2KWH,DE,Shopify 12V/48V LiFePO4 solar storage storefront
 tsun.de,INDUSTRIAL_OVER_2KWH,DE,Shopify Balkonkraftwerk Speicher D2C storefront
-dabbsson.de,INDUSTRIAL_OVER_2KWH,DE,Shopify home & balcony LiFePO4 storage storefront
-basengreen.com,INDUSTRIAL_OVER_2KWH,EU,WooCommerce EU 48V LiFePO4 energy storage storefront
 greencell.global,PORTABLE_UNDER_2KWH,EU,EU e-bike & LiFePO4 battery D2C storefront
-iscooterglobal.de,LMT_EBIKE,DE,Shopify HK/CN folding & commuter e-bike D2C storefront
-de.hitway.eu,LMT_EBIKE,DE,Shopify EU commuter & trekking e-bike D2C storefront
-eleglide.com,LMT_EBIKE,EU,Shopify EU trekking & MTB e-bike D2C storefront
-tenways.com,LMT_EBIKE,EU,Shopify EU urban commuter pedelec D2C storefront
-himiwaybike.de,LMT_EBIKE,DE,Shopify DE long-range e-bike D2C storefront
-fafreesebike.com,LMT_EBIKE,EU,Shopify EU cargo & commuter e-bike D2C storefront
-mokwheel.de,LMT_EBIKE,DE,Shopify DE solar-charging e-bike D2C storefront
-dyucycle.com,LMT_EBIKE,EU,Shopify EU compact folding e-bike D2C storefront
-bezior.com,LMT_EBIKE,EU,Shopify EU folding & MTB e-bike D2C storefront
-gogobest.com,LMT_EBIKE,EU,Shopify EU commuter & fat-tire e-bike D2C storefront
-shengmilo-bikes.com,LMT_EBIKE,EU,Shopify EU dual-battery e-bike D2C storefront
-burchda-official.com,LMT_EBIKE,EU,Shopify EU trekking & mountain e-bike D2C storefront
-heybike.de,LMT_EBIKE,DE,DE folding & city e-bike D2C storefront
-samebike.de,LMT_EBIKE,DE,DE folding & commuter pedelec D2C storefront
-randride.com,LMT_EBIKE,EU,EU e-bike battery & pedelec D2C storefront
-solakon.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonkraftwerk & Speicher GmbH
+eleglide.com,LMT_EBIKE,EU,Shopify CN_HK Eleglide EU trekking & MTB e-bike D2C storefront
+tenways.com,LMT_EBIKE,EU,Shopify CN_HK Tenways EU urban commuter pedelec D2C storefront
+himiwaybike.de,LMT_EBIKE,DE,Shopify CN_HK Himiway DE long-range e-bike D2C storefront
+mokwheel.de,LMT_EBIKE,DE,Shopify CN_HK Mokwheel DE solar-charging e-bike D2C storefront
+dyucycle.com,LMT_EBIKE,EU,Shopify CN_HK DYU EU compact folding e-bike D2C storefront
+bezior.com,LMT_EBIKE,EU,Shopify CN_HK Bezior EU folding & MTB e-bike D2C storefront
+gogobest.com,LMT_EBIKE,EU,Shopify CN_HK Gogobest EU commuter & fat-tire e-bike D2C storefront
+heybike.de,LMT_EBIKE,DE,Shopify CN_HK Heybike DE folding & city e-bike D2C storefront
+samebike.de,LMT_EBIKE,DE,CN_HK Samebike DE folding & commuter pedelec D2C storefront
+randride.com,LMT_EBIKE,EU,CN_HK Randride EU e-bike battery & pedelec D2C storefront
+ridstar.eu,LMT_EBIKE,EU,Shopify CN_HK Ridstar EU fat-tire e-bike D2C storefront
+philodobikes.com,LMT_EBIKE,EU,Shopify CN_HK Philodo AWD & mountain e-bike D2C storefront
+keteles.net,LMT_EBIKE,EU,CN_HK Keteles dual-battery mountain e-bike D2C storefront
+de.eco-worthy.com,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK Eco-Worthy DE 48V LiFePO4 solar storage storefront
+pecron.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Pecron LiFePO4 portable power station D2C storefront
+de.vtoman.com,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK VTOMAN DE LiFePO4 portable power station storefront
+gokwh.com,INDUSTRIAL_OVER_2KWH,EU,WooCommerce CN_HK GoKWh 12V/24V/51.2V LiFePO4 storage battery storefront
+seplos.com,INDUSTRIAL_OVER_2KWH,EU,CN_HK Seplos 48V/51.2V LiFePO4 Mason home energy storage storefront
+docanpower.com,INDUSTRIAL_OVER_2KWH,EU,CN_HK Docan Power 51.2V LiFePO4 EU warehouse solar storage storefront
+easunpower.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK EASUN EU warehouse LiFePO4 solar storage storefront
+humsienk.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Humsienk 12V/24V/48V LiFePO4 storage battery storefront
+dalybms.com,INDUSTRIAL_OVER_2KWH,EU,CN_HK DALY smart LiFePO4 BMS & energy storage systems
+pulumaebike.com,LMT_EBIKE,EU,Shopify CN_HK Puluma EU warehouse dual-battery e-bike storefront
+hitway.eu,LMT_EBIKE,EU,Shopify CN_HK Hitway EU commuter pedelec storefront
+kukirin-escooter.com,LMT_EBIKE,EU,CN_HK KuKirin EU warehouse LMT battery e-scooter storefront
+sunsharetek.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Sunshare Ray Balkonkraftwerk mit Speicher storefront
+litime.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK LiTime LiFePO4 storage battery storefront
+wattcycle.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK WattCycle LiFePO4 storage battery storefront
+eco-worthy.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Eco-Worthy LiFePO4 solar storage storefront
+eu.dabbsson.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Dabbsson EU >2kWh balcony & home LiFePO4 storage
+adoebike.com,LMT_EBIKE,EU,Shopify CN_HK ADO urban commuter & folding e-bike D2C storefront
+freegobikes.com,LMT_EBIKE,EU,Shopify CN_HK Freego electric bike D2C storefront
+jansno.com,LMT_EBIKE,EU,Shopify CN_HK Jansno 48V fat-tire e-bike D2C storefront
+newurtopia.de,LMT_EBIKE,DE,Shopify CN_HK Urtopia DE carbon smart e-bike D2C storefront
+varunebike.com,LMT_EBIKE,EU,Shopify CN_HK Varun commuter & folding e-bike D2C storefront
+onesportebike.com,LMT_EBIKE,EU,Shopify CN_HK Onesport EU commuter e-bike storefront
+burchda.com,LMT_EBIKE,EU,Shopify CN_HK Burchda mountain e-bike storefront
+bougerv.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK BougeRV portable power station & solar storefront
+allpowers.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Allpowers LiFePO4 portable power station storefront
+vtoman.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK VTOMAN LiFePO4 portable power station storefront
+fossibot.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Fossibot 2048Wh-3840Wh LiFePO4 power station storefront
+allweipower.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK ALLWEI portable power station storefront
+tsun-ess.com,INDUSTRIAL_OVER_2KWH,EU,CN_HK TSUN Balkonkraftwerk & DCU Speicher storefront
+touroll.com,LMT_EBIKE,EU,Shopify CN_HK Touroll trekking & city pedelec D2C storefront
+vakole.com,LMT_EBIKE,EU,Shopify CN_HK Vakole folding & 48V 20Ah e-bike D2C storefront
+cycrown.com,LMT_EBIKE,EU,Shopify CN_HK Cycrown commuter & fat-tire e-bike D2C storefront
+euybike.com,LMT_EBIKE,EU,Shopify CN_HK Euybike folding & commuter e-bike D2C storefront
+evercross.eu,LMT_EBIKE,EU,Shopify CN_HK Evercross EU e-bike & LMT mobility storefront
+meelod.com,LMT_EBIKE,EU,Shopify CN_HK Meelod 48V electric bike D2C storefront
+kepworth.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Kepworth LiFePO4 deep-cycle & solar battery storefront
+cloudenergybattery.com,INDUSTRIAL_OVER_2KWH,EU,CN_HK Cloudenergy 48V LiFePO4 solar storage battery storefront
+de.bougerv.com,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK BougeRV DE portable power station & solar storefront
+eu.fossibot.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Fossibot EU 2048Wh-3840Wh LiFePO4 power station storefront
+marstek.de,INDUSTRIAL_OVER_2KWH,DE,CN_HK Marstek DE Jupiter/Venus >2kWh Balkonkraftwerk Speicher storefront
+ovonicshop.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Ovonic lithium battery D2C storefront
+aolithium.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Aolithium 12V/51.2V LiFePO4 storage battery storefront
+souop.com,PORTABLE_UNDER_2KWH,EU,CN_HK SOUOP LiFePO4 portable power station D2C storefront
+enernova.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Enernova portable power station D2C storefront
+litheli.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Litheli portable power station & swap-battery tools
+litheli.de,PORTABLE_UNDER_2KWH,DE,Shopify CN_HK Litheli DE portable power station storefront
+velotricbike.de,LMT_EBIKE,DE,Shopify CN_HK Velotric DE commuter e-bike storefront
+velotricbike.com,LMT_EBIKE,EU,Shopify CN_HK Velotric commuter & utility e-bike D2C storefront
+raevbikes.com,LMT_EBIKE,EU,Shopify CN_HK RAEV vintage commuter e-bike D2C storefront
+gunai.store,LMT_EBIKE,EU,Shopify CN_HK Gunai EU warehouse mountain e-bike storefront
+eu.oukitel.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Oukitel EU BP2000 >2kWh balcony & home LiFePO4 storage
+oscal.hk,PORTABLE_UNDER_2KWH,EU,CN_HK Oscal PowerMax portable LiFePO4 power station
+dabbsson.com,INDUSTRIAL_OVER_2KWH,EU,Shopify CN_HK Dabbsson DBS2300 >2kWh semi-solid LiFePO4 storage
+runhoodpower.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Runhood modular portable power station
+mangopower.de,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK Mango Power DE LiFePO4 home & balcony storage
+isinwheel.de,LMT_EBIKE,DE,Shopify CN_HK isinwheel DE urban e-bike & e-mobility storefront
+kingbullbike.com,LMT_EBIKE,EU,Shopify CN_HK Kingbull cargo & folding e-bike D2C storefront
+teswaybike.com,LMT_EBIKE,EU,Shopify CN_HK Tesway long-range 48V/52V e-bike D2C storefront
+addmotor.com,LMT_EBIKE,EU,CN_HK Addmotor electric trike & fat-tire e-bike storefront
+creabest.com,PORTABLE_UNDER_2KWH,EU,Shopify CN_HK Creabest EU LiFePO4 battery storefront
+de.sunsharetek.com,INDUSTRIAL_OVER_2KWH,DE,Shopify CN_HK Sunshare DE Balkonkraftwerk Speicher storefront
+ausomstore.com,LMT_EBIKE,EU,Shopify CN_HK Ausom LMT e-mobility D2C storefront
+solakon.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Solakon GmbH Balkonkraftwerk & Speicher
 pluginenergy.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE PluginEnergy GmbH Balkonkraftwerk Speicher
-octaenergy.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Octa Energy Balkonkraftwerk Speichersysteme
-drbo-greenenergy.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonkraftwerk & Heimspeicher storefront
-eigenkraft-pv.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonkraftwerk Speicher storefront
-solarfantasie.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonkraftwerk & LiFePO4 Speicher storefront
 pvundso.de,INDUSTRIAL_OVER_2KWH,DE,WooCommerce DE PV & Balkonkraftwerk Speicher storefront
 nitigo.de,PORTABLE_UNDER_2KWH,DE,Shopify DE mobile solar & portable power station storefront
 solarcamp24.de,PORTABLE_UNDER_2KWH,DE,DE camping LiFePO4 & portable power station storefront
@@ -38,18 +98,70 @@ greenakku.de,INDUSTRIAL_OVER_2KWH,DE,DE Balkonkraftwerk & 2kWh+ Speicher storefr
 schwaiger.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Schwaiger GmbH 2kWh LiFePO4 Balkonspeicher
 akkuline.de,PORTABLE_UNDER_2KWH,DE,DE LiFePO4 Powerstation & battery specialist storefront
 verkauf-bochum.de,PORTABLE_UNDER_2KWH,DE,Shopify DE LiFePO4 Powerstation & solar storefront
-wmk-systeme.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE WMK Systeme e.K. Balkonkraftwerk Speicher
 solarbergy.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Solarbergy Balkonkraftwerk Speicher
 kleineskraftwerk.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Kleines Kraftwerk GmbH Balkonspeicher
-priwatt.de,INDUSTRIAL_OVER_2KWH,DE,DE Priwatt GmbH Balkonkraftwerk mit Speicher
-yuma.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Yuma GmbH Balkonkraftwerk Speicher
+kleineskraftwerk.at,INDUSTRIAL_OVER_2KWH,AT,Shopify AT Kleines Kraftwerk Balkonspeicher
 greensolar.de,INDUSTRIAL_OVER_2KWH,DE,WooCommerce DE/AT GreenSolar Balkonkraftwerk Speicher
+greensolar.at,INDUSTRIAL_OVER_2KWH,AT,WooCommerce AT GreenSolar Balkonkraftwerk Speicher
 maxxisun.de,INDUSTRIAL_OVER_2KWH,DE,DE Maxxisun GmbH Maxxicharge Balkonkraftwerk Speicher
 ective.de,PORTABLE_UNDER_2KWH,DE,DE ECTIVE AccuBox LiFePO4 Powerstation & supply battery
-liontron.de,INDUSTRIAL_OVER_2KWH,DE,DE LIONTRON modular LiFePO4 storage battery brand
 supervolt.de,INDUSTRIAL_OVER_2KWH,DE,DE Supervolt LiFePO4 lithium battery brand
-bulltron.de,INDUSTRIAL_OVER_2KWH,DE,DE BullTron LiFePO4 battery manufacturer
 tollebike.de,LMT_EBIKE,DE,DE e-bike & pedelec specialist storefront
 bikerspointshop.de,LMT_EBIKE,DE,DE e-bike & pedelec storefront
 sushi-bikes.com,LMT_EBIKE,DE,Shopify DE Sushi Mobility GmbH urban e-bike brand
 geero.de,LMT_EBIKE,DE,DE/AT Geero lightweight removable-battery e-bike brand
+gensace.de,PORTABLE_UNDER_2KWH,DE,DE Genspow GmbH lithium battery pack EU warehouse storefront
+tepto.de,INDUSTRIAL_OVER_2KWH,DE,DE Tepto GmbH Balkonkraftwerk & >2kWh LiFePO4 Speicher storefront
+solarway.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Solarway Balkonkraftwerk & Speicher storefront
+enercab.at,INDUSTRIAL_OVER_2KWH,AT,AT Enercab LiFePO4 48V Heimspeicher & PV storefront
+volxpower.de,INDUSTRIAL_OVER_2KWH,DE,DE Volxpower Balkonkraftwerk & Speicher storefront
+wattstunde.de,INDUSTRIAL_OVER_2KWH,DE,DE Wattstunde GmbH NOVA LiFePO4 lithium battery & off-grid solar
+solarkontor.de,INDUSTRIAL_OVER_2KWH,DE,DE Solarkontor LiFePO4 Versorgungsbatterie & Powerstation
+offgridtec.com,INDUSTRIAL_OVER_2KWH,DE,DE Offgridtec GmbH LiFePO4 solar battery & Balkonkraftwerk
+tigerexped.de,PORTABLE_UNDER_2KWH,DE,DE tigerexped LiFePO4 camper & expedition battery systems
+fraron.de,INDUSTRIAL_OVER_2KWH,DE,DE Fraron electronic GmbH LiFePO4 storage & charger systems
+autobatterienbilliger.de,INDUSTRIAL_OVER_2KWH,DE,DE Freiburger LiFePO4 Versorgungs- & Solarspeicher storefront
+cs-batteries.de,INDUSTRIAL_OVER_2KWH,DE,DE CS-Batteries GmbH LiFePO4 lithium storage batteries
+akkushop.de,PORTABLE_UNDER_2KWH,DE,DE AkkuShop e-bike replacement battery & LiFePO4 packs
+akku.net,PORTABLE_UNDER_2KWH,DE,DE Giseke GmbH e-bike & industrial lithium battery packs
+enerprof.de,LMT_EBIKE,DE,DE Enerdan GmbH Enerprof 36V/48V Li-Ion e-bike battery assembler
+ebike-solutions.com,LMT_EBIKE,DE,DE Ebike Solutions GmbH Heidelberg pedelec battery & drive systems
+akkuvision.de,LMT_EBIKE,DE,DE Akku Vision GmbH German e-bike replacement battery manufacturer
+amplerbikes.com,LMT_EBIKE,EU,EU Ampler Bikes D2C lightweight commuter pedelec brand
+lemmofuture.com,LMT_EBIKE,DE,Shopify DE/EU LEMMO One smart removable-battery e-bike D2C brand
+veloretti.com,LMT_EBIKE,NL,NL Veloretti Electric urban commuter e-bike D2C storefront
+coboc.biz,LMT_EBIKE,DE,DE Coboc GmbH & Co. KG Heidelberg slim e-bike manufacturer
+muli-cycles.de,LMT_EBIKE,DE,DE muli-cycles GmbH Koeln compact electric cargo bike manufacturer
+chike.de,LMT_EBIKE,DE,DE chike GmbH & Co. KG electric cargo bike manufacturer
+bonvelo.de,LMT_EBIKE,DE,Shopify DE bonvelo Hamburg urban single-speed & commuter e-bike brand
+prophete.de,LMT_EBIKE,DE,DE Prophete e-bike & AEG-battery pedelec D2C storefront
+fischer-fahrrad.de,LMT_EBIKE,DE,DE Fischer Fahrrad trekking & city pedelec D2C storefront
+leoncycle.de,LMT_EBIKE,DE,Shopify DE Leon Cycle NCM e-bike & 48V Dehawk battery storefront
+bzenbikes.com,LMT_EBIKE,EU,WooCommerce EU BZEN superlight city commuter e-bike D2C brand
+crussis.de,LMT_EBIKE,DE,EU Crussis mountain & trekking e-bike D2C storefront
+jurasol24.de,INDUSTRIAL_OVER_2KWH,DE,DE Jurasol24 PV & LiFePO4 Speicher Fachhandel
+machdeinenstrom.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE MachDeinenStrom Balkonkraftwerk Speicher storefront
+litrade.de,INDUSTRIAL_OVER_2KWH,DE,DE Litrade LiFePO4 cells & BMS specialist storefront
+balkonkraftwerk-vertrieb.de,INDUSTRIAL_OVER_2KWH,DE,DE Balkonkraftwerk-Vertrieb LiFePO4 Speicher storefront
+panelretter.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Panelretter Balkonkraftwerk & Speicher storefront
+balkonstrom.com,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonstrom Balkonkraftwerk mit Speicher storefront
+klarsolar.de,INDUSTRIAL_OVER_2KWH,DE,DE Klarsolar GmbH PV & Heimspeicher Systeme
+zolar.de,INDUSTRIAL_OVER_2KWH,DE,DE Zolar GmbH PV & Heimspeicher
+solarscouts.de,INDUSTRIAL_OVER_2KWH,DE,DE Solarscouts Balkonkraftwerk & >2kWh Heimspeicher storefront
+venturama-solar.de,INDUSTRIAL_OVER_2KWH,DE,WooCommerce DE Venturama Solar Balkonkraftwerk & Speicher
+amumot-shop.de,INDUSTRIAL_OVER_2KWH,DE,DE Amumot LiFePO4 Wohnmobil & autarke Solarspeicher
+saftkiste.com,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Saftkiste LiFePO4 expedition & off-grid battery
+sachsenrad.de,LMT_EBIKE,DE,Shopify DE Sachsenrad folding & urban e-bike D2C storefront
+steereon.com,LMT_EBIKE,DE,DE Steereon GmbH Koeln LMT e-scooter & folding e-mobility manufacturer
+egret.com,LMT_EBIKE,DE,DE Walberg Urban Electrics GmbH Hamburg Egret LMT battery mobility
+trittbrettoriginal.de,LMT_EBIKE,DE,Shopify DE Trittbrett LMT removable-battery e-scooter manufacturer
+streetbooster.de,LMT_EBIKE,DE,DE Streetbooster GmbH LMT exchangeable-battery e-mobility brand
+vmax-escooter.de,LMT_EBIKE,DE,Shopify DE/CH VMAX LMT electric mobility D2C storefront
+soflow.com,LMT_EBIKE,EU,EU SoFlow LMT exchangeable-battery e-mobility brand
+epowerfun.de,LMT_EBIKE,DE,WooCommerce DE ePowerFun GmbH LMT battery e-mobility manufacturer
+iohawk-europe.com,LMT_EBIKE,DE,DE IO Hawk Europe LMT high-capacity battery mobility storefront
+solarmodule-gladbeck.de,INDUSTRIAL_OVER_2KWH,DE,WooCommerce DE Solarmodule Gladbeck Balkonkraftwerk & Speicher
+etm-solar.de,INDUSTRIAL_OVER_2KWH,DE,DE Balkonkraftwerk & LiFePO4 Speicher storefront
+balkonkraftwerk-express.de,INDUSTRIAL_OVER_2KWH,DE,Shopify DE Balkonkraftwerk Express mit Speicher storefront
+basba.de,PORTABLE_UNDER_2KWH,DE,DE Basba GmbH LiFePO4 Versorgungs- & Solarspeicher storefront
+belluna.eu,INDUSTRIAL_OVER_2KWH,DE,DE Belluna LiFePO4 camper & off-grid battery systems

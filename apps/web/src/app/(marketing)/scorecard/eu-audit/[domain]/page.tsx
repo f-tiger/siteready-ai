@@ -37,6 +37,22 @@ export const dynamic = "force-dynamic";
 type RouteParams = Promise<{ domain: string }>;
 type RouteSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+async function isDomainPubliclyOptedOut(domain: string): Promise<boolean> {
+  if (!domain) return false;
+  try {
+    const env = await resolveDppEnv();
+    const row = await env.DB_EU.prepare(
+      "SELECT domain FROM gtm_public_optouts WHERE domain = ? LIMIT 1"
+    )
+      .bind(domain)
+      .first<{ domain: string }>()
+      .catch(() => null);
+    return Boolean(row?.domain);
+  } catch {
+    return false;
+  }
+}
+
 export async function generateMetadata({
   params,
 }: {
@@ -54,6 +70,9 @@ export async function generateMetadata({
   }
 
   const domain = normalizeDomainSlug(rawDomain) || "Ungültige Domain";
+  const optedOut = normalizeDomainSlug(rawDomain)
+    ? await isDomainPubliclyOptedOut(domain)
+    : false;
   const canonicalPath = `/scorecard/eu-audit/${encodeURIComponent(domain)}`;
 
   return {
@@ -62,6 +81,7 @@ export async function generateMetadata({
     alternates: {
       canonical: `${getSiteOrigin()}${canonicalPath}`,
     },
+    ...(optedOut ? { robots: { index: false, follow: false } } : {}),
   };
 }
 
@@ -135,10 +155,10 @@ const STICKY_HOOK_HERO_COPY: Record<
     body: "Reservieren Sie Ihre unveränderliche eigene GS1 Digital Link CNAME-Route inkl. DeviceCMYK K100 Vektor-EPS (0 0 0 1 setcmykcolor) vor der Druckabgabe — Labor- & CO2-PDFs können während der Seefracht nachgereicht werden.",
   },
   bfsg_risk: {
-    pill: "Akuter Doppel-Befund · Deutsches BFSG (WCAG 2.2 AA) & EU-Batterie-QR",
+    pill: "Akuter Doppel-Befund · Deutsches BFSG (WCAG 2.2 AA), Overlay-Ersatz & EU-Batterie-QR",
     headline:
-      "Abmahn- & Import-Compliance für deutsche D2C-Storefronts & Batterie-Kennzeichnung schließen",
-    body: "Unten sehen Sie die automatisierten BFSG / WCAG 2.2 AA Storefront-Befunde neben den fehlenden VO (EU) 2023/1542 Pflichtfeldern — sichern Sie Ihre Cookie-freie EU-WEUR GS1-Route unter Ihrer eigenen Domain.",
+      "Ineffektive $490–$1.490/Jahr Overlay-Widgets ablösen & BFSG / EU-Batterie-Compliance nativ schließen",
+    body: "Unten sehen Sie den Safe-Harbor BFSG / WCAG 2.2 AA Storefront-Befund, die Overlay-Widget-Prüfung (accessiBe / UserWay / EqualWeb) sowie fehlende VO (EU) 2023/1542 Pflichtfelder — sichern Sie Ihre Cookie-freie EU-WEUR GS1-Route unter eigener Domain.",
   },
   ecoback_de: {
     pill: "Deutscher Käufer-Kanal · getecoback.com Stromtarif-Rechner & EU-DPP Feed",
@@ -162,23 +182,32 @@ function resolveStickyHookParam(
 async function loadScorecardEdgeContext(domain: string): Promise<{
   syncedGtmRow: SyncedGtmLeadAuditRow | null;
   ctaMicrocopyId: Cta79MicrocopyId;
+  optedOut: boolean;
 }> {
   let syncedGtmRow: SyncedGtmLeadAuditRow | null = null;
   let ctaMicrocopyId: Cta79MicrocopyId = DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id;
+  let optedOut = false;
 
   try {
     const env = await resolveDppEnv();
-    const [leadRow, cachedConfigJson] = await Promise.all([
+    const [leadRow, optoutRow, cachedConfigJson] = await Promise.all([
       env.DB_EU.prepare(
         "SELECT domain, brand_name, flagship_sku, sub_vertical, wcag_critical_count, audit_snapshot_json FROM gtm_leads WHERE domain = ?"
       )
         .bind(domain)
         .first<SyncedGtmLeadAuditRow>()
         .catch(() => null),
+      env.DB_EU.prepare(
+        "SELECT domain FROM gtm_public_optouts WHERE domain = ? LIMIT 1"
+      )
+        .bind(domain)
+        .first<{ domain: string }>()
+        .catch(() => null),
       env.KV_LICENSES.get(GTM_OPS_CONFIG_KV_KEY).catch(() => null),
     ]);
 
     syncedGtmRow = leadRow ?? null;
+    optedOut = Boolean(optoutRow?.domain);
 
     if (cachedConfigJson) {
       try {
@@ -188,7 +217,7 @@ async function loadScorecardEdgeContext(domain: string): Promise<{
           (CTA_79_MICROCOPY_IDS as readonly string[]).includes(parsed.cta_79_microcopy_id)
         ) {
           ctaMicrocopyId = parsed.cta_79_microcopy_id as Cta79MicrocopyId;
-          return { syncedGtmRow, ctaMicrocopyId };
+          return { syncedGtmRow, ctaMicrocopyId, optedOut };
         }
       } catch {
         // fall back to D1 snapshot
@@ -203,7 +232,7 @@ async function loadScorecardEdgeContext(domain: string): Promise<{
     // Graceful fallback when bindings are unavailable
   }
 
-  return { syncedGtmRow, ctaMicrocopyId };
+  return { syncedGtmRow, ctaMicrocopyId, optedOut };
 }
 
 export default async function EuSmbAuditScorecardPage({
@@ -261,7 +290,7 @@ export default async function EuSmbAuditScorecardPage({
     loadScorecardEdgeContext(domain),
     searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
   ]);
-  const { syncedGtmRow, ctaMicrocopyId } = edgeCtx;
+  const { syncedGtmRow, ctaMicrocopyId, optedOut } = edgeCtx;
   const stickyHook = resolveStickyHookParam(resolvedQuery);
   const stickyHeroCopy = stickyHook ? STICKY_HOOK_HERO_COPY[stickyHook] : null;
 
@@ -297,6 +326,9 @@ export default async function EuSmbAuditScorecardPage({
   const effectiveLock79Href = stickyHook
     ? `${diagnostic.lock79Href}&h=${encodeURIComponent(stickyHook)}`
     : diagnostic.lock79Href;
+  const selfServeUnlistHref = `/api/public/scorecard-optout?domain=${encodeURIComponent(
+    diagnostic.domain
+  )}`;
 
   const paybackSampleKwh = diagnostic.cut2.detectedCapacityKwh ?? 2.56;
   const annualSavingsSampleEur = Math.round(
@@ -308,6 +340,20 @@ export default async function EuSmbAuditScorecardPage({
       <SiteHeader />
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-10 space-y-10">
+        {optedOut && (
+          <div
+            role="status"
+            data-scorecard-opted-out="true"
+            className="rounded-xl border border-indigo-400/40 bg-indigo-950/40 p-4 text-xs text-indigo-100 flex items-center justify-between gap-3"
+          >
+            <span>
+              <strong>Unlisted via Self-Serve Domain Opt-Out:</strong> This scorecard is excluded
+              from <code>/sitemap-eu-scorecards.xml</code> and served with{" "}
+              <code>X-Robots-Tag: noindex</code>.
+            </span>
+          </div>
+        )}
+
         {/* Hero Header (matched dynamically to sticky ?h=<hook> when present) */}
         <section
           aria-labelledby="three-cut-title"
@@ -372,9 +418,18 @@ export default async function EuSmbAuditScorecardPage({
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
             <div className="space-y-1">
-              <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                Cut 1 · Barrierefreiheitsstärkungsgesetz (BFSG) &amp; EU EAA
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                  Cut 1 · Barrierefreiheitsstärkungsgesetz (BFSG) &amp; EU EAA
+                </span>
+                <span
+                  data-safe-harbor-badge="true"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200"
+                >
+                  <Lock className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                  Safe-Harbor Public Masking · Raw CSS Selectors Protected
+                </span>
+              </div>
               <h2 id="cut-1-heading" className="text-xl sm:text-2xl font-bold text-white">
                 Storefront, Cookie-Consent-Modal &amp; Checkout Barrierefreiheit (WCAG 2.2 AA)
               </h2>
@@ -389,6 +444,45 @@ export default async function EuSmbAuditScorecardPage({
                 {diagnostic.cut1.errorCount} Fehler
               </span>
             </div>
+          </div>
+
+          {/* Pre-Computed Overlay Bloat Replacement Diagnostic (~$490-$1,490/yr widget overhead) */}
+          <div
+            data-overlay-bloat-card={diagnostic.overlayBloat?.detected ? "detected" : "clean"}
+            className={`rounded-xl border p-4 text-xs sm:text-sm space-y-1.5 ${
+              diagnostic.overlayBloat?.detected
+                ? "border-amber-400/50 bg-amber-950/35 text-amber-100"
+                : stickyHook === "bfsg_risk"
+                  ? "border-indigo-400/40 bg-indigo-950/25 text-slate-200"
+                  : "border-slate-800 bg-slate-950/70 text-slate-300"
+            }`}
+          >
+            {diagnostic.overlayBloat?.detected ? (
+              <>
+                <p className="font-bold text-amber-200 flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>
+                    Ineffektives Drittanbieter-Overlay-Widget erkannt (
+                    {diagnostic.overlayBloat.vendors.join(", ")}) · Geschätzter Overhead:{" "}
+                    {diagnostic.overlayBloat.estimatedAnnualWasteUsd ?? "~$490-$1,490/yr"}
+                  </span>
+                </p>
+                <p className="text-xs text-amber-100/90 leading-relaxed">
+                  JavaScript-Overlay-Widgets (<code>{diagnostic.overlayBloat.scriptMatches.join(", ")}</code>)
+                  beheben weder fehlende native Formular-/Checkout-Semantik unter dem deutschen BFSG
+                  noch die gesetzliche VO (EU) 2023/1542 GS1-Batteriepass-Pflicht — ersetzen Sie
+                  wiederkehrende Widget-Gebühren durch natives WCAG 2.2 AA HTML5 &amp; Cookie-freie
+                  EU-WEUR GS1-Routen.
+                </p>
+              </>
+            ) : (
+              <p className="text-xs leading-relaxed">
+                <strong className="text-white">Overlay-Widget-Check:</strong> Kein kostenpflichtiges
+                Drittanbieter-Overlay (<code>accessiBe</code> / <code>UserWay</code> /{" "}
+                <code>EqualWeb</code>, <code>~$490–$1,490/yr</code>) im Storefront-Snapshot erkannt
+                — native WCAG 2.2 AA DOM- &amp; Handbuch-Semantik bleibt der abmahnsichere BFSG-Pfad.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -444,7 +538,8 @@ export default async function EuSmbAuditScorecardPage({
           {/* Mandatory ~35% Automated Coverage & Non-Legal-Advice Disclaimer (GEMINI.md §6) */}
           <p className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3.5">
             <strong className="text-white">Abdeckungs- &amp; Rechtshinweis (~35 % Regelabdeckung):</strong>{" "}
-            {WCAG_AUTOMATED_DISCLAIMER}
+            {WCAG_AUTOMATED_DISCLAIMER} Auf öffentlichen, nicht beanspruchten Ansichten werden rohe
+            CSS-Selektoren aus Safe-Harbor-Gründen maskiert.
           </p>
         </section>
 
@@ -549,16 +644,16 @@ export default async function EuSmbAuditScorecardPage({
         >
           <div className="space-y-1 border-b border-slate-800 pb-4">
             <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-              Cut 3 · KI-Beschaffung (llmstxt.org v2.1) &amp; Deutsche Amortisations-Sichtbarkeit
+              Cut 3 · KI-Beschaffung (llmstxt.org v2.1), OAI-SearchBot GEO &amp; Deutsche Amortisations-Sichtbarkeit
             </span>
             <h2 id="cut-3-heading" className="text-xl sm:text-2xl font-bold text-white">
-              <code>/llms.txt</code> v2.1 Gap-Analyse &amp; Live-Vorschau auf{" "}
+              <code>/llms.txt</code> v2.1 Gap-Analyse, KI-Shopping-Crawler &amp; Live-Vorschau auf{" "}
               <code>getecoback.com</code>
             </h2>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Left: /llms.txt v2.1 Gap Analysis */}
+            {/* Left: /llms.txt v2.1 & AI Shopping Bot Gap Analysis */}
             <div className="space-y-4">
               <div className="flex items-center justify-between rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-xs">
                 <span className="font-medium text-slate-200 flex items-center gap-2">
@@ -576,6 +671,58 @@ export default async function EuSmbAuditScorecardPage({
                     ? "HTTP 200 OK"
                     : `FEHLT (HTTP ${diagnostic.cut3.llmsTxtHttpStatus ?? "404"})`}
                 </span>
+              </div>
+
+              {/* Pre-computed AI Shopping Crawler & Product Offer/GTIN JSON-LD Readiness Card */}
+              <div
+                data-ai-shopping-bot-status={diagnostic.aiShoppingBotStatus?.status ?? "PARTIAL_GAP"}
+                className="rounded-xl border border-slate-800 bg-slate-950/85 p-3.5 text-xs space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-white">
+                    ChatGPT Shopping (<code>OAI-SearchBot</code>) &amp; <code>PerplexityBot</code> GEO
+                  </span>
+                  <span
+                    className={`font-mono font-bold px-2 py-0.5 rounded ${
+                      diagnostic.aiShoppingBotStatus?.status === "READY"
+                        ? "bg-emerald-500/20 text-emerald-200"
+                        : diagnostic.aiShoppingBotStatus?.status === "BOT_BLOCKED"
+                          ? "bg-rose-500/20 text-rose-200"
+                          : "bg-amber-500/20 text-amber-200"
+                    }`}
+                  >
+                    {diagnostic.aiShoppingBotStatus?.status ?? "PARTIAL_GAP"}
+                  </span>
+                </div>
+                <p className="text-slate-300 leading-relaxed">
+                  {diagnostic.aiShoppingBotStatus?.blockedBots &&
+                  diagnostic.aiShoppingBotStatus.blockedBots.length > 0 ? (
+                    <>
+                      <code>/robots.txt</code> blockiert aktiv:{" "}
+                      <strong className="text-rose-200">
+                        {diagnostic.aiShoppingBotStatus.blockedBots.join(", ")}
+                      </strong>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      Crawler-Zugriff (<code>OAI-SearchBot</code> / <code>PerplexityBot</code>) offen ·{" "}
+                      <code>Product</code> JSON-LD:{" "}
+                      <strong>
+                        {diagnostic.aiShoppingBotStatus?.hasProductJsonLd ? "Ja" : "Fehlt"}
+                      </strong>{" "}
+                      · <code>offers</code>:{" "}
+                      <strong>
+                        {diagnostic.aiShoppingBotStatus?.hasOffersJsonLd ? "Ja" : "Fehlt"}
+                      </strong>{" "}
+                      · <code>gtin14</code>:{" "}
+                      <strong>
+                        {diagnostic.aiShoppingBotStatus?.hasGtinJsonLd ? "Ja" : "Fehlt"}
+                      </strong>
+                      .
+                    </>
+                  )}
+                </p>
               </div>
 
               <ul className="space-y-2 text-xs text-slate-200">
@@ -646,19 +793,29 @@ export default async function EuSmbAuditScorecardPage({
           </div>
         </section>
 
-        {/* Statutory BYOC + Self-Custody Liability Boundary (GEMINI.md §6) */}
+        {/* Statutory BYOC + Self-Custody Liability Boundary (GEMINI.md §6) + Self-Serve Unlist */}
         <section
           aria-label="Haftungs- und Architektur-Abgrenzung"
-          className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-300 leading-relaxed"
+          className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-300 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
-          <strong className="text-white">
-            Technischer Compliance-Compiler &amp; BYOC Self-Custody Grenze:
-          </strong>{" "}
-          SiteReady AI agiert ausschließlich als technischer GS1/WCAG-Compiler und optionaler
-          EU-Edge-Mirror (inkl. Kunden-CNAME <code>BYOC</code> und jederzeit exportierbarem
-          Standalone Cloudflare Worker <code>.zip</code> Escape Hatch) — nicht als gesetzlicher
-          10-Jahres-Wirtschaftsakteur (Economic Operator) gemäß Art. 77 / Art. 38 Verordnung (EU)
-          2023/1542.
+          <p>
+            <strong className="text-white">
+              Technischer Compliance-Compiler &amp; BYOC Self-Custody Grenze:
+            </strong>{" "}
+            SiteReady AI agiert ausschließlich als technischer GS1/WCAG-Compiler und optionaler
+            EU-Edge-Mirror (inkl. Kunden-CNAME <code>BYOC</code> und jederzeit exportierbarem
+            Standalone Cloudflare Worker <code>.zip</code> Escape Hatch) — nicht als gesetzlicher
+            10-Jahres-Wirtschaftsakteur (Economic Operator) gemäß Art. 77 / Art. 38 Verordnung (EU)
+            2023/1542.
+          </p>
+          <a
+            href={selfServeUnlistHref}
+            rel="nofollow"
+            data-self-serve-unlist-link="true"
+            className="shrink-0 text-slate-400 hover:text-slate-200 underline underline-offset-4"
+          >
+            Domain Owner? Self-Serve Unlist
+          </a>
         </section>
       </main>
 

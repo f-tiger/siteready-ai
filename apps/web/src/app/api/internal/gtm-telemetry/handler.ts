@@ -748,8 +748,17 @@ export async function handleGtmTelemetryGet(
     };
   }
 
-  // 4. Live-verified unpaid ready leads + queue summary for founder morning-cro digest
-  const [readyLeadsRes, leadTotalsRow, queueTotalsRow] = await Promise.all([
+  // 4. Live-verified unpaid ready leads + queue summary + Round-6 Community Radar, DE_EU High-ACV LinkedIn & Dispatch Readiness
+  const [
+    readyLeadsRes,
+    leadTotalsRow,
+    queueTotalsRow,
+    communityRadarRes,
+    deEuLinkedinRes,
+    optoutRes,
+    autonomyPausedRow,
+    queueDeliveryModeRow,
+  ] = await Promise.all([
     env.DB_EU.prepare(
       `SELECT
         domain,
@@ -769,6 +778,7 @@ export async function handleGtmTelemetryGet(
         updated_at
       FROM gtm_leads
       WHERE outreach_status NOT IN ('PAID_79', 'PAID_ANNUAL')
+        AND outreach_channel != 'BLOCKED'
         AND audit_live_verified = 1
       ORDER BY
         CASE WHEN entity_region = 'CN_HK' AND contact_email IS NOT NULL THEN 0 ELSE 1 END ASC,
@@ -790,7 +800,150 @@ export async function handleGtmTelemetryGet(
         COALESCE(SUM(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END), 0) AS sent_count
       FROM gtm_send_queue`
     ).first<Record<string, unknown>>(),
+    env.DB_EU.prepare(
+      `SELECT
+        thread_id,
+        source,
+        subreddit_or_site,
+        title,
+        url,
+        intent_category,
+        intent_score,
+        draft_reply_hint,
+        surfaced_in_digest,
+        discovered_at
+      FROM gtm_community_radar
+      WHERE surfaced_in_digest = 0
+      ORDER BY intent_score DESC, discovered_at DESC
+      LIMIT 10`
+    )
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] })),
+    env.DB_EU.prepare(
+      `SELECT
+        domain,
+        brand_name,
+        legal_entity,
+        sub_vertical,
+        linkedin_url,
+        flagship_sku,
+        wcag_critical_count,
+        outreach_status,
+        updated_at
+      FROM gtm_leads
+      WHERE entity_region = 'DE_EU'
+        AND outreach_channel = 'LINKEDIN_ONLY'
+        AND outreach_status NOT IN ('PAID_79', 'PAID_ANNUAL')
+        AND audit_live_verified = 1
+      ORDER BY
+        CASE sub_vertical
+          WHEN 'BALCONY_STORAGE' THEN 0
+          WHEN 'EBIKE' THEN 1
+          ELSE 2
+        END ASC,
+        wcag_critical_count DESC,
+        updated_at DESC
+      LIMIT 10`
+    )
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] })),
+    env.DB_EU.prepare("SELECT domain FROM gtm_public_optouts LIMIT 5000")
+      .all<{ domain: string }>()
+      .catch(() => ({ results: [] })),
+    env.DB_EU.prepare("SELECT system_paused, pause_reason, warmup_started_at FROM gtm_autonomy_state WHERE singleton_id = 1")
+      .first<{ system_paused: number; pause_reason: string | null; warmup_started_at: string | null }>()
+      .catch(() => null),
+    env.DB_EU.prepare(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status = 'SENT' AND (provider_msg_id IS NULL OR provider_msg_id NOT LIKE 'dryrun_msg_%') THEN 1 ELSE 0 END), 0) AS live_provider_sent,
+        COALESCE(SUM(CASE WHEN status = 'SENT' AND provider_msg_id LIKE 'dryrun_msg_%' THEN 1 ELSE 0 END), 0) AS dryrun_provider_sent
+      FROM gtm_send_queue`
+    )
+      .first<{ live_provider_sent: number; dryrun_provider_sent: number }>()
+      .catch(() => null),
   ]);
+
+  const optedOutDomains = new Set<string>(
+    (optoutRes.results ?? [])
+      .map((r) => normalizeDomainSlug(typeof r.domain === "string" ? r.domain : ""))
+      .filter((d): d is string => Boolean(d))
+  );
+
+  const workerResendConfigured = Boolean(
+    typeof env.RESEND_API_KEY === "string" && env.RESEND_API_KEY.trim().length > 0
+  );
+  const rawLiveDispatchFlag =
+    typeof env.GTM_LIVE_DISPATCH_ENABLED === "string"
+      ? env.GTM_LIVE_DISPATCH_ENABLED.trim().toLowerCase()
+      : "";
+  const liveDispatchDisabledByFlag =
+    rawLiveDispatchFlag === "false" || rawLiveDispatchFlag === "0" || rawLiveDispatchFlag === "off";
+  const systemPaused = Number(autonomyPausedRow?.system_paused ?? 0) === 1;
+  const liveProviderSentCount = Number(queueDeliveryModeRow?.live_provider_sent ?? 0);
+  const dryRunProviderSentCount = Number(queueDeliveryModeRow?.dryrun_provider_sent ?? 0);
+
+  const dispatchReadiness = {
+    worker_resend_api_key_configured: workerResendConfigured,
+    gtm_live_dispatch_enabled_env:
+      rawLiveDispatchFlag === "" ? "unset_defaults_active_in_ci" : rawLiveDispatchFlag,
+    live_dispatch_flag_active: !liveDispatchDisabledByFlag,
+    system_paused: systemPaused,
+    pause_reason: autonomyPausedRow?.pause_reason ?? null,
+    warmup_started_at: autonomyPausedRow?.warmup_started_at ?? null,
+    outreach_from_email: env.OUTREACH_FROM_EMAIL?.trim() || null,
+    observed_live_resend_deliveries: liveProviderSentCount,
+    observed_dry_run_deliveries: dryRunProviderSentCount,
+    effective_mode: systemPaused
+      ? "PAUSED_CIRCUIT_BREAKER"
+      : liveDispatchDisabledByFlag
+        ? "DRY_RUN_FORCED_BY_FLAG"
+        : workerResendConfigured || liveProviderSentCount > 0
+          ? "LIVE_RESEND_ACTIVE"
+          : "DELEGATED_TO_CI_SECRETS_OR_DRY_RUN",
+  };
+
+  const communityRadarTop3 = (communityRadarRes.results ?? [])
+    .filter((t) => {
+      const title = String(t.title ?? "");
+      const urlStr = String(t.url ?? "");
+      return (
+        !checkGtmNegativeIcp(title).outOfScope &&
+        !checkGtmNegativeIcp(urlStr).outOfScope
+      );
+    })
+    .slice(0, 3)
+    .map((t) => ({
+      thread_id: String(t.thread_id),
+      source: String(t.source),
+      subreddit_or_site: String(t.subreddit_or_site),
+      title: String(t.title),
+      url: String(t.url),
+      intent_category: String(t.intent_category),
+      intent_score: Number(t.intent_score ?? 0),
+      draft_reply_hint: String(t.draft_reply_hint),
+      discovered_at: String(t.discovered_at),
+    }));
+
+  const topDeEuLinkedinLeads = (deEuLinkedinRes.results ?? [])
+    .filter((r) => {
+      const dom = normalizeDomainSlug(String(r.domain ?? ""));
+      return (
+        Boolean(dom) &&
+        !optedOutDomains.has(dom!) &&
+        !checkGtmNegativeIcp(dom!).outOfScope
+      );
+    })
+    .slice(0, 3)
+    .map((r) => ({
+      domain: String(r.domain),
+      brand_name: String(r.brand_name ?? r.domain),
+      legal_entity: r.legal_entity ? String(r.legal_entity) : null,
+      sub_vertical: String(r.sub_vertical ?? "BALCONY_STORAGE"),
+      linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
+      flagship_sku: r.flagship_sku ? String(r.flagship_sku) : null,
+      wcag_critical_count: Number(r.wcag_critical_count ?? 0),
+      outreach_status: String(r.outreach_status ?? "READY"),
+    }));
 
   return jsonNoCookie(
     {
@@ -812,43 +965,56 @@ export async function handleGtmTelemetryGet(
         queued_count: Number(queueTotalsRow?.queued_count ?? 0),
         sent_count: Number(queueTotalsRow?.sent_count ?? 0),
       },
-      ready_leads: (readyLeadsRes.results ?? []).map((r) => ({
-        domain: String(r.domain),
-        brand_name: String(r.brand_name),
-        legal_entity: r.legal_entity ? String(r.legal_entity) : null,
-        entity_region: String(r.entity_region),
-        sub_vertical: String(r.sub_vertical),
-        contact_email: r.contact_email ? String(r.contact_email) : null,
-        email_role: r.email_role ? String(r.email_role) : null,
-        linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
-        flagship_sku: r.flagship_sku ? String(r.flagship_sku) : null,
-        wcag_critical_count: Number(r.wcag_critical_count ?? 0),
-        mx_valid: Number(r.mx_valid ?? 0),
-        audit_live_verified: Number(r.audit_live_verified ?? 0),
-        outreach_channel: String(r.outreach_channel),
-        outreach_status: String(r.outreach_status),
-      })),
-      top_unpaid_warm_domains: (topUnpaidWarmRes.results ?? []).map((r) => ({
-        domain: String(r.domain),
-        brand_name: String(r.brand_name),
-        sub_vertical: String(r.sub_vertical),
-        entity_region: String(r.entity_region),
-        contact_email: r.contact_email ? String(r.contact_email) : null,
-        linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
-        outreach_channel: String(r.outreach_channel),
-        outreach_status: String(r.outreach_status),
-        intent_event_count: Number(r.total_intent_events ?? 0),
-        total_intent_events: Number(r.total_intent_events ?? 0),
-        recent_24h_events: Number(r.recent_24h_events ?? 0),
-        checkout_79_clicks: Number(r.checkout_79_clicks ?? 0),
-        sample_cmyk_downloads: Number(r.sample_cmyk_downloads ?? 0),
-        escape_hatch_expands: Number(r.escape_hatch_expands ?? 0),
-        preview_dpp_clicks: Number(r.preview_dpp_clicks ?? 0),
-        human_dwell_20s: Number(r.human_dwell_20s ?? 0),
-        engagement_score: Number(r.engagement_score ?? 0),
-        last_event_type: r.last_event_type ? String(r.last_event_type) : null,
-        last_intent_at: r.last_intent_at ? String(r.last_intent_at) : null,
-      })),
+      dispatch_readiness: dispatchReadiness,
+      community_radar_top3: communityRadarTop3,
+      top_de_eu_linkedin_leads: topDeEuLinkedinLeads,
+      ready_leads: (readyLeadsRes.results ?? [])
+        .filter((r) => {
+          const dom = normalizeDomainSlug(String(r.domain ?? ""));
+          return Boolean(dom) && !optedOutDomains.has(dom!);
+        })
+        .map((r) => ({
+          domain: String(r.domain),
+          brand_name: String(r.brand_name),
+          legal_entity: r.legal_entity ? String(r.legal_entity) : null,
+          entity_region: String(r.entity_region),
+          sub_vertical: String(r.sub_vertical),
+          contact_email: r.contact_email ? String(r.contact_email) : null,
+          email_role: r.email_role ? String(r.email_role) : null,
+          linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
+          flagship_sku: r.flagship_sku ? String(r.flagship_sku) : null,
+          wcag_critical_count: Number(r.wcag_critical_count ?? 0),
+          mx_valid: Number(r.mx_valid ?? 0),
+          audit_live_verified: Number(r.audit_live_verified ?? 0),
+          outreach_channel: String(r.outreach_channel),
+          outreach_status: String(r.outreach_status),
+        })),
+      top_unpaid_warm_domains: (topUnpaidWarmRes.results ?? [])
+        .filter((r) => {
+          const dom = normalizeDomainSlug(String(r.domain ?? ""));
+          return Boolean(dom) && !optedOutDomains.has(dom!);
+        })
+        .map((r) => ({
+          domain: String(r.domain),
+          brand_name: String(r.brand_name),
+          sub_vertical: String(r.sub_vertical),
+          entity_region: String(r.entity_region),
+          contact_email: r.contact_email ? String(r.contact_email) : null,
+          linkedin_url: r.linkedin_url ? String(r.linkedin_url) : null,
+          outreach_channel: String(r.outreach_channel),
+          outreach_status: String(r.outreach_status),
+          intent_event_count: Number(r.total_intent_events ?? 0),
+          total_intent_events: Number(r.total_intent_events ?? 0),
+          recent_24h_events: Number(r.recent_24h_events ?? 0),
+          checkout_79_clicks: Number(r.checkout_79_clicks ?? 0),
+          sample_cmyk_downloads: Number(r.sample_cmyk_downloads ?? 0),
+          escape_hatch_expands: Number(r.escape_hatch_expands ?? 0),
+          preview_dpp_clicks: Number(r.preview_dpp_clicks ?? 0),
+          human_dwell_20s: Number(r.human_dwell_20s ?? 0),
+          engagement_score: Number(r.engagement_score ?? 0),
+          last_event_type: r.last_event_type ? String(r.last_event_type) : null,
+          last_intent_at: r.last_intent_at ? String(r.last_intent_at) : null,
+        })),
       ...(queryDomain !== undefined ? { lead: singleLead } : {}),
       ...queueExtras,
       ...(await maybeBuildCooWindow7dExtras(url, env, nowMs, generatedAt)),
@@ -1843,6 +2009,114 @@ async function handleGtmTelemetryActionPost(
         restored_keys: undoRes.restoredKeys,
         restored_diff: undoRes.restoredDiff,
         config: undoRes.config,
+      },
+      200
+    );
+  }
+
+  if (action === "upsert_community_radar") {
+    const rawThreads = Array.isArray(obj.threads) ? obj.threads : [];
+    const allowedCategories = new Set([
+      "EU_BATTERY_DPP",
+      "BFSG_OVERLAY",
+      "AI_SHOPPING_GEO",
+    ]);
+    let upserted = 0;
+    let rejectedNegativeIcp = 0;
+
+    for (const item of rawThreads.slice(0, 100)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const threadId = String(rec.thread_id ?? "").trim();
+      const title = String(rec.title ?? "").trim();
+      const urlStr = String(rec.url ?? "").trim();
+      const subredditOrSite = String(rec.subreddit_or_site ?? "community").trim();
+      const draftHint = String(rec.draft_reply_hint ?? "").trim();
+      if (!threadId || !title || !urlStr || !draftHint) continue;
+
+      if (
+        checkGtmNegativeIcp(title).outOfScope ||
+        checkGtmNegativeIcp(urlStr).outOfScope ||
+        checkGtmNegativeIcp(subredditOrSite).outOfScope
+      ) {
+        rejectedNegativeIcp += 1;
+        continue;
+      }
+
+      const source = rec.source === "SERP_FORUM" ? "SERP_FORUM" : "REDDIT_RSS";
+      const rawCat = String(rec.intent_category ?? "EU_BATTERY_DPP");
+      const category = allowedCategories.has(rawCat) ? rawCat : "EU_BATTERY_DPP";
+      const score = Math.max(
+        0,
+        Math.min(100, Math.round(Number(rec.intent_score ?? 50) || 50))
+      );
+      const discoveredAt =
+        typeof rec.discovered_at === "string" && rec.discovered_at.trim()
+          ? rec.discovered_at.trim()
+          : nowIso;
+
+      await env.DB_EU.prepare(
+        `INSERT INTO gtm_community_radar (
+          thread_id, source, subreddit_or_site, title, url,
+          intent_category, intent_score, draft_reply_hint, surfaced_in_digest, discovered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET
+          title = excluded.title,
+          url = excluded.url,
+          intent_category = excluded.intent_category,
+          intent_score = excluded.intent_score,
+          draft_reply_hint = excluded.draft_reply_hint`
+      )
+        .bind(
+          threadId,
+          source,
+          subredditOrSite,
+          title,
+          urlStr,
+          category,
+          score,
+          draftHint,
+          discoveredAt
+        )
+        .run();
+      upserted += 1;
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "upsert_community_radar",
+        upserted,
+        rejected_negative_icp: rejectedNegativeIcp,
+      },
+      200
+    );
+  }
+
+  if (action === "mark_community_surfaced") {
+    const rawIds = Array.isArray(obj.thread_ids ?? obj.threadIds)
+      ? ((obj.thread_ids ?? obj.threadIds) as unknown[])
+      : [];
+    let updated = 0;
+    for (const rawId of rawIds.slice(0, 50)) {
+      const id = String(rawId ?? "").trim();
+      if (!id) continue;
+      const res = await env.DB_EU.prepare(
+        "UPDATE gtm_community_radar SET surfaced_in_digest = 1 WHERE thread_id = ?"
+      )
+        .bind(id)
+        .run()
+        .catch(() => null);
+      if (res?.success) {
+        updated += Number(res.meta?.changes ?? 1);
+      }
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "mark_community_surfaced",
+        updated,
       },
       200
     );

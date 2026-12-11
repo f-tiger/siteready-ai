@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { buildGs1DigitalLinkUrl, validateAndNormalizeGtin } from "@/lib/dpp/gs1";
+import { resolveGs1PassportGraceState } from "@/lib/dpp/registry-export-pack";
 import { resolveDppEnv } from "@/lib/dpp/runtime";
 
 const VerifiedDppFeedItemSchema = z.object({
@@ -29,6 +30,7 @@ interface JoinedVerifiedModelRow {
   operator_confirmed: number;
   status: string;
   updated_at: string;
+  license_key_hash?: string;
   tier: string;
   custom_hostname: string | null;
   eu_operator_name: string;
@@ -166,6 +168,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       m.operator_confirmed,
       m.status,
       m.updated_at,
+      t.license_key_hash,
       t.tier,
       t.custom_hostname,
       t.eu_operator_name,
@@ -190,6 +193,35 @@ export async function GET(req: Request): Promise<NextResponse> {
       !validateAndNormalizeGtin(row.gtin14).valid
     ) {
       continue;
+    }
+
+    // Remove active getecoback.com directory boost if annual subscription lapsed (`FROZEN_ARCHIVAL_READONLY`)
+    if (row.license_key_hash) {
+      const rawKvLic = await env.KV_LICENSES.get(`license:${row.license_key_hash}`).catch(
+        () => null
+      );
+      if (rawKvLic) {
+        try {
+          const parsedLic = JSON.parse(rawKvLic) as Record<string, unknown>;
+          const grace = resolveGs1PassportGraceState({
+            modelStatus: row.status,
+            tenantTier: row.tier,
+            licenseStatus:
+              typeof parsedLic.status === "string" ? parsedLic.status : null,
+            subscriptionStatus:
+              typeof parsedLic.subscription_status === "string"
+                ? parsedLic.subscription_status
+                : null,
+            expiresAtIso:
+              typeof parsedLic.expires_at === "string" ? parsedLic.expires_at : null,
+          });
+          if (!grace.allowEcobackDirectoryBoost) {
+            continue;
+          }
+        } catch {
+          // ignore malformed KV entry
+        }
+      }
     }
 
     let parsedJson: Record<string, unknown>;

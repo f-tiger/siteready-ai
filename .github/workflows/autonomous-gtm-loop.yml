@@ -21,10 +21,15 @@ on:
           - "governance"
           - "all"
       prime_initial_seeds:
-        description: "Prime up to 45 live German/EU SMB seeds (discover -> harvest -> 3-Cut audit -> DB_EU sync -> staggered CN_HK queue)"
+        description: "Prime curated German/EU SMB seeds (discover -> harvest -> 3-Cut audit -> DB_EU sync -> staggered CN_HK queue)"
         required: false
         type: boolean
         default: true
+      prime_limit:
+        description: "Max SMB storefronts to discover & harvest on manual priming (default: 165)"
+        required: false
+        type: string
+        default: "165"
       register_telegram_webhook:
         description: "Idempotently register Telegram mobile ops webhook (/status, /pause, /resume)"
         required: false
@@ -111,6 +116,7 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
           INPUT_PRIME_SEEDS: ${{ inputs.prime_initial_seeds }}
+          INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
@@ -166,17 +172,25 @@ jobs:
             DRY_FLAG="--dry-run"
           fi
 
+          if [ -z "${DRY_FLAG}" ] && { [ "${SLOT}" = "discovery" ] || [ "${SLOT}" = "all" ]; }; then
+            echo "[autonomous-gtm-loop] Scanning zero-API public community intent radar & syncing to DB_EU..."
+            node tools/gtm/scan-community-intent.mjs \
+              --sync \
+              --out "/tmp/autonomous-gtm-artifacts/community-radar.json" || echo "[autonomous-gtm-loop] Community RSS scan non-fatal warning"
+          fi
+
+          PRIME_LIMIT="${INPUT_PRIME_LIMIT:-165}"
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PRIME_SEEDS}" = "true" ] && [ -z "${DRY_FLAG}" ]; then
-            echo "[autonomous-gtm-loop] Priming up to 45 live German/EU SMB storefronts into DB_EU..."
+            echo "[autonomous-gtm-loop] Priming up to ${PRIME_LIMIT} live German/EU SMB storefronts into DB_EU..."
             node tools/gtm/discover-de-seeds.mjs \
-              --limit 45 \
+              --limit "${PRIME_LIMIT}" \
               --pipe-harvest \
               --sync \
               --out "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json"
 
             node tools/gtm/run-autonomous-cycle.mjs \
               --slot "${SLOT}" \
-              --limit 45 \
+              --limit "${PRIME_LIMIT}" \
               --harvest-in "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json" \
               --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
           else

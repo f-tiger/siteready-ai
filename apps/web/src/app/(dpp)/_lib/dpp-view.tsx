@@ -30,6 +30,12 @@ import {
   redactPassportForViewer,
 } from "@/lib/dpp/schema";
 import {
+  FROZEN_ARCHIVAL_MAINTENANCE_BANNER,
+  type Gs1MaintenanceBanner,
+  type Gs1PassportGraceMode,
+  resolveGs1PassportGraceState,
+} from "@/lib/dpp/registry-export-pack";
+import {
   buildCookieFreeDppHeaders,
   extractEffectiveRequestHost,
   verifyTenantHostForGtin,
@@ -869,6 +875,8 @@ export interface DppPassportViewModel {
   } | null;
   tokenError: string | null;
   renderedAtIso: string;
+  graceMode?: Gs1PassportGraceMode;
+  maintenanceBanner?: Gs1MaintenanceBanner | null;
 }
 
 export type ResolvePassportOutcome =
@@ -945,11 +953,34 @@ export async function resolveGs1PassportViewModel(params: {
     return { kind: "NOT_FOUND", status: 404, reason: "GTIN_NOT_FOUND" };
   }
 
-  const unitRow = await env.DB_EU.prepare(
-    `SELECT * FROM dpp_units WHERE gtin14 = ? AND identifier_type = ? AND identifier_value = ?`
-  )
-    .bind(gtinCheck.gtin14, params.identifierType, idCheck.decoded)
-    .first<DppUnitRow>();
+  const [unitRow, rawLicenseJson] = await Promise.all([
+    env.DB_EU.prepare(
+      `SELECT * FROM dpp_units WHERE gtin14 = ? AND identifier_type = ? AND identifier_value = ?`
+    )
+      .bind(gtinCheck.gtin14, params.identifierType, idCheck.decoded)
+      .first<DppUnitRow>(),
+    row.license_key_hash
+      ? env.KV_LICENSES.get(`license:${row.license_key_hash}`).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  let kvLicenseStatus: string | null = null;
+  let kvSubscriptionStatus: string | null = null;
+  let kvExpiresAtIso: string | null = null;
+  if (rawLicenseJson) {
+    try {
+      const parsedLic = JSON.parse(rawLicenseJson) as Record<string, unknown>;
+      if (typeof parsedLic.status === "string") kvLicenseStatus = parsedLic.status;
+      if (typeof parsedLic.subscription_status === "string") {
+        kvSubscriptionStatus = parsedLic.subscription_status;
+      }
+      if (typeof parsedLic.expires_at === "string") {
+        kvExpiresAtIso = parsedLic.expires_at;
+      }
+    } catch {
+      // keep active default on malformed KV entry
+    }
+  }
 
   const lifecycleStatus = unitRow?.lifecycle_status ?? "ORIGINAL";
   const fullPassport = hydrateBatteryPassportPayload(row, row);
@@ -963,6 +994,18 @@ export async function resolveGs1PassportViewModel(params: {
 
   const secret = getDppHmacSecret(env);
   const renderedAtIso = new Date().toISOString();
+
+  // Physical printed battery cartons NEVER return HTTP 404 when a subscription lapses:
+  // enforce `frozenGraceEnabled: 1` on public GS1 `/01/*` views (`FROZEN_ARCHIVAL_READONLY`).
+  const graceResolution = resolveGs1PassportGraceState({
+    modelStatus: fullPassport.status,
+    tenantTier: row.tier,
+    licenseStatus: kvLicenseStatus,
+    subscriptionStatus: kvSubscriptionStatus,
+    expiresAtIso: kvExpiresAtIso,
+    nowIso: renderedAtIso,
+    frozenGraceEnabled: 1,
+  });
 
   // Verify explicit authority or repairer tokens if presented
   let viewerTier: VisibilityTier = "PUBLIC";
@@ -995,6 +1038,8 @@ export async function resolveGs1PassportViewModel(params: {
           grantSummary: null,
           tokenError: "INVALID_OR_EXPIRED_AUTHORITY_TOKEN",
           renderedAtIso,
+          graceMode: graceResolution.mode,
+          maintenanceBanner: graceResolution.maintenanceBanner,
         },
       };
     }
@@ -1027,6 +1072,8 @@ export async function resolveGs1PassportViewModel(params: {
           grantSummary: null,
           tokenError: grantResult.reason,
           renderedAtIso,
+          graceMode: graceResolution.mode,
+          maintenanceBanner: graceResolution.maintenanceBanner,
         },
       };
     }
@@ -1080,6 +1127,8 @@ export async function resolveGs1PassportViewModel(params: {
       grantSummary,
       tokenError: null,
       renderedAtIso,
+      graceMode: graceResolution.mode,
+      maintenanceBanner: graceResolution.maintenanceBanner,
     },
   };
 }
@@ -1132,7 +1181,13 @@ export function buildPassportJsonLdDocument(vm: DppPassportViewModel): Record<st
       cookies: "none",
       analytics: "none",
     },
+    grace_mode: vm.graceMode ?? (isLocked ? "LOCKED_PRE_SHIPMENT" : "ACTIVE"),
   };
+
+  if (vm.graceMode === "FROZEN_ARCHIVAL_READONLY") {
+    baseDoc.archival_maintenance_notice =
+      vm.maintenanceBanner ?? FROZEN_ARCHIVAL_MAINTENANCE_BANNER;
+  }
 
   if (isLocked) {
     baseDoc.pre_shipment_reservation = {
@@ -1324,6 +1379,27 @@ export function DppPassportView({ viewModel }: { viewModel: DppPassportViewModel
             </h2>
             <p style={{ color: "#7f1d1d", marginBottom: 0 }}>
               The presented Magic Link or authority token is revoked, expired, or invalid. Only statutory public fields are shown.
+            </p>
+          </section>
+        ) : null}
+
+        {viewModel.graceMode === "FROZEN_ARCHIVAL_READONLY" ? (
+          <section
+            className="dpp-card"
+            data-dpp-grace-mode="FROZEN_ARCHIVAL_READONLY"
+            aria-labelledby="dpp-frozen-archival-heading"
+            style={{ borderColor: "#475569", background: "#f1f5f9" }}
+          >
+            <h2
+              id="dpp-frozen-archival-heading"
+              style={{ color: "#0f172a", fontSize: "1.05rem", marginTop: 0 }}
+            >
+              FROZEN_ARCHIVAL_READONLY · Statutory GS1 Archival Continuity Mode
+            </h2>
+            <p style={{ color: "#1e293b", marginBottom: 0 }}>
+              {(viewModel.maintenanceBanner ?? FROZEN_ARCHIVAL_MAINTENANCE_BANNER)[
+                viewModel.lang.toLowerCase() as keyof Gs1MaintenanceBanner
+              ] ?? FROZEN_ARCHIVAL_MAINTENANCE_BANNER.en}
             </p>
           </section>
         ) : null}
@@ -1898,6 +1974,18 @@ export function renderDppPassportHtmlDocument(vm: DppPassportViewModel): string 
     `;
   }
 
+  const frozenArchivalHtml =
+    vm.graceMode === "FROZEN_ARCHIVAL_READONLY"
+      ? `<section class="dpp-card" data-dpp-grace-mode="FROZEN_ARCHIVAL_READONLY" aria-labelledby="dpp-frozen-archival-heading" style="border-color:#475569;background:#f1f5f9;">
+          <h2 id="dpp-frozen-archival-heading" style="color:#0f172a;font-size:1.05rem;margin-top:0;">FROZEN_ARCHIVAL_READONLY · Statutory GS1 Archival Continuity Mode</h2>
+          <p style="color:#1e293b;margin-bottom:0;">${escapeHtml(
+            (vm.maintenanceBanner ?? FROZEN_ARCHIVAL_MAINTENANCE_BANNER)[
+              vm.lang.toLowerCase() as keyof Gs1MaintenanceBanner
+            ] ?? FROZEN_ARCHIVAL_MAINTENANCE_BANNER.en
+          )}</p>
+        </section>`
+      : "";
+
   return [
     `<!DOCTYPE html>`,
     `<html lang="${escapeHtml(ui.langCode)}">`,
@@ -1918,6 +2006,7 @@ export function renderDppPassportHtmlDocument(vm: DppPassportViewModel): string 
     `</header>`,
     `<main id="dpp-main-content">`,
     tokenErrorHtml,
+    frozenArchivalHtml,
     mainBodyHtml,
     `</main>`,
     `<footer class="dpp-footer">`,
@@ -2035,6 +2124,12 @@ export async function handleGs1PassportRequest(
     });
   }
 
+  const graceHeaderValue =
+    outcome.viewModel.graceMode ??
+    (outcome.viewModel.redacted.status === "LOCKED_PRE_SHIPMENT"
+      ? "LOCKED_PRE_SHIPMENT"
+      : "ACTIVE");
+
   if (wantJsonLd) {
     const jsonLd = buildPassportJsonLdDocument(outcome.viewModel);
     return new Response(JSON.stringify(jsonLd, null, 2), {
@@ -2043,6 +2138,7 @@ export async function handleGs1PassportRequest(
         "Content-Type": "application/ld+json; charset=utf-8",
         "Cache-Control": outcome.cacheControl,
         "Content-Language": outcome.viewModel.ui.langCode,
+        "X-DPP-Grace-Mode": graceHeaderValue,
         Vary: "Accept, Accept-Language, Host",
       }),
     });
@@ -2055,6 +2151,7 @@ export async function handleGs1PassportRequest(
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": outcome.cacheControl,
       "Content-Language": outcome.viewModel.ui.langCode,
+      "X-DPP-Grace-Mode": graceHeaderValue,
       Vary: "Accept, Accept-Language, Host",
     }),
   });

@@ -235,6 +235,95 @@ export interface DppPreviewSlotView {
   missingReasonDe: string | null;
 }
 
+export interface OverlayBloatDiagnosticView {
+  detected: boolean;
+  vendors: string[];
+  estimatedAnnualWasteUsd: string | null;
+  scriptMatches: string[];
+}
+
+export interface AiShoppingBotDiagnosticView {
+  robotsTxtChecked: boolean;
+  blockedBots: string[];
+  allowsAllAiShoppingBots: boolean;
+  hasProductJsonLd: boolean;
+  hasOffersJsonLd: boolean;
+  hasGtinJsonLd: boolean;
+  status: "READY" | "PARTIAL_GAP" | "BOT_BLOCKED";
+}
+
+/**
+ * Safe-Harbor Public Masking: strips raw vulnerable CSS selector paths and raw HTML tag snippets
+ * from unclaimed public diagnostic summaries while preserving high-level WCAG 2.2 AA category guidance.
+ */
+export function maskSafeHarborFindingDetail(rawDetail: string): {
+  text: string;
+  masked: boolean;
+} {
+  if (!rawDetail || typeof rawDetail !== "string") {
+    return { text: "", masked: false };
+  }
+  let masked = false;
+  let cleaned = rawDetail;
+
+  // 1. Mask raw HTML tags with attributes (allow benign generic mentions like `<html lang="de">` or `<label for>` only when no selector/id/class payload)
+  const htmlAttrTagRe =
+    /<\s*(?:input|button|form|div|span|section|iframe|img|a|select|textarea)\b[^>]*(?:\bid=|\bclass=|\bname=|\bdata-|\bsrc=|\bhref=)[^>]*>/gi;
+  if (htmlAttrTagRe.test(cleaned)) {
+    masked = true;
+    cleaned = cleaned.replace(htmlAttrTagRe, "[Safe-Harbor Masked DOM Element]");
+  }
+
+  // 2. Mask compound CSS selector chains (`#checkout > input.email`, `form.cart button[data-id]`, `.foo__bar > .baz:nth-child(2)`)
+  const cssChainRe =
+    /(?:(?:[a-z0-9_-]+)?(?:#[a-zA-Z_][\w-]*|\.[a-zA-Z_][\w-]{2,}|\[data-[\w-]+(?:=[^\]]+)?\])(?:\s*(?:>|~|\+|\s)\s*(?:[a-z0-9_-]+)?(?:#[a-zA-Z_][\w-]*|\.[a-zA-Z_][\w-]{2,}|:[a-z-]+(?:\([^)]*\))?|\[[^\]]+\]))+)|(?:#[a-zA-Z_][\w-]{2,}(?:\.[a-zA-Z_][\w-]+|:nth-child\([^)]+\)))/g;
+  if (cssChainRe.test(cleaned)) {
+    masked = true;
+    cleaned = cleaned.replace(cssChainRe, "[Safe-Harbor Masked CSS Selector]");
+  }
+
+  // 3. Mask standalone attribute/ID/BEM selectors (`[data-testid="..."]`, `#shopify-section-...`, `.shopify-payment-button__...`)
+  const standaloneSelectorRe =
+    /\[(?:data-[\w-]+|aria-[\w-]+|id|name)\s*[~|^$*]?=\s*["'][^"']+["']\]|#[a-zA-Z][\w-]{3,}|\.[a-zA-Z][\w-]*__[\w-]+/g;
+  if (standaloneSelectorRe.test(cleaned)) {
+    masked = true;
+    cleaned = cleaned.replace(standaloneSelectorRe, "[Safe-Harbor Masked Selector]");
+  }
+
+  return { text: cleaned.replace(/\s+/g, " ").trim(), masked };
+}
+
+function detectInlineOverlayBloatFromHtml(html: string): OverlayBloatDiagnosticView {
+  if (!html) {
+    return {
+      detected: false,
+      vendors: [],
+      estimatedAnnualWasteUsd: null,
+      scriptMatches: [],
+    };
+  }
+  const rules: Array<{ vendor: string; token: string; re: RegExp }> = [
+    { vendor: "accessiBe", token: "acsbapp.com", re: /acsbapp\.com|acsbjs\.com/i },
+    { vendor: "UserWay", token: "userway.org", re: /userway\.org/i },
+    { vendor: "EqualWeb", token: "equalweb.com", re: /equalweb\.com|nagich\.co\.il/i },
+    { vendor: "Nagish", token: "nagish.com", re: /nagish\.com/i },
+  ];
+  const vendors: string[] = [];
+  const scriptMatches: string[] = [];
+  for (const r of rules) {
+    if (r.re.test(html)) {
+      vendors.push(r.vendor);
+      scriptMatches.push(r.token);
+    }
+  }
+  return {
+    detected: vendors.length > 0,
+    vendors,
+    estimatedAnnualWasteUsd: vendors.length > 0 ? "~$490-$1,490/yr" : null,
+    scriptMatches,
+  };
+}
+
 export interface ThreeCutSmbDiagnosticData {
   domain: string;
   liveFetchSucceeded: boolean;
@@ -242,12 +331,15 @@ export interface ThreeCutSmbDiagnosticData {
   scanNotice: string | null;
   lock79Href: string;
   modelSku: string;
+  overlayBloat?: OverlayBloatDiagnosticView;
+  aiShoppingBotStatus?: AiShoppingBotDiagnosticView;
   cut1: {
     passedChecks: number;
     totalChecks: number;
     errorCount: number;
     warningCount: number;
     disclaimer: string;
+    safeHarborMasked?: boolean;
     storefrontFindings: Array<{ area: string; criterion: string; severity: "error" | "warning"; detail: string }>;
   };
   cut2: {
@@ -429,7 +521,7 @@ export async function buildThreeCutSmbDiagnostic(
     /(?:cookie|consent)/i.test(html) &&
     !/role\s*=\s*["'](?:dialog|alertdialog)["']/i.test(html);
 
-  const storefrontFindings = wcag.issues.slice(0, 4).map((iss) => ({
+  const rawStorefrontFindings = wcag.issues.slice(0, 4).map((iss) => ({
     area:
       iss.ruleId === "form-labels"
         ? "Checkout & Varianten-Formulare"
@@ -438,11 +530,11 @@ export async function buildThreeCutSmbDiagnostic(
           : "Storefront Produkt-DOM",
     criterion: iss.wcagCriterion,
     severity: iss.severity,
-    detail: iss.message,
+    detail: maskSafeHarborFindingDetail(iss.message).text,
   }));
 
   if (hasCookieDialogIssue) {
-    storefrontFindings.unshift({
+    rawStorefrontFindings.unshift({
       area: "Cookie-Consent-Modal",
       criterion: "WCAG 4.1.2 / BFSG § 3",
       severity: "warning",
@@ -450,6 +542,7 @@ export async function buildThreeCutSmbDiagnostic(
         "Cookie-Banner erkannt ohne semantisches role=\"dialog\" / aria-modal Fokus-Landmark für Tastatur- & Screenreader-Nutzer.",
     });
   }
+  const storefrontFindings = rawStorefrontFindings;
 
   // Strictly truthful slots: unverified lab values are ALWAYS null (`GEMINI.md` §6)
   const slots: DppPreviewSlotView[] = [
@@ -516,6 +609,24 @@ export async function buildThreeCutSmbDiagnostic(
     /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>[\s\S]*?"@type"\s*:\s*"Product"/i.test(
       html
     );
+  const hasOffersJsonLd =
+    hasProductJsonLd && /"offers"\s*:/i.test(html);
+  const hasGtinJsonLd =
+    hasProductJsonLd && /"gtin(?:8|12|13|14)?"\s*:/i.test(html);
+
+  const inlineOverlayBloat = detectInlineOverlayBloatFromHtml(html);
+  const inlineAiBotStatus: AiShoppingBotDiagnosticView = {
+    robotsTxtChecked: false,
+    blockedBots: [],
+    allowsAllAiShoppingBots: true,
+    hasProductJsonLd,
+    hasOffersJsonLd,
+    hasGtinJsonLd,
+    status:
+      hasProductJsonLd && hasOffersJsonLd && hasGtinJsonLd
+        ? "READY"
+        : "PARTIAL_GAP",
+  };
 
   const missingAiProcurementSignals: string[] = [];
   if (llmsTxtHttpStatus !== 200) {
@@ -540,12 +651,15 @@ export async function buildThreeCutSmbDiagnostic(
       scanNotice,
       lock79Href,
       modelSku,
+      overlayBloat: inlineOverlayBloat,
+      aiShoppingBotStatus: inlineAiBotStatus,
       cut1: {
         passedChecks: wcag.passedChecks,
         totalChecks: wcag.totalChecks,
         errorCount: wcag.issueCounts.errors,
         warningCount: wcag.issueCounts.warnings,
         disclaimer: WCAG_AUTOMATED_DISCLAIMER,
+        safeHarborMasked: true,
         storefrontFindings,
       },
       cut2: {
@@ -581,10 +695,20 @@ export function applySyncedGtmAuditSnapshot(
   querySkuOverride?: string | null
 ): ThreeCutSmbDiagnosticData {
   const overrideSku = (querySkuOverride ?? "").trim();
+  const maskedBaseFindings = base.cut1.storefrontFindings.map((f) => ({
+    ...f,
+    detail: maskSafeHarborFindingDetail(f.detail).text,
+  }));
+
   if (!leadRow && !overrideSku) {
     return {
       ...base,
       lock79Href: buildPreCnyLock79Href(base.domain, base.modelSku),
+      cut1: {
+        ...base.cut1,
+        safeHarborMasked: true,
+        storefrontFindings: maskedBaseFindings,
+      },
     };
   }
 
@@ -615,7 +739,67 @@ export function applySyncedGtmAuditSnapshot(
     detail: string;
   }> = [];
 
+  let syncedOverlayBloat = base.overlayBloat;
+  let syncedAiBotStatus = base.aiShoppingBotStatus;
+
   if (parsedSnapshot) {
+    // Hydrate pre-computed CLI `overlay_bloat_detected` (<0.1ms, zero SSR fetch)
+    const rawOverlay = parsedSnapshot.overlay_bloat_detected as Record<string, unknown> | undefined;
+    if (rawOverlay && typeof rawOverlay === "object" && !Array.isArray(rawOverlay)) {
+      const detected = Boolean(rawOverlay.detected);
+      const vendors = Array.isArray(rawOverlay.vendors)
+        ? rawOverlay.vendors.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : [];
+      const scriptMatches = Array.isArray(rawOverlay.script_matches)
+        ? rawOverlay.script_matches.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : [];
+      const waste =
+        typeof rawOverlay.estimated_annual_waste_usd === "string" &&
+        rawOverlay.estimated_annual_waste_usd.trim()
+          ? rawOverlay.estimated_annual_waste_usd.trim()
+          : detected
+            ? "~$490-$1,490/yr"
+            : null;
+      syncedOverlayBloat = {
+        detected,
+        vendors,
+        estimatedAnnualWasteUsd: waste,
+        scriptMatches,
+      };
+    }
+
+    // Hydrate pre-computed CLI `ai_shopping_bot_status` (<0.1ms, zero SSR fetch)
+    const rawAiBot = parsedSnapshot.ai_shopping_bot_status as Record<string, unknown> | undefined;
+    if (rawAiBot && typeof rawAiBot === "object" && !Array.isArray(rawAiBot)) {
+      const blockedBots = Array.isArray(rawAiBot.blocked_bots)
+        ? rawAiBot.blocked_bots.filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+        : [];
+      const hasProduct = Boolean(rawAiBot.has_product_jsonld);
+      const hasOffers = Boolean(rawAiBot.has_offers_jsonld);
+      const hasGtin = Boolean(rawAiBot.has_gtin_jsonld);
+      const rawStatus = typeof rawAiBot.status === "string" ? rawAiBot.status : "";
+      const resolvedStatus: AiShoppingBotDiagnosticView["status"] =
+        rawStatus === "BOT_BLOCKED" || rawStatus === "READY" || rawStatus === "PARTIAL_GAP"
+          ? rawStatus
+          : blockedBots.length > 0
+            ? "BOT_BLOCKED"
+            : hasProduct && hasOffers && hasGtin
+              ? "READY"
+              : "PARTIAL_GAP";
+      syncedAiBotStatus = {
+        robotsTxtChecked: Boolean(rawAiBot.robots_txt_checked ?? true),
+        blockedBots,
+        allowsAllAiShoppingBots:
+          typeof rawAiBot.allows_all_ai_shopping_bots === "boolean"
+            ? rawAiBot.allows_all_ai_shopping_bots
+            : blockedBots.length === 0,
+        hasProductJsonLd: hasProduct,
+        hasOffersJsonLd: hasOffers,
+        hasGtinJsonLd: hasGtin,
+        status: resolvedStatus,
+      };
+    }
+
     // Format A: `eu-energy-runner.mjs` 3-Cut report (`cut1_bfsg_eaa.views.*`)
     const cut1Obj = parsedSnapshot.cut1_bfsg_eaa as Record<string, unknown> | undefined;
     const views = cut1Obj?.views as Record<string, { violations?: Array<Record<string, unknown>> }> | undefined;
@@ -629,12 +813,13 @@ export function applySyncedGtmAuditSnapshot(
         const list = views[viewKey]?.violations;
         if (!Array.isArray(list)) continue;
         for (const v of list.slice(0, 3)) {
-          const detail =
+          const rawDetail =
             (typeof v.help === "string" && v.help.trim()) ||
             (typeof v.description === "string" && v.description.trim()) ||
             (typeof v.id === "string" && `Befund: ${v.id}`) ||
             "";
-          if (!detail) continue;
+          if (!rawDetail) continue;
+          const detail = maskSafeHarborFindingDetail(rawDetail).text;
           const criterion =
             (typeof v.id === "string" && v.id.trim()) || "WCAG 2.2 AA / BFSG";
           const impact = typeof v.impact === "string" ? v.impact : "serious";
@@ -657,12 +842,13 @@ export function applySyncedGtmAuditSnapshot(
     for (const item of flatList.slice(0, 5)) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
-      const detail =
+      const rawDetail =
         (typeof rec.detail === "string" && rec.detail.trim()) ||
         (typeof rec.message === "string" && rec.message.trim()) ||
         (typeof rec.help === "string" && rec.help.trim()) ||
         "";
-      if (!detail) continue;
+      if (!rawDetail) continue;
+      const detail = maskSafeHarborFindingDetail(rawDetail).text;
       syncedFindings.push({
         area:
           (typeof rec.area === "string" && rec.area.trim()) ||
@@ -678,11 +864,11 @@ export function applySyncedGtmAuditSnapshot(
   }
 
   const useSyncedFindings =
-    (!base.liveFetchSucceeded || base.cut1.storefrontFindings.length === 0) &&
+    (!base.liveFetchSucceeded || maskedBaseFindings.length === 0) &&
     syncedFindings.length > 0;
   const effectiveFindings = useSyncedFindings
     ? syncedFindings.slice(0, 6)
-    : base.cut1.storefrontFindings;
+    : maskedBaseFindings;
 
   const syncedCriticalCount =
     typeof leadRow?.wcag_critical_count === "number" && leadRow.wcag_critical_count > 0
@@ -757,6 +943,18 @@ export function applySyncedGtmAuditSnapshot(
     }
   }
 
+  // Enrich Cut 3 signals with pre-computed AI shopping bot status without extra fetches
+  const effectiveMissingSignals = [...base.cut3.missingAiProcurementSignals];
+  if (syncedAiBotStatus?.blockedBots && syncedAiBotStatus.blockedBots.length > 0) {
+    effectiveMissingSignals.unshift(
+      `/robots.txt blockiert KI-Shopping-Crawler (${syncedAiBotStatus.blockedBots.join(", ")}) — Storefront wird von ChatGPT Shopping & Perplexity Produkt-Antworten ausgeschlossen.`
+    );
+  } else if (syncedAiBotStatus && (!syncedAiBotStatus.hasOffersJsonLd || !syncedAiBotStatus.hasGtinJsonLd)) {
+    effectiveMissingSignals.unshift(
+      `KI-Shopping Schema-Lücke: ${!syncedAiBotStatus.hasOffersJsonLd ? "offers" : ""}${!syncedAiBotStatus.hasOffersJsonLd && !syncedAiBotStatus.hasGtinJsonLd ? " & " : ""}${!syncedAiBotStatus.hasGtinJsonLd ? "gtin14" : ""} fehlen im Schema.org/Product JSON-LD für OAI-SearchBot / PerplexityBot.`
+    );
+  }
+
   return {
     ...base,
     syncedSnapshotApplied: snapshotApplied,
@@ -765,6 +963,8 @@ export function applySyncedGtmAuditSnapshot(
       : base.scanNotice,
     modelSku: syncedFlagshipSku,
     lock79Href: buildPreCnyLock79Href(base.domain, syncedFlagshipSku),
+    overlayBloat: syncedOverlayBloat,
+    aiShoppingBotStatus: syncedAiBotStatus,
     cut1: {
       ...base.cut1,
       errorCount: effectiveErrorCount,
@@ -772,6 +972,7 @@ export function applySyncedGtmAuditSnapshot(
         !base.liveFetchSucceeded && effectiveErrorCount > 0
           ? Math.max(0, base.cut1.totalChecks - Math.min(base.cut1.totalChecks, effectiveErrorCount))
           : base.cut1.passedChecks,
+      safeHarborMasked: true,
       storefrontFindings: effectiveFindings,
     },
     cut2: {
@@ -780,6 +981,11 @@ export function applySyncedGtmAuditSnapshot(
       modelName: effectiveModelName,
       detectedCapacityKwh: effectiveCapacityKwh,
       slots: effectiveSlots,
+    },
+    cut3: {
+      ...base.cut3,
+      hasProductJsonLd: syncedAiBotStatus?.hasProductJsonLd || base.cut3.hasProductJsonLd,
+      missingAiProcurementSignals: effectiveMissingSignals,
     },
   };
 }

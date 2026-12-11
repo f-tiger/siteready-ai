@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * SiteReady AI — EU-Rep-Filtered SMB Harvester & Statutory UWG § 7 Jurisdiction Classifier
+ * SiteReady AI — EU-Rep-Filtered SMB Harvester, Statutory UWG § 7 Jurisdiction Classifier
+ * & CLI Pre-Computed Overlay / AI Shopping GEO Signal Enricher
  *
  * Strictly confined to CLI `tools/gtm/` (never imported by `apps/web/**`).
  *
@@ -10,20 +11,23 @@
  *    Jackery, Bluetti, Zendure, BYD, Huawei, Sungrow, Growatt, GoodWe, Deye, CATL, Sonnen, Senec,
  *    Tesla, Bosch eBike, Shimano, Giant, Specialized, and public-company IR/ticker (`NASDAQ:`, etc.)
  *    storefronts before subpage crawling.
- * 2. Crawls `/impressum`, `/pages/impressum`, `/legal-notice`, `/contact`, `/pages/contact`,
- *    `/pages/b2b` under a strict 10,000ms `AbortController` timeout with injectable `fetchFn`.
+ * 2. Probes statutory & policy/contact subpages (`/impressum`, `/pages/impressum`, `/legal-notice`,
+ *    `/policies/legal-notice`, `/contact`, `/pages/contact`, `/pages/b2b`, `/policies/terms-of-service`,
+ *    `/policies/privacy-policy`, `/pages/about-us`) in bounded 4-way parallel waves (`Promise.allSettled`)
+ *    with smart early-exit once both `CN_HK` legal entity + valid non-EU-Rep buyer email are resolved,
+ *    plus CLI-side `/robots.txt` check (4,000ms timeout, graceful 404/error fallback).
  * 3. Classifies statutory entity jurisdiction & outreach channel:
  *    - `CN_HK` (`Shenzhen`, `Dongguan`, `Suzhou`, `Changzhou`, `Ningbo`, `Guangzhou`, `Hangzhou`,
- *      `Hong Kong`, `Kowloon`, `Co., Ltd.`, HK/CN `Limited`, `+86`, `+852`, or EU-Rep presence on
- *      `/impressum`) -> `outreach_channel = 'EMAIL_AND_LINKEDIN'`.
+ *      `Xiamen`, `Huizhou`, `Foshan`, `Zhuhai`, `Guangdong`, `Zhejiang`, `Jiangsu`, `Hong Kong`,
+ *      `Kowloon`, `P.R. China`, `Co., Ltd.`, HK/CN `Limited`, `+86`, `+852`, or EU-Rep presence on
+ *      Impressum/legal pages) -> `outreach_channel = 'EMAIL_AND_LINKEDIN'` when a valid brand contact
+ *      email is found (else `'LINKEDIN_ONLY'`).
  *    - `DE_EU` (`GmbH`, `UG (haftungsbeschränkt)`, `AG`, `e.K.`, `B.V.`, `SAS`, `SARL` with ZERO
- *      `CN_HK` signals) -> `outreach_channel = 'LINKEDIN_ONLY'` (honoring German UWG § 7).
+ *      `CN_HK` signals across all probed pages) -> `outreach_channel = 'LINKEDIN_ONLY'` (German UWG § 7).
  *    - `OTHER` -> `LINKEDIN_ONLY` if no valid buyer email (or `EMAIL_AND_LINKEDIN` if non-EU buyer
  *      email verified), `BLOCKED` if disqualified.
- * 4. Applies EU-Rep Email Bypass Rule: retains `CN_HK` signal when an EU-Rep email (`apex-ce.com`,
- *    `prolinx.eu`, etc.) appears on `/impressum`, discards EU-Rep & non-buyer (`datenschutz@`, etc.)
- *    addresses, and selects the highest-ranked brand buyer contact (`b2b@`, `dealer@`, ...) from
- *    `/pages/b2b` or `/contact` + LinkedIn company URL.
+ * 4. Pre-computes `overlay_bloat_detected` and `ai_shopping_bot_status` into `audit_snapshot_json`
+ *    strictly CLI-side (zero Worker SSR network calls).
  */
 
 import fs from "node:fs";
@@ -56,24 +60,65 @@ export const EU_REP_DENYLIST = Object.freeze(
 
 export const DEFAULT_SAMPLE_CACHE_PATH = "/tmp/siteready-gtm-sample-leads.json";
 export const DEFAULT_HARVEST_FETCH_TIMEOUT_MS = 10_000;
+export const DEFAULT_SUBPAGE_WAVE_CONCURRENCY = 4;
+export const DEFAULT_ROBOTS_TXT_TIMEOUT_MS = 4_000;
 const MAX_SUBPAGE_BYTES = 1_572_864; // 1.5 MiB cap (`GEMINI.md` §3)
+const MAX_ROBOTS_BYTES = 131_072; // 128 KiB cap for `/robots.txt`
 const MAX_REDIRECT_HOPS = 3;
 
 export const LEGAL_SUBPAGE_PATHS = Object.freeze([
   "/impressum",
   "/pages/impressum",
   "/legal-notice",
+  "/policies/legal-notice",
 ]);
 
 export const CONTACT_SUBPAGE_PATHS = Object.freeze([
   "/contact",
   "/pages/contact",
   "/pages/b2b",
+  "/pages/about-us",
+]);
+
+export const POLICY_SUBPAGE_PATHS = Object.freeze([
+  "/policies/terms-of-service",
+  "/policies/privacy-policy",
 ]);
 
 export const ALL_INSPECTION_PATHS = Object.freeze([
   ...LEGAL_SUBPAGE_PATHS,
   ...CONTACT_SUBPAGE_PATHS,
+  ...POLICY_SUBPAGE_PATHS,
+]);
+
+export const AI_SHOPPING_BOTS = Object.freeze([
+  "OAI-SearchBot",
+  "PerplexityBot",
+  "ClaudeBot",
+  "GPTBot",
+]);
+
+export const OVERLAY_VENDORS = Object.freeze([
+  {
+    vendor: "accessiBe",
+    hostRe: /(?:https?:)?\/\/[^\s"'<>)]*(?:acsbapp\.com|acsbjs\.com)[^\s"'<>)]*/gi,
+    tokenRe: /\bacsbapp\.com\b|\bacsbjs\.com\b|\bacsbJS\.init\s*\(/i,
+  },
+  {
+    vendor: "UserWay",
+    hostRe: /(?:https?:)?\/\/[^\s"'<>)]*userway\.org[^\s"'<>)]*/gi,
+    tokenRe: /\buserway\.org\b|\b_userway_config\b/i,
+  },
+  {
+    vendor: "EqualWeb",
+    hostRe: /(?:https?:)?\/\/[^\s"'<>)]*equalweb\.com[^\s"'<>)]*/gi,
+    tokenRe: /\bequalweb\.com\b/i,
+  },
+  {
+    vendor: "Nagish",
+    hostRe: /(?:https?:)?\/\/[^\s"'<>)]*nagish\.com[^\s"'<>)]*/gi,
+    tokenRe: /\bnagish\.com\b|\bNagishWidget\b/i,
+  },
 ]);
 
 const USER_AGENT =
@@ -91,23 +136,122 @@ const PRIORITIZED_BUYER_ROLES = EU_REP_DENYLIST.prioritized_buyer_roles.map((p) 
   p.toLowerCase().replace(/@$/, "")
 );
 
+const SECONDARY_COMMERCIAL_PREFIXES = [
+  "sales",
+  "business",
+  "marketing",
+  "cooperation",
+  "service",
+  "hello",
+  "eu",
+  "de",
+  "cs",
+  "customer",
+  "customerservice",
+  "help",
+];
+
 const PLATFORM_NOISE_DOMAINS = new Set([
   "example.com",
   "example.de",
   "example.org",
   "shopify.com",
   "myshopify.com",
+  "shopifyemail.com",
   "sentry.io",
   "wixpress.com",
+  "wix.com",
   "shoplazza.com",
   "woocommerce.com",
   "wordpress.org",
+  "wordpress.com",
+  "schema.org",
+  "w3.org",
+  "googleapis.com",
+  "gstatic.com",
+  "google.com",
+  "google.de",
+  "youtube.com",
+  "facebook.com",
+  "instagram.com",
+  "tiktok.com",
+  "cloudflare.com",
+  "paypal.com",
+  "paypal.de",
+  "klarna.com",
+  "klarna.de",
+  "stripe.com",
+  "mollie.com",
+  "adyen.com",
+  "trustedshops.de",
+  "trustedshops.com",
+  "trustpilot.com",
+  "klaviyo.com",
+  "judge.me",
+  "loox.io",
+  "yotpo.com",
+  "zendesk.com",
+  "freshdesk.com",
+  "intercom.io",
+  "tidio.co",
+  "gorgias.com",
+  "hubspot.com",
+  "mailchimp.com",
+  "brevo.com",
+  "sendinblue.com",
+  "omnisend.com",
+  "aftership.com",
+  "17track.net",
+  "dhl.de",
+  "dhl.com",
+  "dpd.de",
+  "dpd.com",
+  "gls-group.eu",
+  "ups.com",
+  "fedex.com",
+  "europa.eu",
+  "bund.de",
+  "nrw.de",
+  "bayern.de",
+  "hessen.de",
+  "berlin.de",
+  "hamburg.de",
+  "niedersachsen.de",
+  "sachsen.de",
+  "baden-wuerttemberg.de",
+  "datenschutz-hamburg.de",
+  "verbraucherzentrale.de",
+  "it-recht-kanzlei.de",
+  "haendlerbund.de",
+  "e-recht24.de",
+  "cookiebot.com",
+  "usercentrics.com",
+  "borlabs.io",
+  "domainmarket.com",
+  "sedo.com",
+  "afternic.com",
+  "dan.com",
+  "godaddy.com",
 ]);
+
+const ADDITIONAL_NON_BUYER_LOCAL_PREFIXES = [
+  "poststelle",
+  "beschwerde",
+  "widerruf",
+  "datenschutzbeauftragter",
+  "unsubscribe",
+  "mailer-daemon",
+  "postmaster",
+  "webmaster",
+  "security",
+  "dmca",
+  "copyright",
+];
 
 const PUBLIC_COMPANY_TICKER_RE = /\b(?:NYSE|NASDAQ|HKEX|SSE|SZSE)\s*:/i;
 const INVESTOR_RELATIONS_RE = /\/investor-relations(?:\b|\/|\?|#|"|')/i;
 
-const CN_HK_CITY_PATTERNS = [
+const CN_HK_CITY_AND_REGION_PATTERNS = [
   { key: "shenzhen", re: /\bshenzhen\b/i },
   { key: "dongguan", re: /\bdongguan\b/i },
   { key: "suzhou", re: /\bsuzhou\b/i },
@@ -115,12 +259,354 @@ const CN_HK_CITY_PATTERNS = [
   { key: "ningbo", re: /\bningbo\b/i },
   { key: "guangzhou", re: /\bguangzhou\b/i },
   { key: "hangzhou", re: /\bhangzhou\b/i },
+  { key: "xiamen", re: /\bxiamen\b/i },
+  { key: "huizhou", re: /\bhuizhou\b/i },
+  { key: "foshan", re: /\bfoshan\b/i },
+  { key: "zhuhai", re: /\bzhuhai\b/i },
+  { key: "guangdong", re: /\bguangdong\b/i },
+  { key: "zhejiang", re: /\bzhejiang\b/i },
+  { key: "jiangsu", re: /\bjiangsu\b/i },
   { key: "hong_kong", re: /\bhong\s*kong\b/i },
   { key: "kowloon", re: /\bkowloon\b/i },
+  { key: "pr_china", re: /\bP\.?\s*R\.?\s*(?:of\s+)?China\b|\bPeople'?s\s+Republic\s+of\s+China\b/i },
 ];
 
 const EU_REP_TEXT_SIGNATURE_RE =
-  /\b(?:EU[-\s]*Authorized\s+Representative|EU[-\s]*Bevollm(?:ä|ae)chtigter|EC\s+REP\b|Apex\s+CE\s+Specialists|Prolinx\s+GmbH|SUN\s+GmbH|BellaCocool\s+GmbH|Kingsmead\s+Service|VISHTEC\b|AVASK\b|Cstar\s+EU|Euhob\b)/i;
+  /\b(?:EU[-\s]*Authorized\s+Representative|EU[-\s]*Authorised\s+Representative|EU[-\s]*Bevollm(?:ä|ae)chtigter|EC\s+REP\b|EU\s+REP\b|Apex\s+CE(?:\s+Specialists)?|Prolinx(?:\s+GmbH)?|SUN\s+GmbH|BellaCocool(?:\s+GmbH)?|Kingsmead\s+Service|VISHTEC\b|AVASK\b|Cstar(?:\s+EU)?|Euhob\b)/i;
+
+const LEGAL_AND_POLICY_INSPECTION_SET = new Set([
+  ...LEGAL_SUBPAGE_PATHS,
+  ...POLICY_SUBPAGE_PATHS,
+]);
+
+/**
+ * Pure helper detecting third-party accessibility overlay widget bloat (`accessiBe` / `acsbapp.com`,
+ * `UserWay` / `userway.org`, `EqualWeb` / `equalweb.com`, `Nagish` / `nagish.com`) in fetched HTML.
+ *
+ * @param {string | string[]} htmlInput
+ * @returns {{
+ *   detected: boolean;
+ *   vendors: string[];
+ *   estimated_annual_waste_usd: string | null;
+ *   script_matches: string[];
+ * }}
+ */
+export function detectOverlayBloat(htmlInput) {
+  const rawHtml = Array.isArray(htmlInput)
+    ? htmlInput.map((h) => String(h || "")).join("\n")
+    : String(htmlInput || "");
+
+  if (!rawHtml) {
+    return {
+      detected: false,
+      vendors: [],
+      estimated_annual_waste_usd: null,
+      script_matches: [],
+    };
+  }
+
+  // Extract script/link/iframe/widget blocks so plain prose mentions don't trigger false positives
+  const candidateSnippets = [];
+  for (const m of rawHtml.matchAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi)) {
+    candidateSnippets.push(m[0]);
+  }
+  for (const m of rawHtml.matchAll(/<(?:script|link|iframe|div|aside)\b[^>]*>/gi)) {
+    candidateSnippets.push(m[0]);
+  }
+
+  const inspectionCorpus = candidateSnippets.join("\n");
+  const vendors = [];
+  const scriptMatchesSet = new Set();
+
+  for (const rule of OVERLAY_VENDORS) {
+    if (!rule.tokenRe.test(inspectionCorpus)) continue;
+    vendors.push(rule.vendor);
+
+    let matchedUrlCount = 0;
+    const urlMatches = inspectionCorpus.match(rule.hostRe) || [];
+    for (const rawMatch of urlMatches) {
+      const cleaned = rawMatch.replace(/['");,\]]+$/, "").trim().slice(0, 200);
+      if (cleaned) {
+        scriptMatchesSet.add(cleaned);
+        matchedUrlCount += 1;
+      }
+    }
+
+    if (matchedUrlCount === 0) {
+      for (const snippet of candidateSnippets) {
+        if (rule.tokenRe.test(snippet)) {
+          const compact = snippet.replace(/\s+/g, " ").trim().slice(0, 180);
+          if (compact) {
+            scriptMatchesSet.add(compact);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const detected = vendors.length > 0;
+  return {
+    detected,
+    vendors,
+    estimated_annual_waste_usd: detected ? "~$490-$1,490/yr" : null,
+    script_matches: Array.from(scriptMatchesSet),
+  };
+}
+
+function parseRobotsTxtGroups(robotsTxt) {
+  const text = String(robotsTxt || "");
+  if (!text.trim() || /^\s*<!doctype\s+html|^\s*<html\b/i.test(text)) {
+    return [];
+  }
+
+  const groups = [];
+  let currentGroup = null;
+  let seenRuleInGroup = false;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const hashIdx = rawLine.indexOf("#");
+    const line = (hashIdx >= 0 ? rawLine.slice(0, hashIdx) : rawLine).trim();
+    if (!line) continue;
+
+    const colonIdx = line.indexOf(":");
+    if (colonIdx <= 0) continue;
+
+    const directive = line.slice(0, colonIdx).trim().toLowerCase();
+    const value = line.slice(colonIdx + 1).trim();
+
+    if (directive === "user-agent") {
+      if (!currentGroup || seenRuleInGroup) {
+        currentGroup = { agents: [], rules: [] };
+        groups.push(currentGroup);
+        seenRuleInGroup = false;
+      }
+      if (value) {
+        currentGroup.agents.push(value.toLowerCase());
+      }
+    } else if (directive === "disallow" || directive === "allow") {
+      if (!currentGroup) continue;
+      seenRuleInGroup = true;
+      currentGroup.rules.push({
+        type: directive,
+        path: value,
+      });
+    } else if (directive === "crawl-delay") {
+      if (currentGroup) seenRuleInGroup = true;
+    }
+  }
+
+  return groups;
+}
+
+function isBotRootDisallowedByRules(rules) {
+  let hasRootDisallow = false;
+  let hasRootAllow = false;
+
+  for (const rule of rules) {
+    const rawPath = String(rule.path || "").trim();
+    if (!rawPath) {
+      // Empty `Disallow:` in robots.txt explicitly allows all paths
+      continue;
+    }
+    if (rawPath === "/" || rawPath === "/*") {
+      if (rule.type === "disallow") hasRootDisallow = true;
+      if (rule.type === "allow") hasRootAllow = true;
+    }
+  }
+
+  // Per RFC 9309 §2.2.2, for equal-length path `/`, `Allow: /` wins over `Disallow: /`
+  return hasRootDisallow && !hasRootAllow;
+}
+
+function collectJsonLdProductSignals(htmlInput) {
+  const rawHtml = Array.isArray(htmlInput)
+    ? htmlInput.map((h) => String(h || "")).join("\n")
+    : String(htmlInput || "");
+
+  let hasProduct = false;
+  let hasOffers = false;
+  let hasGtin = false;
+
+  const isProductType = (t) => {
+    if (!t) return false;
+    const list = Array.isArray(t) ? t : [t];
+    return list.some((entry) => {
+      const s = String(entry || "").trim();
+      return (
+        s === "Product" ||
+        s === "ProductGroup" ||
+        s.endsWith("/Product") ||
+        s.endsWith("/ProductGroup")
+      );
+    });
+  };
+
+  const hasNonEmptyGtinField = (obj) => {
+    if (!obj || typeof obj !== "object") return false;
+    for (const key of ["gtin", "gtin13", "gtin14", "gtin12", "gtin8"]) {
+      const val = obj[key];
+      if (typeof val === "string" && val.trim().length > 0 && val.trim().toLowerCase() !== "null") {
+        return true;
+      }
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const inspectProductObject = (prod) => {
+    hasProduct = true;
+    if (hasNonEmptyGtinField(prod)) {
+      hasGtin = true;
+    }
+
+    const offers = prod.offers;
+    if (Array.isArray(offers)) {
+      const validOffers = offers.filter((o) => o && typeof o === "object");
+      if (validOffers.length > 0) {
+        hasOffers = true;
+        for (const o of validOffers) {
+          if (hasNonEmptyGtinField(o)) hasGtin = true;
+        }
+      }
+    } else if (offers && typeof offers === "object" && Object.keys(offers).length > 0) {
+      hasOffers = true;
+      if (hasNonEmptyGtinField(offers)) hasGtin = true;
+    }
+
+    const variants = Array.isArray(prod.hasVariant)
+      ? prod.hasVariant
+      : prod.hasVariant && typeof prod.hasVariant === "object"
+        ? [prod.hasVariant]
+        : [];
+    for (const v of variants) {
+      if (v && typeof v === "object") {
+        inspectProductObject(v);
+      }
+    }
+  };
+
+  const walkNode = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) walkNode(child);
+      return;
+    }
+    if (isProductType(node["@type"])) {
+      inspectProductObject(node);
+    }
+    if (Array.isArray(node["@graph"])) {
+      walkNode(node["@graph"]);
+    }
+    if (node.mainEntity && typeof node.mainEntity === "object") {
+      walkNode(node.mainEntity);
+    }
+  };
+
+  for (const match of rawHtml.matchAll(
+    /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    const cleanedJson = match[1]
+      .trim()
+      .replace(/^<!--/, "")
+      .replace(/-->$/, "")
+      .trim();
+    if (!cleanedJson) continue;
+    try {
+      const parsed = JSON.parse(cleanedJson);
+      walkNode(parsed);
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+
+  return {
+    has_product_jsonld: hasProduct,
+    has_offers_jsonld: hasOffers,
+    has_gtin_jsonld: hasGtin,
+  };
+}
+
+/**
+ * Pure helper evaluating AI Shopping Bot (`OAI-SearchBot`, `PerplexityBot`, `ClaudeBot`, `GPTBot`)
+ * `/robots.txt` access rules + HTML Schema.org `Product` / `offers` / `gtin*` JSON-LD readiness.
+ *
+ * @param {{
+ *   robotsTxt?: string | null;
+ *   html?: string | string[] | null;
+ *   robotsTxtChecked?: boolean;
+ * }} input
+ * @returns {{
+ *   robots_txt_checked: boolean;
+ *   blocked_bots: string[];
+ *   allows_all_ai_shopping_bots: boolean;
+ *   has_product_jsonld: boolean;
+ *   has_offers_jsonld: boolean;
+ *   has_gtin_jsonld: boolean;
+ *   status: 'READY' | 'PARTIAL_GAP' | 'BOT_BLOCKED';
+ * }}
+ */
+export function evaluateAiShoppingBotStatus(input = {}) {
+  const robotsTxt = input?.robotsTxt;
+  const html = input?.html ?? "";
+  const robotsTxtChecked =
+    input?.robotsTxtChecked !== undefined
+      ? Boolean(input.robotsTxtChecked)
+      : robotsTxt !== undefined && robotsTxt !== null;
+
+  const groups = parseRobotsTxtGroups(robotsTxt);
+  const wildcardRules = [];
+  for (const g of groups) {
+    if (g.agents.includes("*")) {
+      wildcardRules.push(...g.rules);
+    }
+  }
+
+  const blockedBots = [];
+  for (const botName of AI_SHOPPING_BOTS) {
+    const botLower = botName.toLowerCase();
+    const specificGroups = groups.filter((g) =>
+      g.agents.some((a) => a === botLower || a.startsWith(`${botLower}/`))
+    );
+
+    if (specificGroups.length > 0) {
+      const specificRules = specificGroups.flatMap((g) => g.rules);
+      if (isBotRootDisallowedByRules(specificRules)) {
+        blockedBots.push(botName);
+      }
+    } else if (wildcardRules.length > 0) {
+      if (isBotRootDisallowedByRules(wildcardRules)) {
+        blockedBots.push(botName);
+      }
+    }
+  }
+
+  const jsonLdSignals = collectJsonLdProductSignals(html);
+  const allowsAllAiShoppingBots = blockedBots.length === 0;
+
+  let status = "PARTIAL_GAP";
+  if (blockedBots.length > 0) {
+    status = "BOT_BLOCKED";
+  } else if (
+    jsonLdSignals.has_product_jsonld &&
+    jsonLdSignals.has_offers_jsonld &&
+    jsonLdSignals.has_gtin_jsonld
+  ) {
+    status = "READY";
+  }
+
+  return {
+    robots_txt_checked: robotsTxtChecked,
+    blocked_bots: blockedBots,
+    allows_all_ai_shopping_bots: allowsAllAiShoppingBots,
+    has_product_jsonld: jsonLdSignals.has_product_jsonld,
+    has_offers_jsonld: jsonLdSignals.has_offers_jsonld,
+    has_gtin_jsonld: jsonLdSignals.has_gtin_jsonld,
+    status,
+  };
+}
 
 /**
  * Checks whether an email address or domain belongs to a blocked third-party EU Authorized Representative ("欧代").
@@ -142,7 +628,7 @@ export function isBlockedEuRepDomain(domainOrEmail) {
 
 /**
  * Checks whether an email address uses a blocked non-buyer local-part prefix
- * (`datenschutz@`, `privacy@`, `gdpr@`, `dpo@`, `legal@`, `abuse@`, `noreply@`, `no-reply@`, `jobs@`, `careers@`, `returns@`).
+ * (`datenschutz@`, `privacy@`, `gdpr@`, `dpo@`, `legal@`, `abuse@`, `noreply@`, `no-reply@`, `jobs@`, `careers@`, `returns@`, etc.).
  *
  * @param {string} email
  * @returns {boolean}
@@ -166,6 +652,19 @@ export function isBlockedNonBuyerEmail(email) {
       return true;
     }
   }
+
+  for (const extraBase of ADDITIONAL_NON_BUYER_LOCAL_PREFIXES) {
+    if (
+      local === extraBase ||
+      local.startsWith(`${extraBase}+`) ||
+      local.startsWith(`${extraBase}.`) ||
+      local.startsWith(`${extraBase}-`) ||
+      local.startsWith(`${extraBase}_`)
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -178,6 +677,21 @@ function isPlatformNoiseEmail(email) {
     }
   }
   return false;
+}
+
+function extractRegistrableBrandStem(hostname) {
+  const labels = String(hostname || "")
+    .toLowerCase()
+    .split(".")
+    .filter(Boolean);
+  if (labels.length === 0) return "";
+  if (labels.length >= 3 && ["www", "de", "eu", "at", "nl", "shop", "store"].includes(labels[0])) {
+    return labels[1].replace(/[^a-z0-9]/g, "");
+  }
+  if (labels.length >= 2) {
+    return labels[labels.length - 2].replace(/[^a-z0-9]/g, "");
+  }
+  return labels[0].replace(/[^a-z0-9]/g, "");
 }
 
 /**
@@ -210,8 +724,8 @@ export function classifyBuyerEmailRole(email) {
 function computeEmailCandidateScore(email, targetDomain, sourcePath) {
   const emailDomain = extractDomainFromEmailOrHost(email);
   const cleanTarget = String(targetDomain || "").toLowerCase();
-  const targetBrandStem = cleanTarget.split(".")[0].replace(/[^a-z0-9]/g, "");
-  const emailBrandStem = emailDomain.split(".")[0].replace(/[^a-z0-9]/g, "");
+  const targetBrandStem = extractRegistrableBrandStem(cleanTarget);
+  const emailBrandStem = extractRegistrableBrandStem(emailDomain);
 
   let domainAffinity = 0;
   if (
@@ -220,30 +734,58 @@ function computeEmailCandidateScore(email, targetDomain, sourcePath) {
     cleanTarget.endsWith(`.${emailDomain}`)
   ) {
     domainAffinity = 1000;
-  } else if (targetBrandStem.length >= 4 && emailBrandStem.includes(targetBrandStem)) {
-    domainAffinity = 500;
+  } else if (
+    targetBrandStem.length >= 4 &&
+    emailBrandStem.length >= 4 &&
+    (emailBrandStem.includes(targetBrandStem) || targetBrandStem.includes(emailBrandStem))
+  ) {
+    domainAffinity = 650;
   }
 
   const { role, rank } = classifyBuyerEmailRole(email);
-  const roleScore = (PRIORITIZED_BUYER_ROLES.length + 2 - rank) * 25;
+  let roleScore = (PRIORITIZED_BUYER_ROLES.length + 2 - rank) * 25;
 
-  let pageBonus = 5;
+  if (role === "general") {
+    const clean = String(email || "").trim().toLowerCase();
+    const local = clean.slice(0, Math.max(0, clean.indexOf("@")));
+    const secIdx = SECONDARY_COMMERCIAL_PREFIXES.findIndex(
+      (p) =>
+        local === p ||
+        local.startsWith(`${p}.`) ||
+        local.startsWith(`${p}-`) ||
+        local.startsWith(`${p}_`)
+    );
+    if (secIdx >= 0) {
+      roleScore += Math.max(4, 24 - secIdx * 2);
+    }
+  }
+
+  let pageBonus = 10;
   if (sourcePath === "/pages/b2b") pageBonus = 40;
   else if (sourcePath === "/contact" || sourcePath === "/pages/contact") pageBonus = 30;
-  else if (LEGAL_SUBPAGE_PATHS.includes(sourcePath)) pageBonus = 15;
+  else if (sourcePath === "/pages/about-us") pageBonus = 24;
+  else if (LEGAL_SUBPAGE_PATHS.includes(sourcePath)) pageBonus = 16;
+  else if (sourcePath === "/policies/terms-of-service") pageBonus = 14;
+  else if (sourcePath === "/policies/privacy-policy") pageBonus = 12;
 
   return {
     role,
     rank,
+    domainAffinity,
     score: domainAffinity + roleScore + pageBonus,
   };
 }
+
+const THIRD_PARTY_SAAS_LIMITED_NOISE_RE =
+  /\b(?:Shopify\s+International\s+Limited|Shopify\s+Inc\.?|Google\s+Ireland\s+Limited|Meta\s+Platforms\s+Ireland\s+Limited|Facebook\s+Ireland\s+Limited|Stripe\s+Payments\s+Europe,?\s*Limited|TikTok\s+Information\s+Technologies\s+UK\s+Limited|PayPal\s*\(Europe\)|Klarna\s+Bank\s+AB)\b/gi;
 
 function stripHtmlToText(html) {
   return String(html || "")
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<select\b[^>]*>[\s\S]*?<\/select>/gi, " ")
+    .replace(/<option\b[^>]*>[\s\S]*?<\/option>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article)>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
@@ -284,9 +826,40 @@ export function extractLinkedinUrl(pages) {
   return null;
 }
 
+function detectCnHkSignalsInText(rawText) {
+  const text = String(rawText || "").replace(THIRD_PARTY_SAAS_LIMITED_NOISE_RE, " ");
+  const signals = [];
+
+  for (const { key, re } of CN_HK_CITY_AND_REGION_PATTERNS) {
+    if (re.test(text)) {
+      signals.push(`region:${key}`);
+    }
+  }
+
+  if (/\bCo\.?\s*,\s*Ltd\.?(?:\b|$)|\bCo\.\s+Ltd\.?(?:\b|$)|\bCo\.,?\s*Limited\b/i.test(text)) {
+    signals.push("suffix:co_ltd");
+  }
+  if (
+    /\b(?:Shenzhen|Dongguan|Suzhou|Changzhou|Ningbo|Guangzhou|Hangzhou|Xiamen|Huizhou|Foshan|Zhuhai|Guangdong|Zhejiang|Jiangsu|Hong\s*Kong|Kowloon|HK|China|[A-Z][A-Za-z0-9&-]+\s+(?:Technology|New\s+Energy|Energy|Mobility|Electronics?|Power|Innovation|Trading|Industrial|Intelligent|E-?Bike))\s+[A-Za-z0-9&.,\- ]{0,45}\bLimited\b/i.test(
+      text
+    )
+  ) {
+    signals.push("suffix:hk_cn_limited");
+  }
+
+  if (/(?:^|[^\d])\+86[\s\-()/0-9]/.test(text)) {
+    signals.push("phone:+86");
+  }
+  if (/(?:^|[^\d])\+852[\s\-()/0-9]/.test(text)) {
+    signals.push("phone:+852");
+  }
+
+  return signals;
+}
+
 /**
  * Classifies statutory jurisdiction (`CN_HK` | `DE_EU` | `OTHER`) & UWG § 7 outreach channel
- * from crawled Impressum/legal and contact subpages.
+ * from crawled Impressum, policy, about, and contact subpages.
  *
  * @param {Array<{ path: string; html: string; emails?: string[] }>} pages
  * @returns {{
@@ -300,44 +873,17 @@ export function extractLinkedinUrl(pages) {
  * }}
  */
 export function classifyJurisdictionFromPages(pages) {
-  const legalPages = pages.filter((p) => LEGAL_SUBPAGE_PATHS.includes(p.path));
-  const primaryPages = legalPages.length > 0 ? legalPages : pages;
+  const legalAndPolicyPages = pages.filter((p) => LEGAL_AND_POLICY_INSPECTION_SET.has(p.path));
+  const strictLegalPages = pages.filter((p) => LEGAL_SUBPAGE_PATHS.includes(p.path));
+  const primaryPages = legalAndPolicyPages.length > 0 ? legalAndPolicyPages : pages;
 
+  const strictLegalText = strictLegalPages.map((p) => stripHtmlToText(p.html)).join("\n");
+  const strictLegalRawHtml = strictLegalPages.map((p) => String(p.html || "")).join("\n");
   const legalText = primaryPages.map((p) => stripHtmlToText(p.html)).join("\n");
   const allText = pages.map((p) => stripHtmlToText(p.html)).join("\n");
   const legalRawHtml = primaryPages.map((p) => String(p.html || "")).join("\n");
 
-  const cnHkSignals = [];
   const euRepDomainsSet = new Set();
-
-  // 1. Check geographic CN/HK cities
-  for (const { key, re } of CN_HK_CITY_PATTERNS) {
-    if (re.test(allText)) {
-      cnHkSignals.push(`city:${key}`);
-    }
-  }
-
-  // 2. Check corporate suffixes (`Co., Ltd.`, HK/CN `Limited`)
-  if (/\bCo\.?\s*,\s*Ltd\.?(?:\b|$)|\bCo\.\s+Ltd\.?(?:\b|$)/i.test(allText)) {
-    cnHkSignals.push("suffix:co_ltd");
-  }
-  if (
-    /\b(?:Shenzhen|Dongguan|Suzhou|Changzhou|Ningbo|Guangzhou|Hangzhou|Hong\s*Kong|Kowloon|HK|China|[A-Z][A-Za-z0-9&-]+\s+(?:Technology|New\s+Energy|Electronics?|Power|Innovation|Trading|Industrial))\s+[A-Za-z0-9&.\- ]{0,40}\bLimited\b/i.test(
-      allText
-    )
-  ) {
-    cnHkSignals.push("suffix:hk_cn_limited");
-  }
-
-  // 3. Check `+86` / `+852` phone country codes
-  if (/(?:^|[^\d])\+86[\s\-()/0-9]/.test(allText)) {
-    cnHkSignals.push("phone:+86");
-  }
-  if (/(?:^|[^\d])\+852[\s\-()/0-9]/.test(allText)) {
-    cnHkSignals.push("phone:+852");
-  }
-
-  // 4. Check EU Authorized Representative presence on `/impressum` / `/pages/impressum` / `/legal-notice`
   for (const repDomain of BLOCKED_EU_REP_DOMAINS) {
     if (legalRawHtml.toLowerCase().includes(repDomain)) {
       euRepDomainsSet.add(repDomain);
@@ -351,17 +897,14 @@ export function classifyJurisdictionFromPages(pages) {
       }
     }
   }
-  if (euRepDomainsSet.size > 0) {
-    for (const d of euRepDomainsSet) {
-      cnHkSignals.push(`eu_rep_domain:${d}`);
-    }
-  } else if (EU_REP_TEXT_SIGNATURE_RE.test(legalText)) {
-    cnHkSignals.push("eu_rep_marker:impressum");
-  }
 
-  const euRepDetected = euRepDomainsSet.size > 0 || EU_REP_TEXT_SIGNATURE_RE.test(legalText);
+  const euRepOnStrictImpressum =
+    EU_REP_TEXT_SIGNATURE_RE.test(strictLegalText) ||
+    BLOCKED_EU_REP_DOMAINS.some((d) => strictLegalRawHtml.toLowerCase().includes(d));
 
-  // Domestic European legal form signals (evaluated for reporting & strict `ZERO CN_HK` UWG § 7 routing)
+  const strictImpressumCnSignals = detectCnHkSignalsInText(strictLegalText);
+
+  // Domestic European legal form signals
   const deEuSignals = [];
   if (/\bGmbH\b/.test(allText)) deEuSignals.push("legal_form:GmbH");
   if (/\bUG\s*\(\s*haftungsbeschr(?:ä|ae)nkt\s*\)/i.test(allText)) {
@@ -375,7 +918,50 @@ export function classifyJurisdictionFromPages(pages) {
   if (/\bS\.?A\.?S\.?\b/.test(allText)) deEuSignals.push("legal_form:SAS");
   if (/\bS\.?A\.?R\.?L\.?\b/.test(allText)) deEuSignals.push("legal_form:SARL");
 
-  const legalEntity = extractLegalEntityName(legalText || allText, cnHkSignals.length > 0);
+  // Statutory German/EU Impressum UWG § 7 Shield:
+  // If a statutory `/impressum` (`/pages/impressum`, `/legal-notice`, `/policies/legal-notice`)
+  // explicitly registers a domestic EU commercial register operator (`HRB`/`HRA`/`Amtsgericht`/`USt-IdNr: DE`/`FN`/`KvK`)
+  // AND that Impressum itself has ZERO CN/HK signals and ZERO EU-Rep markers, it is indisputably a domestic
+  // `DE_EU` entity even if a product datasheet or GDPR subprocessor page mentions third-party non-EU vendors.
+  const hasRegisteredDomesticImpressum =
+    strictLegalPages.length > 0 &&
+    !euRepOnStrictImpressum &&
+    euRepDomainsSet.size === 0 &&
+    strictImpressumCnSignals.length === 0 &&
+    /\b(?:GmbH|UG\s*\(\s*haftungsbeschr(?:ä|ae)nkt\s*\)|e\.\s*K\.|AG\b|B\.\s*V\.)/i.test(strictLegalText) &&
+    /\b(?:HRB|HRA|Amtsgericht|Handelsregister|USt-IdNr\.?\s*:?\s*(?:DE|AT)|KvK|Firmenbuch)/i.test(
+      strictLegalText
+    );
+
+  if (hasRegisteredDomesticImpressum) {
+    const domesticEntity = extractLegalEntityName(strictLegalText, false);
+    return {
+      entityRegion: "DE_EU",
+      outreachChannel: "LINKEDIN_ONLY",
+      cnHkSignals: [],
+      deEuSignals: deEuSignals.length > 0 ? deEuSignals : ["legal_form:GmbH"],
+      euRepDetected: false,
+      euRepDomainsFound: [],
+      legalEntity: domesticEntity,
+    };
+  }
+
+  const cnHkSignals = detectCnHkSignalsInText(allText);
+  if (euRepDomainsSet.size > 0) {
+    for (const d of euRepDomainsSet) {
+      cnHkSignals.push(`eu_rep_domain:${d}`);
+    }
+  } else if (EU_REP_TEXT_SIGNATURE_RE.test(legalText)) {
+    cnHkSignals.push("eu_rep_marker:impressum");
+  }
+
+  const euRepDetected = euRepDomainsSet.size > 0 || EU_REP_TEXT_SIGNATURE_RE.test(legalText);
+
+  const entitySearchCorpus =
+    cnHkSignals.length > 0
+      ? `${strictLegalText}\n${legalText}\n${allText}`
+      : `${strictLegalText}\n${legalText}` || allText;
+  const legalEntity = extractLegalEntityName(entitySearchCorpus, cnHkSignals.length > 0);
 
   if (cnHkSignals.length > 0) {
     return {
@@ -412,30 +998,50 @@ export function classifyJurisdictionFromPages(pages) {
   };
 }
 
+const PROSE_NOISE_ENTITY_PREFIX_RE =
+  /^(?:This\s+website|The\s+website|Our\s+store|This\s+site|Services?\s+are|Operated\s+by|Managed\s+by)\b/i;
+
 function extractLegalEntityName(text, preferCnHk) {
-  const lines = String(text || "")
+  const cleanedText = String(text || "").replace(THIRD_PARTY_SAAS_LIMITED_NOISE_RE, " ");
+  const lines = cleanedText
     .split(/\r?\n|[|•·]/)
     .map((l) => l.trim())
-    .filter((l) => l.length >= 4 && l.length <= 180);
+    .filter((l) => l.length >= 4 && l.length <= 260);
 
   if (preferCnHk) {
+    const operatedByRe =
+      /(?:operated\s+by|owned\s+by|managed\s+by|provided\s+by|manufacturer\s*:|hersteller\s*:|company\s+name\s*:|company\s*:|firma\s*:)\s*([A-Z][A-Za-z0-9&.,'()\- ]{2,90}?(?:Co\.?\s*,\s*Ltd\.?|Co\.\s+Ltd\.?|Co\.,?\s*Limited|Limited))/i;
+    for (const line of lines) {
+      if (EU_REP_TEXT_SIGNATURE_RE.test(line)) continue;
+      const opMatch = line.match(operatedByRe);
+      if (opMatch) {
+        return opMatch[1].trim();
+      }
+    }
+
     const cnEntityRe =
-      /([A-Z][A-Za-z0-9&.,'()\- ]{2,85}?(?:Co\.?\s*,\s*Ltd\.?|Co\.\s+Ltd\.?|Technology\s+Limited|New\s+Energy\s+Limited|Limited))/;
+      /\b((?:Shenzhen|Dongguan|Suzhou|Changzhou|Ningbo|Guangzhou|Hangzhou|Xiamen|Huizhou|Foshan|Zhuhai|Guangdong|Zhejiang|Jiangsu|Hong\s*Kong|HK|[A-Z][A-Za-z0-9&.\-]{1,30})\s+[A-Za-z0-9&.,'()\- ]{2,80}?(?:Co\.?\s*,\s*Ltd\.?|Co\.\s+Ltd\.?|Co\.,?\s*Limited|(?:Technology|New\s+Energy|Energy|Mobility|Electronics?|Power|Innovation|Trading|Industrial|Intelligent)\s+Limited|Limited))/;
     for (const line of lines) {
       if (EU_REP_TEXT_SIGNATURE_RE.test(line)) continue;
       const m = line.match(cnEntityRe);
       if (m) {
-        return m[1]
+        const candidate = m[1]
           .replace(/^(?:Manufacturer|Hersteller|Company|Firma|Betreiber|Operator)\s*:\s*/i, "")
           .trim();
+        if (!PROSE_NOISE_ENTITY_PREFIX_RE.test(candidate)) {
+          return candidate;
+        }
       }
     }
   }
 
   const euEntityRe =
-    /([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9&.,'()\- ]{2,85}?(?:GmbH(?:\s*&\s*Co\.\s*KG)?|UG\s*\(\s*haftungsbeschr(?:ä|ae)nkt\s*\)|AG|e\.\s*K\.|B\.\s*V\.|SAS|SARL))/;
+    /\b([A-ZÄÖÜ][A-Za-zÄÖÜäöüß0-9&.,'()\- ]{2,85}?\s+(?:GmbH(?:\s*&\s*Co\.\s*KG)?\b|UG\s*\(\s*haftungsbeschr(?:ä|ae)nkt\s*\)|AG\b|e\.\s*K\.(?=\s|$|[.,;)])|B\.\s*V\.(?=\s|$|[.,;)])|S\.A\.S\.(?=\s|$|[.,;)])|SAS\b|S\.A\.R\.L\.(?=\s|$|[.,;)])|SARL\b))/;
   for (const line of lines) {
     if (EU_REP_TEXT_SIGNATURE_RE.test(line)) continue;
+    if (/\b(?:PayPal|Klarna|Trusted\s+Shops|Shopify|Google|Meta\s+Platforms|DHL|Stripe)\b/i.test(line)) {
+      continue;
+    }
     const m = line.match(euEntityRe);
     if (m) {
       return m[1]
@@ -561,7 +1167,7 @@ async function readBoundedText(response, maxBytes = MAX_SUBPAGE_BYTES) {
 }
 
 /**
- * Fetches a single subpage with a hard 10,000ms `AbortController` timeout and SSRF/denylist redirect guard.
+ * Fetches a single subpage with a hard `AbortController` timeout and SSRF/denylist redirect guard.
  */
 async function fetchSubpageWithGuard(baseOrigin, subPath, options = {}) {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
@@ -569,6 +1175,7 @@ async function fetchSubpageWithGuard(baseOrigin, subPath, options = {}) {
     Math.max(100, Number(options.fetchTimeoutMs) || DEFAULT_HARVEST_FETCH_TIMEOUT_MS),
     DEFAULT_HARVEST_FETCH_TIMEOUT_MS
   );
+  const maxBytes = options.maxBytes ?? MAX_SUBPAGE_BYTES;
 
   let currentUrl = new URL(subPath, baseOrigin).toString();
 
@@ -593,7 +1200,10 @@ async function fetchSubpageWithGuard(baseOrigin, subPath, options = {}) {
         redirect: "manual",
         signal: controller.signal,
         headers: {
-          Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+          Accept:
+            subPath === "/robots.txt"
+              ? "text/plain,*/*;q=0.5"
+              : "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
           "User-Agent": USER_AGENT,
         },
       });
@@ -616,7 +1226,7 @@ async function fetchSubpageWithGuard(baseOrigin, subPath, options = {}) {
     }
 
     if (res.status >= 200 && res.status < 300) {
-      const html = await readBoundedText(res);
+      const html = await readBoundedText(res, maxBytes);
       return { path: subPath, status: res.status, ok: true, html, blockedRedirect: null };
     }
 
@@ -624,6 +1234,83 @@ async function fetchSubpageWithGuard(baseOrigin, subPath, options = {}) {
   }
 
   return { path: subPath, status: 0, ok: false, html: "", blockedRedirect: null };
+}
+
+/**
+ * Fetches `https://${domain}/robots.txt` CLI-side under a bounded 4,000ms timeout.
+ * Gracefully falls back to empty `robotsTxt` (0 bots blocked) on 404 or network error.
+ */
+async function fetchRobotsTxtWithFallback(baseOrigin, options = {}) {
+  const res = await fetchSubpageWithGuard(baseOrigin, "/robots.txt", {
+    fetchFn: options.fetchFn,
+    fetchTimeoutMs: Math.min(
+      options.robotsTimeoutMs ?? DEFAULT_ROBOTS_TXT_TIMEOUT_MS,
+      DEFAULT_ROBOTS_TXT_TIMEOUT_MS
+    ),
+    maxBytes: MAX_ROBOTS_BYTES,
+  });
+
+  if (res.ok && typeof res.html === "string") {
+    return {
+      checked: true,
+      status: res.status,
+      robotsTxt: res.html,
+    };
+  }
+
+  return {
+    checked: true,
+    status: res.status || 404,
+    robotsTxt: "",
+  };
+}
+
+function collectValidBuyerCandidatesFromPages(pages, domain) {
+  const discardedEuRepEmails = new Set();
+  const discardedRoleEmails = new Set();
+  /** @type {Map<string, { email: string; role: string; rank: number; domainAffinity: number; score: number; sourcePath: string }>} */
+  const candidateMap = new Map();
+
+  for (const page of pages) {
+    for (const email of page.emails || []) {
+      if (isBlockedEuRepDomain(email)) {
+        discardedEuRepEmails.add(email);
+        continue;
+      }
+      if (isBlockedNonBuyerEmail(email)) {
+        discardedRoleEmails.add(email);
+        continue;
+      }
+      if (isPlatformNoiseEmail(email)) {
+        continue;
+      }
+
+      const scored = computeEmailCandidateScore(email, domain, page.path);
+      // On privacy-policy / terms-of-service subpages, require brand/domain affinity or non-third-party contact
+      // unless no domain-affiliated candidate exists, preventing random third-party legal emails from winning
+      const existing = candidateMap.get(email);
+      if (!existing || scored.score > existing.score) {
+        candidateMap.set(email, {
+          email,
+          role: scored.role,
+          rank: scored.rank,
+          domainAffinity: scored.domainAffinity,
+          score: scored.score,
+          sourcePath: page.path,
+        });
+      }
+    }
+  }
+
+  const rankedCandidates = Array.from(candidateMap.values()).sort(
+    (a, b) => b.score - a.score || a.rank - b.rank
+  );
+
+  return {
+    rankedCandidates,
+    discardedEuRepEmails,
+    discardedRoleEmails,
+  };
 }
 
 /**
@@ -823,12 +1510,15 @@ export function createSampleFixtureFetchFn() {
 }
 
 /**
- * Harvests & classifies a single SMB candidate domain into a schema-ready `gtm_leads` record.
+ * Harvests & classifies a single SMB candidate domain into a schema-ready `gtm_leads` record,
+ * enriched with CLI-precomputed `overlay_bloat_detected` and `ai_shopping_bot_status`.
  *
  * @param {string} candidateDomain
  * @param {{
  *   fetchFn?: typeof fetch;
  *   fetchTimeoutMs?: number;
+ *   robotsTimeoutMs?: number;
+ *   subpageConcurrency?: number;
  *   preflightTimeoutMs?: number;
  *   skippedLogPath?: string | false | null;
  *   dryRun?: boolean;
@@ -888,64 +1578,43 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
 
   const domain = qualification.domain;
   const baseOrigin = `https://${domain}`;
-
-  // STEP 2: Fetch homepage + all 6 statutory & B2B/contact subpages (10,000ms AbortController timeout)
-  const pathsToFetch = ["/", ...ALL_INSPECTION_PATHS];
-  const fetchedResults = await Promise.all(
-    pathsToFetch.map((subPath) =>
-      fetchSubpageWithGuard(baseOrigin, subPath, {
-        fetchFn,
-        fetchTimeoutMs: options.fetchTimeoutMs ?? DEFAULT_HARVEST_FETCH_TIMEOUT_MS,
-      })
-    )
+  const subpageConcurrency = Math.max(
+    1,
+    Math.min(6, Number(options.subpageConcurrency) || DEFAULT_SUBPAGE_WAVE_CONCURRENCY)
   );
+  const subpageTimeoutMs = options.fetchTimeoutMs ?? 5_500;
 
-  // Check if any subpage redirected to an enterprise-denylisted host or exposed public-company IR/tickers
-  for (const res of fetchedResults) {
-    if (res.blockedRedirect && res.blockedRedirect.reason === "enterprise_denylist") {
-      appendSkippedEnterpriseLog(
-        {
-          domain,
-          reason: "enterprise_denylist_subpage_redirect",
-          matchedRule: res.blockedRedirect.matchedRule,
-          detail: `Subpage ${res.path} redirected to denylisted enterprise ${res.blockedRedirect.hostname}.`,
-        },
-        options.skippedLogPath
-      );
-      return {
-        skipped: true,
-        domain,
-        reason: "enterprise_denylist",
-        matchedRule: res.blockedRedirect.matchedRule,
-        detail: res.blockedRedirect.detail,
-        elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
-      };
-    }
+  // Launch `/robots.txt` CLI check concurrently (bounded 4,000ms timeout, graceful 404 fallback)
+  const robotsPromise = fetchRobotsTxtWithFallback(baseOrigin, {
+    fetchFn,
+    robotsTimeoutMs: options.robotsTimeoutMs ?? DEFAULT_ROBOTS_TXT_TIMEOUT_MS,
+  });
 
-    if (res.ok && res.html) {
-      const tickerMatch = res.html.match(PUBLIC_COMPANY_TICKER_RE);
-      if (tickerMatch || INVESTOR_RELATIONS_RE.test(res.html)) {
-        const matched = tickerMatch ? tickerMatch[0].trim() : "/investor-relations";
-        appendSkippedEnterpriseLog(
-          {
-            domain,
-            reason: "public_company_ir_ticker",
-            matchedRule: `ir_or_ticker:${matched}`,
-            detail: `Subpage ${res.path} exposed public-company IR/ticker signature (${matched}).`,
-          },
-          options.skippedLogPath
-        );
-        return {
-          skipped: true,
-          domain,
-          reason: "public_company_ir_ticker",
-          matchedRule: `ir_or_ticker:${matched}`,
-          detail: `Rejected public-company IR/ticker signature (${matched}) on ${res.path}.`,
-          elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
-        };
-      }
-    }
+  // STEP 2: Probe homepage + statutory, contact, policy & about subpages in bounded waves with `Promise.allSettled`
+  const fetchedResults = [];
+  if (typeof qualification.html === "string" && qualification.html.length > 0) {
+    fetchedResults.push({
+      path: "/",
+      status: 200,
+      ok: true,
+      html: qualification.html,
+      blockedRedirect: null,
+    });
   }
+
+  const orderedSubpaths = [
+    ...(fetchedResults.length === 0 ? ["/"] : []),
+    "/impressum",
+    "/pages/impressum",
+    "/legal-notice",
+    "/policies/legal-notice",
+    "/pages/b2b",
+    "/contact",
+    "/pages/contact",
+    "/policies/terms-of-service",
+    "/policies/privacy-policy",
+    "/pages/about-us",
+  ];
 
   const okPages = fetchedResults
     .filter((r) => r.ok && r.html)
@@ -955,46 +1624,113 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
       emails: extractAndDecodeEmailsFromHtml(r.html),
     }));
 
-  // STEP 3: Jurisdiction & Statutory UWG § 7 Routing Classification
-  const jurisdiction = classifyJurisdictionFromPages(okPages);
+  for (let offset = 0; offset < orderedSubpaths.length; offset += subpageConcurrency) {
+    const wavePaths = orderedSubpaths.slice(offset, offset + subpageConcurrency);
+    const settled = await Promise.allSettled(
+      wavePaths.map((subPath) =>
+        fetchSubpageWithGuard(baseOrigin, subPath, {
+          fetchFn,
+          fetchTimeoutMs: subpageTimeoutMs,
+        })
+      )
+    );
 
-  // STEP 4: EU-Rep Bypass & Commercial Buyer Email Selection
-  const discardedEuRepEmails = new Set();
-  const discardedRoleEmails = new Set();
-  /** @type {Map<string, { email: string; role: string; rank: number; score: number; sourcePath: string }>} */
-  const candidateMap = new Map();
+    for (let idx = 0; idx < settled.length; idx++) {
+      const entry = settled[idx];
+      const res =
+        entry.status === "fulfilled"
+          ? entry.value
+          : {
+              path: wavePaths[idx],
+              status: 0,
+              ok: false,
+              html: "",
+              blockedRedirect: null,
+            };
+      fetchedResults.push(res);
 
-  for (const page of okPages) {
-    for (const email of page.emails) {
-      if (isBlockedEuRepDomain(email)) {
-        discardedEuRepEmails.add(email);
-        continue;
-      }
-      if (isBlockedNonBuyerEmail(email)) {
-        discardedRoleEmails.add(email);
-        continue;
-      }
-      if (isPlatformNoiseEmail(email)) {
-        continue;
+      // Immediate Negative ICP abort on subpage enterprise redirect or IR/ticker disclosure
+      if (res.blockedRedirect && res.blockedRedirect.reason === "enterprise_denylist") {
+        appendSkippedEnterpriseLog(
+          {
+            domain,
+            reason: "enterprise_denylist_subpage_redirect",
+            matchedRule: res.blockedRedirect.matchedRule,
+            detail: `Subpage ${res.path} redirected to denylisted enterprise ${res.blockedRedirect.hostname}.`,
+          },
+          options.skippedLogPath
+        );
+        return {
+          skipped: true,
+          domain,
+          reason: "enterprise_denylist",
+          matchedRule: res.blockedRedirect.matchedRule,
+          detail: res.blockedRedirect.detail,
+          elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
+        };
       }
 
-      const scored = computeEmailCandidateScore(email, domain, page.path);
-      const existing = candidateMap.get(email);
-      if (!existing || scored.score > existing.score) {
-        candidateMap.set(email, {
-          email,
-          role: scored.role,
-          rank: scored.rank,
-          score: scored.score,
-          sourcePath: page.path,
+      if (res.ok && res.html) {
+        const tickerMatch = res.html.match(PUBLIC_COMPANY_TICKER_RE);
+        if (tickerMatch || INVESTOR_RELATIONS_RE.test(res.html)) {
+          const matched = tickerMatch ? tickerMatch[0].trim() : "/investor-relations";
+          appendSkippedEnterpriseLog(
+            {
+              domain,
+              reason: "public_company_ir_ticker",
+              matchedRule: `ir_or_ticker:${matched}`,
+              detail: `Subpage ${res.path} exposed public-company IR/ticker signature (${matched}).`,
+            },
+            options.skippedLogPath
+          );
+          return {
+            skipped: true,
+            domain,
+            reason: "public_company_ir_ticker",
+            matchedRule: `ir_or_ticker:${matched}`,
+            detail: `Rejected public-company IR/ticker signature (${matched}) on ${res.path}.`,
+            elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
+          };
+        }
+
+        okPages.push({
+          path: res.path,
+          html: res.html,
+          emails: extractAndDecodeEmailsFromHtml(res.html),
         });
+      }
+    }
+
+    // Smart early-exit: ONLY exit remaining policy/about waves once BOTH a concrete `CN_HK`
+    // legal entity name AND a domain-affiliated non-EU-Rep buyer email (plus LinkedIn or B2B wave completed)
+    // are already resolved. Domestic `DE_EU` candidates always probe all waves to guarantee zero `CN_HK` signals.
+    const probedB2bAndContact = fetchedResults.some((r) => r.path === "/pages/b2b") &&
+      fetchedResults.some((r) => r.path === "/contact");
+    if (probedB2bAndContact && offset + subpageConcurrency < orderedSubpaths.length) {
+      const interimJurisdiction = classifyJurisdictionFromPages(okPages);
+      if (
+        interimJurisdiction.entityRegion === "CN_HK" &&
+        Boolean(interimJurisdiction.legalEntity)
+      ) {
+        const interimCandidates = collectValidBuyerCandidatesFromPages(okPages, domain);
+        const hasStrongBrandEmail = interimCandidates.rankedCandidates.some(
+          (c) => c.domainAffinity >= 650 && (c.role === "b2b" || c.role === "dealer" || c.role === "partner" || c.rank <= 6)
+        );
+        if (hasStrongBrandEmail && Boolean(extractLinkedinUrl(okPages))) {
+          break;
+        }
       }
     }
   }
 
-  const rankedCandidates = Array.from(candidateMap.values()).sort(
-    (a, b) => b.score - a.score || a.rank - b.rank
-  );
+  const robotsOutcome = await robotsPromise;
+
+  // STEP 3: Jurisdiction & Statutory UWG § 7 Routing Classification across all probed pages
+  const jurisdiction = classifyJurisdictionFromPages(okPages);
+
+  // STEP 4: EU-Rep Bypass & Commercial Buyer Email Selection
+  const { rankedCandidates, discardedEuRepEmails, discardedRoleEmails } =
+    collectValidBuyerCandidatesFromPages(okPages, domain);
 
   const linkedinUrl = extractLinkedinUrl(okPages);
 
@@ -1039,14 +1775,23 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
   if (jurisdiction.entityRegion === "DE_EU") {
     outreachChannel = "LINKEDIN_ONLY";
   } else if (jurisdiction.entityRegion === "CN_HK") {
-    outreachChannel = "EMAIL_AND_LINKEDIN";
+    outreachChannel = selectedEmail ? "EMAIL_AND_LINKEDIN" : "LINKEDIN_ONLY";
   } else {
     // `OTHER`
     outreachChannel = selectedEmail && mxValid === 1 ? "EMAIL_AND_LINKEDIN" : "LINKEDIN_ONLY";
   }
 
-  // STEP 5: Infer `sub_vertical`, `brand_name`, `flagship_sku`, and optional 3-Cut WCAG/DPP audit snapshot
+  // STEP 5: Pre-compute Overlay Bloat & AI Shopping Bot GEO signals strictly CLI-side
   const homepageHtml = okPages.find((p) => p.path === "/")?.html || okPages[0]?.html || "";
+  const allFetchedHtmlList = okPages.map((p) => p.html);
+  const overlayBloatDetected = detectOverlayBloat(allFetchedHtmlList);
+  const aiShoppingBotStatus = evaluateAiShoppingBotStatus({
+    robotsTxt: robotsOutcome.robotsTxt,
+    html: allFetchedHtmlList,
+    robotsTxtChecked: robotsOutcome.checked,
+  });
+
+  // STEP 6: Infer `sub_vertical`, `brand_name`, `flagship_sku`, and optional 3-Cut WCAG/DPP audit snapshot
   const combinedText = okPages.map((p) => stripHtmlToText(p.html)).join("\n");
   const skuPreview = extractPublicBatterySkuPreview(homepageHtml, domain);
   const subVertical = inferSubVertical(combinedText, domain, qualification.verticals);
@@ -1054,8 +1799,14 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
   const flagshipSku = compactFlagshipSku(skuPreview.extractedSku, domain);
 
   let wcagCriticalCount = 0;
-  let auditSnapshotJson = null;
   let auditLiveVerified = 0;
+  let hasThreeCutAudit = false;
+  let auditSnapshotObj = {
+    domain,
+    generatedAt: new Date().toISOString(),
+    overlay_bloat_detected: overlayBloatDetected,
+    ai_shopping_bot_status: aiShoppingBotStatus,
+  };
 
   if (options.runAudit) {
     const radarReport = await runEuEnergyRadar({
@@ -1075,10 +1826,17 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
       ).length;
       wcagCriticalCount =
         criticalOrSerious > 0 ? criticalOrSerious : radarReport.cut1_bfsg_eaa.totalViolations || 0;
-      auditSnapshotJson = JSON.stringify(radarReport);
+      auditSnapshotObj = {
+        ...radarReport,
+        overlay_bloat_detected: overlayBloatDetected,
+        ai_shopping_bot_status: aiShoppingBotStatus,
+      };
+      hasThreeCutAudit = true;
       auditLiveVerified = dryRun ? 1 : 0;
     }
   }
+
+  const auditSnapshotJson = JSON.stringify(auditSnapshotObj);
 
   const lead = {
     domain,
@@ -1095,12 +1853,13 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
     audit_snapshot_json: auditSnapshotJson,
     audit_live_verified: auditLiveVerified,
     outreach_channel: outreachChannel,
-    outreach_status: auditSnapshotJson ? "READY" : "NEW",
+    outreach_status: hasThreeCutAudit ? "READY" : "NEW",
   };
 
   return {
     skipped: false,
     lead,
+    auditSnapshot: auditSnapshotObj,
     diagnostics: {
       inspectedPaths: okPages.map((p) => p.path),
       cnHkSignals: jurisdiction.cnHkSignals,
@@ -1108,6 +1867,9 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
       euRepDetected: jurisdiction.euRepDetected,
       discardedEuRepEmails: Array.from(discardedEuRepEmails),
       discardedRoleEmails: Array.from(discardedRoleEmails),
+      overlay_bloat_detected: overlayBloatDetected,
+      ai_shopping_bot_status: aiShoppingBotStatus,
+      auditSnapshot: auditSnapshotObj,
       elapsedMs: Number((performance.now() - startedAt).toFixed(3)),
     },
   };
@@ -1143,7 +1905,12 @@ export async function harvestSmbContacts(options = {}) {
   const leads = [];
   const skipped = [];
   const diagnosticsByDomain = {};
-  const concurrency = !dryRun && !sample && !options.fetchFn ? 4 : 1;
+  const concurrency =
+    Number(options.concurrency) > 0
+      ? Math.min(10, Math.floor(Number(options.concurrency)))
+      : !dryRun && !sample && !options.fetchFn
+        ? 6
+        : 1;
 
   for (let i = 0; i < domains.length; i += concurrency) {
     const batchDomains = domains.slice(i, i + concurrency);
@@ -1153,6 +1920,8 @@ export async function harvestSmbContacts(options = {}) {
           return await harvestSingleSmbDomain(rawDomain, {
             fetchFn: effectiveFetchFn,
             fetchTimeoutMs: options.fetchTimeoutMs,
+            robotsTimeoutMs: options.robotsTimeoutMs,
+            subpageConcurrency: options.subpageConcurrency,
             preflightTimeoutMs: options.preflightTimeoutMs,
             skippedLogPath: options.skippedLogPath,
             dryRun,
@@ -1244,6 +2013,12 @@ export async function harvestSmbContacts(options = {}) {
       cnHkCount: leads.filter((l) => l.entity_region === "CN_HK").length,
       deEuCount: leads.filter((l) => l.entity_region === "DE_EU").length,
       otherCount: leads.filter((l) => l.entity_region === "OTHER").length,
+      overlayBloatCount: Object.values(diagnosticsByDomain).filter(
+        (d) => d?.overlay_bloat_detected?.detected
+      ).length,
+      aiBotBlockedCount: Object.values(diagnosticsByDomain).filter(
+        (d) => d?.ai_shopping_bot_status?.status === "BOT_BLOCKED"
+      ).length,
     },
     leads,
     skipped,

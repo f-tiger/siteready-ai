@@ -149,6 +149,21 @@ export async function handleEuScorecardsSitemapGet(
   const nowIso = new Date().toISOString();
 
   let rows: VerifiedScorecardLeadRow[] = [];
+  let optedOutSet = new Set<string>();
+  try {
+    const optoutRes = await env.DB_EU.prepare(
+      "SELECT domain FROM gtm_public_optouts LIMIT 10000"
+    )
+      .all<{ domain: string }>()
+      .catch(() => ({ results: [] }));
+    for (const r of optoutRes?.results ?? []) {
+      const norm = normalizeDomainSlug(typeof r?.domain === "string" ? r.domain : "");
+      if (norm) optedOutSet.add(norm);
+    }
+  } catch {
+    optedOutSet = new Set<string>();
+  }
+
   try {
     const queryResult = await env.DB_EU.prepare(
       `SELECT domain, updated_at
@@ -159,7 +174,10 @@ export async function handleEuScorecardsSitemapGet(
     ).all<VerifiedScorecardLeadRow>();
 
     if (Array.isArray(queryResult?.results)) {
-      rows = queryResult.results;
+      rows = queryResult.results.filter((row) => {
+        const norm = normalizeDomainSlug(typeof row?.domain === "string" ? row.domain : "");
+        return Boolean(norm && !optedOutSet.has(norm));
+      });
     }
   } catch {
     // Gracefully return an empty `<urlset>` with HTTP 200 if `gtm_leads` is empty or uninitialized

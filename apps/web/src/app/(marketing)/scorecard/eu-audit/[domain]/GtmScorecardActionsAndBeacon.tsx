@@ -295,6 +295,23 @@ export function GtmScorecardActionsAndBeacon({
           </p>
         </div>
       )}
+
+      {/* 1-Line Boutique Agency / Multi-Brand Studio Note */}
+      <p
+        data-agency-multibrand-note="true"
+        className="border-t border-slate-800/80 pt-3 text-[11px] sm:text-xs text-slate-300 leading-relaxed"
+      >
+        <strong className="text-indigo-200">Boutique Agency / Multi-Brand Studio?</strong> Manage up
+        to 25 EU battery SKU lines &amp; dedicated client CNAME hostnames under the{" "}
+        <Link
+          href={`/eu-battery?domain=${encodeURIComponent(domain)}&tier=pro_1420`}
+          className="text-emerald-300 hover:text-emerald-200 font-semibold underline underline-offset-4"
+        >
+          $1,420 Pro Multi-SKU BYOC Tier
+        </Link>{" "}
+        ($1,499/yr minus $79 QR Lock credit, incl. <code>getecoback.com</code> German directory
+        verification).
+      </p>
     </div>
   );
 }
