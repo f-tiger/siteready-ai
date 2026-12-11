@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import axe from "axe-core";
 import { JSDOM } from "jsdom";
 import {
@@ -30,6 +31,8 @@ import {
   checkEnterpriseDenylistSync,
   qualifySmbTarget,
 } from "./qualify-smb-target.mjs";
+
+const AXE_VM_SCRIPT = new vm.Script(axe.source);
 
 export const WCAG_22_AA_TAGS = Object.freeze([
   "wcag2a",
@@ -153,17 +156,32 @@ function summarizeAxeViolations(violations = []) {
   }));
 }
 
+function sanitizeHtmlForJsdomAxe(rawHtml) {
+  const str = String(rawHtml || "<!doctype html><html><body></body></html>");
+  return str
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(
+      /<script\b(?![^>]*type\s*=\s*["']application\/ld\+json["'])[^>]*>[\s\S]*?<\/script>/gi,
+      ""
+    )
+    .replace(
+      /<link\b[^>]*\brel\s*=\s*["']?(?:stylesheet|preload|modulepreload|prefetch)["'\s>][^>]*>/gi,
+      ""
+    )
+    .slice(0, 450_000);
+}
+
 /**
  * Runs deterministic `axe-core` WCAG 2.2 AA evaluation inside an isolated JSDOM window.
  * Used for `--fixture-smb --dry-run` and CI environments without a cached Chromium binary.
  */
 async function runJsdomAxeView(html, viewUrl) {
-  const dom = new JSDOM(String(html || "<!doctype html><html><body></body></html>"), {
+  const dom = new JSDOM(sanitizeHtmlForJsdomAxe(html), {
     url: viewUrl,
     runScripts: "outside-only",
   });
   try {
-    dom.window.eval(axe.source);
+    AXE_VM_SCRIPT.runInContext(dom.getInternalVMContext());
     const axeResults = await dom.window.axe.run(dom.window.document, {
       runOnly: {
         type: "tag",

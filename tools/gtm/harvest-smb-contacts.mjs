@@ -1909,7 +1909,9 @@ export async function harvestSmbContacts(options = {}) {
     Number(options.concurrency) > 0
       ? Math.min(10, Math.floor(Number(options.concurrency)))
       : !dryRun && !sample && !options.fetchFn
-        ? 6
+        ? runAudit
+          ? 4
+          : 6
         : 1;
 
   for (let i = 0; i < domains.length; i += concurrency) {

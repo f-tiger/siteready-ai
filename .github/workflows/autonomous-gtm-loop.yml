@@ -51,7 +51,7 @@ concurrency:
 jobs:
   autonomous-gtm-cycle:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -112,6 +112,7 @@ jobs:
 
       - name: Execute Autonomous GTM Operational Slot
         env:
+          NODE_OPTIONS: "--max-old-space-size=6144"
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
