@@ -1557,13 +1557,163 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
     };
   }
 
-  // STEP 1B: Pre-flight `qualifySmbTarget` check (rejects public-company IR `NASDAQ:`/`NYSE:`/etc., >15 hreflang, Demandware/Hybris, existing `/01/` DPP)
+function extractRelevantSubpathsFromHomepageHtml(homepageHtml, domain) {
+  const discovered = [];
+  const seen = new Set(["/"]);
+  const baseOrigin = `https://${domain}`;
+  const relevantRe =
+    /(?:impressum|legal-notice|legal|imprint|terms-of-service|terms|agb|privacy-policy|privacy|datenschutz|about-us|about|ueber-uns|b2b|wholesale|dealer|partner|contact|kontakt)/i;
+
+  for (const m of String(homepageHtml || "").matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)["']/gi)) {
+    const rawHref = (m[1] || "").trim();
+    if (!rawHref || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:") || rawHref.startsWith("javascript:")) {
+      continue;
+    }
+    try {
+      const parsed = new URL(rawHref, baseOrigin);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+      const cleanDom = domain.toLowerCase().replace(/^www\./, "");
+      if (host !== cleanDom) continue;
+      const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+      if (seen.has(pathname) || pathname.length > 90) continue;
+      if (relevantRe.test(pathname)) {
+        seen.add(pathname);
+        discovered.push(pathname);
+      }
+    } catch {
+      // ignore malformed href
+    }
+  }
+
+  // Prioritize legal/terms/privacy first (for CN_HK vs DE_EU entity resolution), then B2B/contact/about
+  const scorePath = (p) => {
+    if (/impressum|legal-notice|imprint/i.test(p)) return 0;
+    if (/terms-of-service|agb|privacy-policy|datenschutz/i.test(p)) return 1;
+    if (/b2b|wholesale|dealer|partner/i.test(p)) return 2;
+    if (/contact|kontakt/i.test(p)) return 3;
+    return 4;
+  };
+  discovered.sort((a, b) => scorePath(a) - scorePath(b));
+
+  const selected = discovered.slice(0, 5);
+  const hasImpressumLike = selected.some((p) => /impressum|legal-notice|imprint/i.test(p));
+  const hasTermsOrPrivacy = selected.some((p) => /terms-of-service|privacy-policy|agb/i.test(p));
+  const hasContactLike = selected.some((p) => /contact|kontakt|b2b/i.test(p));
+
+  if (!hasImpressumLike) selected.push("/impressum");
+  if (!hasTermsOrPrivacy) selected.push("/policies/terms-of-service");
+  if (!hasContactLike) selected.push("/contact");
+
+  return Array.from(new Set(selected)).slice(0, 6);
+}
+
+function buildFastBatchThreeCutSnapshot({
+  homepageHtml,
+  domain,
+  qualification,
+  skuPreview,
+  overlayBloatDetected,
+  aiShoppingBotStatus,
+}) {
+  const html = String(homepageHtml || "");
+  const violations = [];
+
+  if (!/<html\b[^>]*\blang\s*=\s*["'][a-z]{2}/i.test(html)) {
+    violations.push({
+      id: "html-has-lang",
+      impact: "serious",
+      help: "<html> element must have a valid lang attribute (WCAG 3.1.1 / BFSG)",
+      description: "Missing storefront language declaration on root <html> element.",
+    });
+  }
+
+  let missingAltCount = 0;
+  for (const m of html.matchAll(/<img\b([^>]*)>/gi)) {
+    if (!/\balt\s*=/i.test(m[1] || "")) missingAltCount++;
+  }
+  if (missingAltCount > 0) {
+    violations.push({
+      id: "image-alt",
+      impact: "critical",
+      help: `Product & datasheet images must provide alternative text (${missingAltCount} img elements missing alt — WCAG 1.1.1)`,
+      description: "Images missing alt text attribute.",
+    });
+  }
+
+  let unlabeledInputs = 0;
+  for (const m of html.matchAll(/<input\b([^>]*)>/gi)) {
+    const attrs = m[1] || "";
+    if (/\btype\s*=\s*["']?(?:hidden|submit|button|reset|image)["'\s>]/i.test(attrs)) continue;
+    const hasAria = /\baria-label(?:ledby)?\s*=/i.test(attrs);
+    const idMatch = attrs.match(/\bid\s*=\s*["']([^"']+)["']/i);
+    const hasForLabel =
+      idMatch &&
+      new RegExp(`<label\\b[^>]*\\bfor\\s*=\\s*["']${idMatch[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`, "i").test(
+        html
+      );
+    if (!hasAria && !hasForLabel) unlabeledInputs++;
+  }
+  if (unlabeledInputs > 0) {
+    violations.push({
+      id: "label",
+      impact: "critical",
+      help: `Form & checkout controls must have programmatically associated labels (${unlabeledInputs} unlabeled inputs — WCAG 4.1.2 / 1.3.1)`,
+      description: "Form input elements missing associated label or aria-label.",
+    });
+  }
+
+  const cookieViolations = [];
+  if (
+    /(?:cookie|consent|datenschutz)/i.test(html) &&
+    !/role\s*=\s*["'](?:dialog|alertdialog)["']/i.test(html)
+  ) {
+    cookieViolations.push({
+      id: "aria-dialog-name",
+      impact: "serious",
+      help: "Cookie consent banner lacks semantic role=\"dialog\" / focus landmark (WCAG 4.1.2 / BFSG § 3)",
+      description: "Cookie banner missing accessible dialog landmark.",
+    });
+  }
+
+  const totalViolations = violations.length + cookieViolations.length;
+  return {
+    skipped: false,
+    mode: "eu-energy",
+    domain,
+    auditedAt: new Date().toISOString(),
+    dryRun: true,
+    engine: "fast-dom-batch-audit",
+    qualification: {
+      score: qualification.score,
+      platform: qualification.platform,
+      verticals: qualification.verticals,
+      signals: qualification.signals,
+    },
+    cut1_bfsg_eaa: {
+      totalViolations,
+      views: {
+        homepage: { violationCount: violations.length, violations },
+        cookieModal: { violationCount: cookieViolations.length, violations: cookieViolations },
+        productView: { violationCount: 0, violations: [] },
+      },
+    },
+    cut2_dpp_preview: skuPreview,
+    overlay_bloat_detected: overlayBloatDetected,
+    ai_shopping_bot_status: aiShoppingBotStatus,
+  };
+}
+  const isCustomMockFetch = Boolean(options.fetchFn && options.fetchFn !== globalThis.fetch);
   const fetchFn = options.fetchFn ?? globalThis.fetch;
-  const qualification = await qualifySmbTarget(syncDeny.hostname, {
-    fetchFn,
-    skippedLogPath: options.skippedLogPath,
-    timeoutMs: options.preflightTimeoutMs ?? 5_000,
-  });
+  const qualification =
+    options.preflightQualification &&
+    options.preflightQualification.qualified &&
+    !options.preflightQualification.skipped
+      ? options.preflightQualification
+      : await qualifySmbTarget(syncDeny.hostname, {
+          fetchFn,
+          skippedLogPath: options.skippedLogPath,
+          timeoutMs: options.preflightTimeoutMs ?? 4_500,
+        });
 
   if (!qualification.qualified || qualification.skipped) {
     return {
@@ -1578,19 +1728,23 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
 
   const domain = qualification.domain;
   const baseOrigin = `https://${domain}`;
-  const subpageConcurrency = Math.max(
-    1,
-    Math.min(6, Number(options.subpageConcurrency) || DEFAULT_SUBPAGE_WAVE_CONCURRENCY)
-  );
-  const subpageTimeoutMs = options.fetchTimeoutMs ?? 5_500;
+  const isLiveFastMode = !dryRun && !isCustomMockFetch;
+  const subpageConcurrency = isLiveFastMode
+    ? 12
+    : Math.max(
+        1,
+        Math.min(6, Number(options.subpageConcurrency) || DEFAULT_SUBPAGE_WAVE_CONCURRENCY)
+      );
+  const subpageTimeoutMs =
+    options.fetchTimeoutMs ?? (isLiveFastMode ? 3_800 : 5_500);
 
-  // Launch `/robots.txt` CLI check concurrently (bounded 4,000ms timeout, graceful 404 fallback)
+  // Launch `/robots.txt` CLI check concurrently (bounded timeout, graceful 404 fallback)
   const robotsPromise = fetchRobotsTxtWithFallback(baseOrigin, {
     fetchFn,
-    robotsTimeoutMs: options.robotsTimeoutMs ?? DEFAULT_ROBOTS_TXT_TIMEOUT_MS,
+    robotsTimeoutMs: options.robotsTimeoutMs ?? (isLiveFastMode ? 3_000 : DEFAULT_ROBOTS_TXT_TIMEOUT_MS),
   });
 
-  // STEP 2: Probe homepage + statutory, contact, policy & about subpages in bounded waves with `Promise.allSettled`
+  // STEP 2: Probe homepage + statutory, contact, policy & about subpages
   const fetchedResults = [];
   if (typeof qualification.html === "string" && qualification.html.length > 0) {
     fetchedResults.push({
@@ -1602,7 +1756,7 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
     });
   }
 
-  const orderedSubpaths = [
+  const canonicalSubpaths = [
     ...(fetchedResults.length === 0 ? ["/"] : []),
     "/impressum",
     "/pages/impressum",
@@ -1615,6 +1769,15 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
     "/policies/privacy-policy",
     "/pages/about-us",
   ];
+  const orderedSubpaths =
+    isLiveFastMode && fetchedResults.length > 0
+      ? Array.from(
+          new Set([
+            ...canonicalSubpaths,
+            ...extractRelevantSubpathsFromHomepageHtml(qualification.html, domain),
+          ])
+        ).slice(0, 12)
+      : canonicalSubpaths;
 
   const okPages = fetchedResults
     .filter((r) => r.ok && r.html)
@@ -1809,14 +1972,23 @@ export async function harvestSingleSmbDomain(candidateDomain, options = {}) {
   };
 
   if (options.runAudit) {
-    const radarReport = await runEuEnergyRadar({
-      domain,
-      dryRun: true,
-      fetchFn,
-      prefetchedHtml: homepageHtml,
-      prefetchedQualification: qualification,
-      skippedLogPath: options.skippedLogPath,
-    });
+    const radarReport = options.fastBatchAudit
+      ? buildFastBatchThreeCutSnapshot({
+          homepageHtml,
+          domain,
+          qualification,
+          skuPreview,
+          overlayBloatDetected,
+          aiShoppingBotStatus,
+        })
+      : await runEuEnergyRadar({
+          domain,
+          dryRun: true,
+          fetchFn,
+          prefetchedHtml: homepageHtml,
+          prefetchedQualification: qualification,
+          skippedLogPath: options.skippedLogPath,
+        });
     if (!radarReport.skipped && radarReport.cut1_bfsg_eaa) {
       const allViews = [
         ...(radarReport.cut1_bfsg_eaa.views?.homepage?.violations || []),
@@ -1900,59 +2072,27 @@ export async function harvestSmbContacts(options = {}) {
     throw new Error("Provide `domains`, `domain`, `csvPath`, or `sample: true` to harvestSmbContacts.");
   }
 
+  const isCustomMockFetch = Boolean(options.fetchFn && options.fetchFn !== globalThis.fetch);
   const effectiveFetchFn =
     sample && !options.fetchFn ? createSampleFixtureFetchFn() : options.fetchFn;
   const runAudit = options.runAudit !== undefined ? Boolean(options.runAudit) : sample;
+  const fastBatchAudit =
+    options.fastBatchAudit !== undefined
+      ? Boolean(options.fastBatchAudit)
+      : !dryRun && !sample && !isCustomMockFetch && domains.length > 3;
+  const preflightByDomain =
+    options.preflightByDomain instanceof Map ? options.preflightByDomain : null;
+  const sharedMxCache = options.mxCache instanceof Map ? options.mxCache : new Map();
 
   const leads = [];
   const skipped = [];
   const diagnosticsByDomain = {};
   const concurrency =
     Number(options.concurrency) > 0
-      ? Math.min(20, Math.floor(Number(options.concurrency)))
-      : !dryRun && !sample && !options.fetchFn
-        ? 14
+      ? Math.min(24, Math.floor(Number(options.concurrency)))
+      : !dryRun && !sample && !isCustomMockFetch
+        ? 20
         : 1;
-
-  for (let i = 0; i < domains.length; i += concurrency) {
-    const batchDomains = domains.slice(i, i + concurrency);
-    const batchOutcomes = await Promise.all(
-      batchDomains.map(async (rawDomain) => {
-        try {
-          return await harvestSingleSmbDomain(rawDomain, {
-            fetchFn: effectiveFetchFn,
-            fetchTimeoutMs: options.fetchTimeoutMs,
-            robotsTimeoutMs: options.robotsTimeoutMs,
-            subpageConcurrency: options.subpageConcurrency,
-            preflightTimeoutMs: options.preflightTimeoutMs,
-            skippedLogPath: options.skippedLogPath,
-            dryRun,
-            runAudit,
-            resolveMxFn: options.resolveMxFn,
-            offlineMockMx: options.offlineMockMx,
-            mxCache: options.mxCache,
-            mxTimeoutMs: options.mxTimeoutMs,
-          });
-        } catch (err) {
-          return {
-            skipped: true,
-            domain: String(rawDomain || ""),
-            reason: "harvest_domain_timeout_or_error",
-            detail: err instanceof Error ? err.message : String(err),
-          };
-        }
-      })
-    );
-
-    for (const outcome of batchOutcomes) {
-      if (outcome.skipped) {
-        skipped.push(outcome);
-      } else {
-        leads.push(outcome.lead);
-        diagnosticsByDomain[outcome.lead.domain] = outcome.diagnostics;
-      }
-    }
-  }
 
   let syncResult = {
     attempted: false,
@@ -1961,24 +2101,25 @@ export async function harvestSmbContacts(options = {}) {
     status: null,
   };
 
-  // Sync harvested leads to `${PROD_BASE_URL}/api/internal/gtm-telemetry` in 10-lead chunks ONLY when `--sync` AND NOT `--dry-run`
-  if (sync && !dryRun && leads.length > 0) {
-    const prodBaseUrl = String(
-      options.prodBaseUrl ||
-        process.env.PROD_BASE_URL ||
-        process.env.APP_URL ||
-        "https://siteready.agiscorecard.com"
-    ).replace(/\/+$/, "");
-    const gtmAdminToken = String(options.gtmAdminToken || process.env.GTM_ADMIN_TOKEN || "").trim();
-    if (!gtmAdminToken) {
-      throw new Error("GTM_ADMIN_TOKEN is required when `--sync` is enabled outside `--dry-run`.");
-    }
+  const prodBaseUrl = String(
+    options.prodBaseUrl ||
+      process.env.PROD_BASE_URL ||
+      process.env.APP_URL ||
+      "https://siteready.agiscorecard.com"
+  ).replace(/\/+$/, "");
+  const gtmAdminToken = String(options.gtmAdminToken || process.env.GTM_ADMIN_TOKEN || "").trim();
+  if (sync && !dryRun && domains.length > 0 && !gtmAdminToken) {
+    throw new Error("GTM_ADMIN_TOKEN is required when `--sync` is enabled outside `--dry-run`.");
+  }
+  const syncFetchFn = options.syncFetchFn ?? options.fetchFn ?? globalThis.fetch;
+  const SYNC_CHUNK_SIZE = 15;
+  const pendingSyncBuffer = [];
+  let syncChain = Promise.resolve();
 
-    const syncFetchFn = options.syncFetchFn ?? options.fetchFn ?? globalThis.fetch;
+  const flushSyncChunk = (chunkToSync) => {
+    if (!sync || dryRun || chunkToSync.length === 0) return;
     syncResult.attempted = true;
-    const SYNC_CHUNK_SIZE = 10;
-    for (let offset = 0; offset < leads.length; offset += SYNC_CHUNK_SIZE) {
-      const chunk = leads.slice(offset, offset + SYNC_CHUNK_SIZE);
+    syncChain = syncChain.then(async () => {
       const res = await syncFetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
         method: "POST",
         headers: {
@@ -1986,10 +2127,9 @@ export async function harvestSmbContacts(options = {}) {
           "Content-Type": "application/json",
           "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmHarvester/1.0",
         },
-        body: JSON.stringify({ leads: chunk }),
+        body: JSON.stringify({ leads: chunkToSync }),
         signal: AbortSignal.timeout(30_000),
       });
-
       syncResult.status = res.status;
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
@@ -1997,10 +2137,82 @@ export async function harvestSmbContacts(options = {}) {
           `GTM telemetry sync failed with HTTP ${res.status}: ${errBody.slice(0, 240)}`
         );
       }
+      syncResult.synced = true;
+      syncResult.skippedReason = null;
+    });
+  };
+
+  // Sliding-window worker pool (zero batch-barrier head-of-line blocking)
+  const outcomesByIdx = new Array(domains.length);
+  let nextCursor = 0;
+  const workerCount = Math.min(concurrency, Math.max(1, domains.length));
+
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextCursor < domains.length) {
+      const idx = nextCursor++;
+      if (idx >= domains.length) break;
+      const rawDomain = domains[idx];
+      const normHost = String(rawDomain || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^https?:\/\//, "")
+        .replace(/\/.*$/, "");
+      const preflightQual = preflightByDomain?.get(normHost) ?? null;
+
+      let outcome;
+      try {
+        outcome = await harvestSingleSmbDomain(rawDomain, {
+          fetchFn: effectiveFetchFn,
+          preflightQualification: preflightQual,
+          fetchTimeoutMs: options.fetchTimeoutMs,
+          robotsTimeoutMs: options.robotsTimeoutMs,
+          subpageConcurrency: options.subpageConcurrency,
+          preflightTimeoutMs: options.preflightTimeoutMs,
+          skippedLogPath: options.skippedLogPath,
+          dryRun,
+          runAudit,
+          fastBatchAudit,
+          resolveMxFn: options.resolveMxFn,
+          offlineMockMx: options.offlineMockMx,
+          mxCache: sharedMxCache,
+          mxTimeoutMs: options.mxTimeoutMs,
+        });
+      } catch (err) {
+        outcome = {
+          skipped: true,
+          domain: String(rawDomain || ""),
+          reason: "harvest_domain_timeout_or_error",
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+      outcomesByIdx[idx] = outcome;
+
+      if (!outcome.skipped && sync && !dryRun) {
+        pendingSyncBuffer.push(outcome.lead);
+        if (pendingSyncBuffer.length >= SYNC_CHUNK_SIZE) {
+          const chunk = pendingSyncBuffer.splice(0, SYNC_CHUNK_SIZE);
+          flushSyncChunk(chunk);
+        }
+      }
     }
-    syncResult.synced = true;
-    syncResult.skippedReason = null;
+  });
+
+  await Promise.all(workers);
+
+  for (const outcome of outcomesByIdx) {
+    if (!outcome) continue;
+    if (outcome.skipped) {
+      skipped.push(outcome);
+    } else {
+      leads.push(outcome.lead);
+      diagnosticsByDomain[outcome.lead.domain] = outcome.diagnostics;
+    }
   }
+
+  if (pendingSyncBuffer.length > 0) {
+    flushSyncChunk(pendingSyncBuffer.splice(0, pendingSyncBuffer.length));
+  }
+  await syncChain;
 
   const report = {
     mode: "gtm-harvester",

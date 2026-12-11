@@ -594,36 +594,26 @@ export async function discoverDeSmbSeeds(options = {}) {
     syncPassedHosts.push(syncCheck.hostname);
   }
 
-  // Stage 2: Pre-flight `qualifySmbTarget` check (offline fixture in `--dry-run`, bounded concurrency in live HTTP)
+  // Stage 2: Pre-flight `qualifySmbTarget` check via sliding-window worker pool (eliminates batch-barrier stalls)
+  const isCustomMockFetch = Boolean(options.fetchFn && options.fetchFn !== globalThis.fetch);
   const preflightConcurrency =
-    !dryRun && !options.fetchFn && !options.skipPreflight ? 16 : 1;
+    !dryRun && !isCustomMockFetch && !options.skipPreflight ? 20 : 1;
 
-  for (let offset = 0; offset < syncPassedHosts.length; offset += preflightConcurrency) {
-    if (qualifiedSeeds.length >= limit) break;
-    const remainingNeeded = limit - qualifiedSeeds.length;
-    const batchSize =
-      preflightConcurrency === 1
-        ? 1
-        : Math.min(preflightConcurrency, Math.max(remainingNeeded, Math.min(preflightConcurrency, syncPassedHosts.length - offset)));
-    const batchHosts = syncPassedHosts.slice(offset, offset + batchSize);
+  const preflightByDomain = new Map();
 
-    const batchQuals = await Promise.all(
-      batchHosts.map((host) =>
-        qualifySmbTarget(host, {
-          fetchFn: effectiveFetchFn,
-          skipPreflight: Boolean(options.skipPreflight),
-          skippedLogPath,
-          timeoutMs: 5_000,
-        })
-      )
-    );
-
-    for (let idx = 0; idx < batchQuals.length; idx++) {
-      const qual = batchQuals[idx];
-      const fallbackHost = batchHosts[idx];
+  if (preflightConcurrency === 1) {
+    for (let i = 0; i < syncPassedHosts.length; i++) {
+      if (qualifiedSeeds.length >= limit) break;
+      const host = syncPassedHosts[i];
+      const qual = await qualifySmbTarget(host, {
+        fetchFn: effectiveFetchFn,
+        skipPreflight: Boolean(options.skipPreflight),
+        skippedLogPath,
+        timeoutMs: 4_000,
+      });
       if (!qual.qualified || qual.skipped) {
         rejected.push({
-          domain: qual.domain || fallbackHost,
+          domain: qual.domain || host,
           reason: qual.reason,
           matchedRule: qual.matchedRule ?? null,
           detail: qual.detail,
@@ -631,8 +621,54 @@ export async function discoverDeSmbSeeds(options = {}) {
         });
         continue;
       }
+      preflightByDomain.set(qual.domain, qual);
+      qualifiedSeeds.push({
+        domain: qual.domain,
+        score: qual.score,
+        platform: qual.platform,
+        verticals: qual.verticals,
+        signals: qual.signals,
+      });
+    }
+  } else {
+    let cursor = 0;
+    let qualifiedSoFar = 0;
+    const qualOutcomesByIdx = new Array(syncPassedHosts.length);
+    const workerCount = Math.min(preflightConcurrency, syncPassedHosts.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < syncPassedHosts.length && qualifiedSoFar < limit) {
+        const idx = cursor++;
+        if (idx >= syncPassedHosts.length) break;
+        const host = syncPassedHosts[idx];
+        const qual = await qualifySmbTarget(host, {
+          fetchFn: effectiveFetchFn,
+          skipPreflight: Boolean(options.skipPreflight),
+          skippedLogPath,
+          timeoutMs: 4_000,
+        });
+        qualOutcomesByIdx[idx] = { qual, host };
+        if (qual.qualified && !qual.skipped) {
+          qualifiedSoFar++;
+        }
+      }
+    });
+    await Promise.all(workers);
 
+    for (const item of qualOutcomesByIdx) {
+      if (!item) continue;
+      const { qual, host } = item;
+      if (!qual.qualified || qual.skipped) {
+        rejected.push({
+          domain: qual.domain || host,
+          reason: qual.reason,
+          matchedRule: qual.matchedRule ?? null,
+          detail: qual.detail,
+          stage: "preflight_qualification",
+        });
+        continue;
+      }
       if (qualifiedSeeds.length < limit) {
+        preflightByDomain.set(qual.domain, qual);
         qualifiedSeeds.push({
           domain: qual.domain,
           score: qual.score,
@@ -653,8 +689,10 @@ export async function discoverDeSmbSeeds(options = {}) {
       domains,
       dryRun,
       runAudit: true,
+      fastBatchAudit: !dryRun && !isCustomMockFetch,
+      preflightByDomain,
       sync: Boolean(options.sync),
-      fetchFn: effectiveFetchFn,
+      ...(isCustomMockFetch || dryRun ? { fetchFn: effectiveFetchFn } : {}),
       prodBaseUrl: options.prodBaseUrl,
       gtmAdminToken: options.gtmAdminToken,
       skippedLogPath,
