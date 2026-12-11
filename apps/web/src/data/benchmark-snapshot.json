@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-10T04:15:44.033Z",
+  "generatedAt": "2026-12-11T06:39:17.396Z",
   "siteOrigin": "https://siteready.agiscorecard.com",
   "disclaimer": "Disclaimer: Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.",
   "summary": {
     "totalAudited": 12,
-    "perfectWcagCount": 4,
+    "perfectWcagCount": 5,
     "nativeLlmsTxtCount": 6,
-    "totalErrors": 24,
+    "totalErrors": 23,
     "totalWarnings": 9
   },
   "entries": [
@@ -23,7 +23,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:40.538Z"
+      "auditedAt": "2026-12-11T06:39:14.977Z"
     },
     {
       "domain": "example.com",
@@ -38,7 +38,7 @@
       "sectionsCount": 0,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:40.750Z"
+      "auditedAt": "2026-12-11T06:39:15.107Z"
     },
     {
       "domain": "www.iana.org",
@@ -53,22 +53,22 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:40.862Z"
+      "auditedAt": "2026-12-11T06:39:15.233Z"
     },
     {
       "domain": "www.w3.org",
       "url": "https://www.w3.org/",
       "origin": "https://www.w3.org",
       "title": "W3C",
-      "passedChecks": 5,
+      "passedChecks": 6,
       "totalChecks": 6,
-      "errors": 1,
+      "errors": 0,
       "warnings": 0,
       "verifiedLinks": 61,
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:41.138Z"
+      "auditedAt": "2026-12-11T06:39:15.310Z"
     },
     {
       "domain": "developer.mozilla.org",
@@ -83,7 +83,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:41.510Z"
+      "auditedAt": "2026-12-11T06:39:15.600Z"
     },
     {
       "domain": "nodejs.org",
@@ -98,7 +98,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:42.077Z"
+      "auditedAt": "2026-12-11T06:39:15.994Z"
     },
     {
       "domain": "www.python.org",
@@ -113,7 +113,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:42.215Z"
+      "auditedAt": "2026-12-11T06:39:16.116Z"
     },
     {
       "domain": "astro.build",
@@ -128,7 +128,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:42.408Z"
+      "auditedAt": "2026-12-11T06:39:16.284Z"
     },
     {
       "domain": "vite.dev",
@@ -143,7 +143,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:43.036Z"
+      "auditedAt": "2026-12-11T06:39:16.493Z"
     },
     {
       "domain": "react.dev",
@@ -158,7 +158,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:43.267Z"
+      "auditedAt": "2026-12-11T06:39:16.837Z"
     },
     {
       "domain": "svelte.dev",
@@ -173,7 +173,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-10T04:15:43.592Z"
+      "auditedAt": "2026-12-11T06:39:17.090Z"
     },
     {
       "domain": "hono.dev",
@@ -188,7 +188,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": true,
-      "auditedAt": "2026-12-10T04:15:43.878Z"
+      "auditedAt": "2026-12-11T06:39:17.318Z"
     }
   ]
 }
