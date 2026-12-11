@@ -39,6 +39,7 @@ export default async function setup() {
       ...process.env,
       NODE_ENV: "development",
       NEXT_TELEMETRY_DISABLED: "1",
+      SITEReady_MCP_TELEMETRY_URL: "disabled",
       CREEM_MOCK_MODE: "true",
       CREEM_TEST_MODE: "true",
       CREEM_API_KEY: E2E_API_KEY_SENTINEL,
