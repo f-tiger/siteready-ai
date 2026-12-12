@@ -15,6 +15,7 @@ import { resolveRobotsTagForPath } from "@/lib/seo/crawler-policy";
 import { buildGuideMarkdownResponse } from "@/lib/seo/seed-clusters";
 
 const GS1_ROUTE_RE = /^\/01\/([^/]+)(?:\/(21|10)\/([^/]+))?\/?$/;
+const PRE_GTIN_SUBPATH_RE = /^\/p\/([^/]+)\/([^/]+)\/(10|21)\/([^/]+)\/?$/;
 const GUIDE_ROUTE_RE = /^\/eu-battery\/guides\/([^/]+)\/([^/]+)\/?$/;
 const INDEXNOW_KEY_TXT_RE = /^\/([a-zA-Z0-9-]{8,128})\.txt$/;
 const STATIC_ROOT_TXT_NAMES = new Set(["robots", "llms", "llms-full"]);
@@ -76,9 +77,15 @@ export async function middleware(req: NextRequest): Promise<Response> {
   const normalizedHost = normalizeRequestHost(effectiveHost);
   const isDefaultHost = isPlatformDefaultHost(normalizedHost);
   const isGs1Path = pathname === "/01" || pathname.startsWith("/01/");
+  const isPreGtinShortlinkPath = pathname === "/p" || pathname.startsWith("/p/");
 
-  // Custom BYOC CNAME (`Host: id.customer.de`) may only serve GS1 `/01/*` and `/api/dpp/*`
-  if (!isDefaultHost && !isGs1Path && !pathname.startsWith("/api/dpp/")) {
+  // Custom BYOC CNAME (`Host: id.customer.de`) may only serve GS1 `/01/*`, Pre-GTIN `/p/*`, and `/api/dpp/*`
+  if (
+    !isDefaultHost &&
+    !isGs1Path &&
+    !isPreGtinShortlinkPath &&
+    !pathname.startsWith("/api/dpp/")
+  ) {
     return new Response("Not Found", {
       status: 404,
       headers: buildCookieFreeDppHeaders({
@@ -86,6 +93,30 @@ export async function middleware(req: NextRequest): Promise<Response> {
         "Cache-Control": "no-store",
       }),
     });
+  }
+
+  // Zero-cookie GDPR-clean Pre-GTIN shortlinks (`/p/[brand]/[sku]` and `/p/[brand]/[sku]/(10|21)/[id]`)
+  if (isPreGtinShortlinkPath) {
+    const requestHeaders = new Headers(req.headers);
+    requestHeaders.set("x-dpp-host", normalizedHost);
+    const subMatch = PRE_GTIN_SUBPATH_RE.exec(pathname);
+    if (subMatch) {
+      const rewriteUrl = req.nextUrl.clone();
+      rewriteUrl.pathname = `/p/${subMatch[1]}/${subMatch[2]}`;
+      if (subMatch[3] === "10") {
+        rewriteUrl.searchParams.set("ai10", decodeURIComponent(subMatch[4]));
+      } else {
+        rewriteUrl.searchParams.set("ai21", decodeURIComponent(subMatch[4]));
+      }
+      const rewritten = NextResponse.rewrite(rewriteUrl, {
+        request: { headers: requestHeaders },
+      });
+      return applyDppHeadersToNextResponse(rewritten, false, "noindex, nofollow");
+    }
+    const res = NextResponse.next({
+      request: { headers: requestHeaders },
+    });
+    return applyDppHeadersToNextResponse(res, false, "noindex, nofollow");
   }
 
   // Rewrite root IndexNow key file `/<32-hex>.txt` -> `/[indexnow_key].txt?key=<32-hex>`

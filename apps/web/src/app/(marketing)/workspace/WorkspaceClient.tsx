@@ -14,6 +14,11 @@ import {
   serializeNov2026RegistryPrecheckJson,
 } from "@/lib/dpp/nov2026-registry-pack";
 import {
+  buildItColleagueDnsCnameTicket,
+  generatePrintHousePreflightPdfBytes,
+  normalizeShortlinkSlug,
+} from "@/lib/dpp/pre-gtin-resolver";
+import {
   TRILINGUAL_DPP_FIELD_CATALOG,
   type TrilingualRegulatoryFieldSpec,
   createInitialWorkspaceDraftPayload,
@@ -270,6 +275,116 @@ export function WorkspaceClient({ initialPayload }: WorkspaceClientProps) {
   }, [payload.tenant_id, payload.brand_name]);
 
   const agenticCatalogFeedHref = `/api/public/agent-catalog/${encodeURIComponent(agenticCatalogSlug)}`;
+
+  const preGtinBrandSlug = useMemo(
+    () => normalizeShortlinkSlug(payload.brand_name || "smb-brand") || "smb-brand",
+    [payload.brand_name]
+  );
+  const preGtinSkuSlug = useMemo(
+    () => normalizeShortlinkSlug(payload.model_name || "flagship-sku") || "flagship-sku",
+    [payload.model_name]
+  );
+  const operatorDomain = useMemo(() => {
+    try {
+      const host = new URL(payload.eu_operator_impressum_url).hostname
+        .trim()
+        .toLowerCase()
+        .replace(/^www\./, "");
+      return host || `${preGtinBrandSlug}.de`;
+    } catch {
+      return `${preGtinBrandSlug}.de`;
+    }
+  }, [payload.eu_operator_impressum_url, preGtinBrandSlug]);
+
+  const preGtinShortlinkPath = `/p/${preGtinBrandSlug}/${preGtinSkuSlug}`;
+  const itDnsCnameTicket = useMemo(
+    () =>
+      buildItColleagueDnsCnameTicket({
+        cnameHost: `id.${operatorDomain}`,
+      }),
+    [operatorDomain]
+  );
+
+  const handleDownloadPreGtinPreflightPdf = async () => {
+    setBusyAction("pre-gtin-preflight");
+    try {
+      const pdfBytes = await generatePrintHousePreflightPdfBytes({
+        brandSlug: preGtinBrandSlug,
+        skuSlug: preGtinSkuSlug,
+        cnameHost: null,
+      });
+      const blob = new Blob([pdfBytes.slice().buffer], { type: "application/pdf" });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = `Print-House-CMYK-K100-Preflight-${preGtinBrandSlug}-${preGtinSkuSlug}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+      setStatusBanner(
+        `Exported DeviceCMYK (0 0 0 1) K100 Print-House Preflight Sheet for permanent shortlink ${preGtinShortlinkPath}.`
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error ? err.message : "Unable to generate Pre-GTIN preflight sheet."
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCopyItCnameTicket = async () => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(itDnsCnameTicket);
+      }
+      setStatusBanner(`Copied 1-line IT DNS CNAME ticket: ${itDnsCnameTicket}`);
+    } catch {
+      setStatusBanner(itDnsCnameTicket);
+    }
+  };
+
+  const handleVerifyLiveStorefrontEmbed = async () => {
+    const trimmedKey = licenseKey.trim();
+    if (!trimmedKey) {
+      setStatusBanner("Enter your paid License Key above to verify live Shopify/WooCommerce embed.");
+      return;
+    }
+    setBusyAction("verify-storefront-embed");
+    try {
+      const res = await fetch("/api/dpp/storefront-kit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${trimmedKey}`,
+        },
+        body: JSON.stringify({
+          action: "verify_live",
+          domain: operatorDomain,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        verified?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok) {
+        setStatusBanner(data.error ?? data.message ?? `Live embed check returned HTTP ${res.status}.`);
+        return;
+      }
+      setStatusBanner(
+        data.verified
+          ? "Live Storefront Embed Verified: EU DPP link, Agentic Catalog tag, and §14 BFSG footer detected!"
+          : "Storefront reachable, but one or more EU DPP / Agentic Catalog markers are not yet live on the page."
+      );
+    } catch (err) {
+      setStatusBanner(err instanceof Error ? err.message : "Live embed check failed.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleDownloadNov2026RegistryPrecheck = async () => {
     setBusyAction("registry-precheck");
@@ -773,6 +888,93 @@ export function WorkspaceClient({ initialPayload }: WorkspaceClientProps) {
               >
                 {agenticCatalogFeedHref}
               </a>
+            </div>
+          </div>
+
+          <div
+            data-testid="round10-omnibus-delivery-panel"
+            className="mt-5 rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-4 space-y-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <strong className="text-emerald-200">
+                  Pre-GTIN Permanent Carton Shortlink &amp; Print-House CMYK K100 Preflight:
+                </strong>{" "}
+                <code className="text-white">{preGtinShortlinkPath}</code>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="export-pre-gtin-preflight-pdf-button"
+                  disabled={busyAction === "pre-gtin-preflight"}
+                  onClick={handleDownloadPreGtinPreflightPdf}
+                  className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-emerald-400/50 bg-emerald-600 px-3.5 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  Download Print-House CMYK K100 Preflight (.pdf)
+                </button>
+                <button
+                  type="button"
+                  data-testid="copy-it-dns-cname-ticket-button"
+                  onClick={handleCopyItCnameTicket}
+                  className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 font-semibold text-slate-100 hover:bg-slate-700"
+                >
+                  Copy DNS CNAME Ticket for IT Colleague
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-emerald-500/20 pt-3">
+              <a
+                href={`/api/dpp/importer-attestation?brand=${encodeURIComponent(
+                  payload.brand_name
+                )}&sku=${encodeURIComponent(payload.model_name)}${
+                  licenseKey.trim()
+                    ? `&license_key=${encodeURIComponent(licenseKey.trim())}`
+                    : ""
+                }`}
+                data-testid="download-importer-attestation-pdf-link"
+                className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-indigo-400/40 bg-indigo-950/60 px-3.5 py-2 font-semibold text-indigo-100 hover:bg-indigo-900/70"
+              >
+                Export EU-Importer-Compliance-Attestation.pdf (SHA-256)
+              </a>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={`/api/dpp/storefront-kit?format=shopify&brand=${encodeURIComponent(
+                    preGtinBrandSlug
+                  )}&sku=${encodeURIComponent(preGtinSkuSlug)}${
+                    licenseKey.trim()
+                      ? `&license_key=${encodeURIComponent(licenseKey.trim())}`
+                      : ""
+                  }`}
+                  data-testid="download-shopify-liquid-kit-link"
+                  className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-semibold text-slate-100 hover:bg-slate-700"
+                >
+                  60s Shopify Liquid Block (.liquid)
+                </a>
+                <a
+                  href={`/api/dpp/storefront-kit?format=woocommerce&brand=${encodeURIComponent(
+                    preGtinBrandSlug
+                  )}&sku=${encodeURIComponent(preGtinSkuSlug)}${
+                    licenseKey.trim()
+                      ? `&license_key=${encodeURIComponent(licenseKey.trim())}`
+                      : ""
+                  }`}
+                  data-testid="download-woocommerce-zip-kit-link"
+                  className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 font-semibold text-slate-100 hover:bg-slate-700"
+                >
+                  60s WooCommerce Plugin (.zip &lt;8KB)
+                </a>
+                <button
+                  type="button"
+                  data-testid="verify-live-storefront-embed-button"
+                  disabled={busyAction === "verify-storefront-embed"}
+                  onClick={handleVerifyLiveStorefrontEmbed}
+                  className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-emerald-400/40 bg-emerald-950/60 px-3 py-2 font-semibold text-emerald-100 hover:bg-emerald-900/70 disabled:opacity-50"
+                >
+                  1-Click Live Embed Verify
+                </button>
+              </div>
             </div>
           </div>
         </section>

@@ -473,6 +473,14 @@ export async function compileDynamicLlmsTxt(options: CompileLlmsOptions = {}): P
         note: "Zero-login bilingual German Barrierefreiheitserklaerung and English WCAG 2.2 AA compliance statement generator for D2C storefronts",
       },
     ],
+    [
+      "/de/lieferanten-batteriepass-check",
+      {
+        label: "DE Art. 41 EU-Batterieverordnung Lieferanten- & Stuecklisten-Check fuer Solarteure & Haendler",
+        path: "/de/lieferanten-batteriepass-check",
+        note: "Kostenloser 1-10 Marken BOM-Pruefer fuer deutsche Solarteure, E-Bike-Haendler und EU-Importeure inklusive PO-Bestellzusatz PDF nach Art. 13, Art. 41 und Art. 77 VO EU 2023/1542",
+      },
+    ],
   ]);
 
   const guideItemsMap = new Map<string, LlmsLinkItem>();

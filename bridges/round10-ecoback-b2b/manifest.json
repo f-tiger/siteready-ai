@@ -1,0 +1,24 @@
+{
+  "schema_version": "round10-ecoback-b2b.v1",
+  "generated_at": "2026-12-12T09:58:00Z",
+  "canonical_siteready_origin": "https://siteready.agiscorecard.com",
+  "canonical_b2b_bom_check_url": "https://siteready.agiscorecard.com/de/lieferanten-batteriepass-check",
+  "banner_utm_url": "https://siteready.agiscorecard.com/de/lieferanten-batteriepass-check?utm_source=getecoback&utm_medium=b2b_banner&utm_campaign=art41_bom_check",
+  "shorts_pinned_comment_utm_url": "https://siteready.agiscorecard.com/de/lieferanten-batteriepass-check?utm_source=youtube_shorts&utm_medium=pinned_comment&utm_campaign=ecobackde_b2b_art41",
+  "surfaces": [
+    {
+      "id": "getecoback_dealer_supplier_check_banner_tsx",
+      "upstream_path": "sites/getecoback/components/DealerSupplierCheckBanner.tsx",
+      "mirror_path": "DealerSupplierCheckBanner.tsx",
+      "mirror_mode": "full",
+      "sha256": "5900e5fe1791bfe5c3b50947c852a9334a0e219728c5a81006cd967d2a560e2a"
+    },
+    {
+      "id": "ecoback_shorts_b2b_dealer_hook_rotator_py",
+      "upstream_path": "ecoback_shorts/b2b_dealer_hook_rotator.py",
+      "mirror_path": "b2b_dealer_hook_rotator.py",
+      "mirror_mode": "full",
+      "sha256": "47df9e01f1ad0ce70ecf40beb215ad15cac4a8e71a885110f54e8ca5e8d1a577"
+    }
+  ]
+}

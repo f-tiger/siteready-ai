@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_COO_CONFIG_SNAPSHOT,
   applySeasonalPivot,
+  evaluateFourChannelRevenueAttribution,
   isNegativeIcpEnterpriseInput,
   runCooAutonomousBrain,
 } from "@/lib/gtm/coo-autonomous-brain";
@@ -699,5 +700,126 @@ describe("Round-5 Track Z2: Zero-Click 40-Year COO Brain & FYI Receipt Formatter
     expect(parsedBody.chat_id).toBe("-100998877");
     expect(parsedBody.disable_web_page_preview).toBe(true);
     expect(parsedBody.reply_markup).toEqual(committedReceipt.replyMarkup);
+  });
+
+  it("7. [Round-10 Gate 5] reconciles First-Touch, Last-Touch, and Blended 50/50 4-Channel (PLAN_A..PLAN_D) revenue in Sunday simulation with zero double-counting and bounded b2b_shorts_cadence [2..5]", async () => {
+    // 4 real SMB buyers + 1 duplicate event on buyer #1 + 2 Negative ICP enterprise giants that must be stripped:
+    // - SMB 1 (alpenvolt-speicher.de): First=PLAN_A_OUTBOUND, Last=PLAN_C_IMPORTER, $79 + $1,420 net upgrade = $1,499 total cash (10.0d velocity)
+    // - SMB 2 (rhein-pedelec.de): First=PLAN_B_MICROTOOL, Last=PLAN_B_MICROTOOL, direct $499 = $499 cash
+    // - SMB 3 (nordsee-balkonsolar.de): First=PLAN_C_IMPORTER, Last=PLAN_D_ECOSYSTEM, $79 + $420 net upgrade = $499 total cash (6.0d velocity)
+    // - SMB 4 (harz-powerstation.de): First=PLAN_D_ECOSYSTEM, Last=PLAN_D_ECOSYSTEM, $79 lock only = $79 cash
+    // Exact verified net revenue = 1499 + 499 + 499 + 79 = $2,576.00
+    const records = [
+      {
+        domain: "alpenvolt-speicher.de",
+        first_touch_channel: "PLAN_A_OUTBOUND" as const,
+        last_touch_channel: "PLAN_A_OUTBOUND" as const,
+        paid_79: true,
+        paid_79_at: "2027-01-01T10:00:00.000Z",
+      },
+      // Duplicate domain row after ocean-transit Plan C dealer check & $1,420 Pro net upgrade — must NOT double-count $79!
+      {
+        domain: "https://www.alpenvolt-speicher.de/",
+        first_touch_channel: "PLAN_C_IMPORTER" as const,
+        last_touch_channel: "PLAN_C_IMPORTER" as const,
+        paid_79: true,
+        paid_annual_sku: "PRO_UPGRADE_1420" as const,
+        paid_79_at: "2027-01-01T10:00:00.000Z",
+        upgraded_annual_at: "2027-01-11T10:00:00.000Z",
+        importer_check_count: 2,
+      },
+      {
+        domain: "rhein-pedelec.de",
+        first_touch_channel: "PLAN_B_MICROTOOL" as const,
+        last_touch_channel: "PLAN_B_MICROTOOL" as const,
+        paid_annual_sku: "SINGLE_499" as const,
+        tool_self_check_count: 1,
+      },
+      {
+        domain: "nordsee-balkonsolar.de",
+        first_touch_channel: "PLAN_C_IMPORTER" as const,
+        last_touch_channel: "PLAN_D_ECOSYSTEM" as const,
+        paid_79: true,
+        paid_annual_sku: "SINGLE_UPGRADE_420" as const,
+        paid_79_at: "2027-01-02T00:00:00.000Z",
+        upgraded_annual_at: "2027-01-08T00:00:00.000Z",
+        importer_check_count: 3,
+      },
+      {
+        domain: "harz-powerstation.de",
+        first_touch_channel: "PLAN_D_ECOSYSTEM" as const,
+        last_touch_channel: "PLAN_D_ECOSYSTEM" as const,
+        paid_79: true,
+      },
+      // Negative ICP enterprise traps — must be stripped with $0 counted
+      {
+        domain: "de.ecoflow.com",
+        first_touch_channel: "PLAN_C_IMPORTER" as const,
+        last_touch_channel: "PLAN_C_IMPORTER" as const,
+        paid_annual_sku: "PRO_1499" as const,
+      },
+      {
+        domain: "sigenergy.com",
+        first_touch_channel: "PLAN_A_OUTBOUND" as const,
+        last_touch_channel: "PLAN_A_OUTBOUND" as const,
+        paid_annual_sku: "PRO_1499" as const,
+      },
+    ];
+
+    const attr = evaluateFourChannelRevenueAttribution(records, 3);
+    expect(attr.total_verified_net_revenue_usd).toBe(2576);
+    expect(attr.sum_first_touch_revenue_usd).toBe(2576);
+    expect(attr.sum_last_touch_revenue_usd).toBe(2576);
+    expect(attr.sum_blended_50_50_revenue_usd).toBe(2576);
+    expect(attr.double_count_delta_usd).toBe(0);
+    expect(attr.reconciled_zero_double_count).toBe(true);
+    expect(attr.excluded_enterprise_domains).toEqual(["de.ecoflow.com", "sigenergy.com"]);
+
+    // Verify exact per-channel First-Touch vs Last-Touch vs 50/50 Blended split
+    expect(attr.channels.PLAN_A_OUTBOUND.first_touch_revenue_usd).toBe(1499);
+    expect(attr.channels.PLAN_A_OUTBOUND.last_touch_revenue_usd).toBe(0);
+    expect(attr.channels.PLAN_A_OUTBOUND.blended_50_50_revenue_usd).toBe(749.5);
+    expect(attr.channels.PLAN_A_OUTBOUND.avg_upgrade_velocity_days).toBe(10);
+
+    expect(attr.channels.PLAN_B_MICROTOOL.first_touch_revenue_usd).toBe(499);
+    expect(attr.channels.PLAN_B_MICROTOOL.last_touch_revenue_usd).toBe(499);
+    expect(attr.channels.PLAN_B_MICROTOOL.blended_50_50_revenue_usd).toBe(499);
+
+    expect(attr.channels.PLAN_C_IMPORTER.first_touch_revenue_usd).toBe(499);
+    expect(attr.channels.PLAN_C_IMPORTER.last_touch_revenue_usd).toBe(1499);
+    expect(attr.channels.PLAN_C_IMPORTER.blended_50_50_revenue_usd).toBe(999);
+    expect(attr.channels.PLAN_C_IMPORTER.avg_upgrade_velocity_days).toBe(6);
+
+    expect(attr.channels.PLAN_D_ECOSYSTEM.first_touch_revenue_usd).toBe(79);
+    expect(attr.channels.PLAN_D_ECOSYSTEM.last_touch_revenue_usd).toBe(578); // 499 + 79
+    expect(attr.channels.PLAN_D_ECOSYSTEM.blended_50_50_revenue_usd).toBe(328.5); // 249.5 + 79
+
+    // Plan C Importer generated verified revenue ($999 blended) -> Sunday COO accelerates b2b_shorts_cadence from 3 -> 2
+    expect(attr.recommended_b2b_shorts_cadence).toBe(2);
+
+    const sundayDecision = await runCooAutonomousBrain({
+      mode: "sunday",
+      nowIso: "2027-01-10T21:00:00.000Z",
+      currentConfig: { ...DEFAULT_COO_CONFIG_SNAPSHOT, b2b_shorts_cadence: 3 },
+      window7d: {
+        sentEmails: 48,
+        deliveredEmails: 47,
+        humanViews: 26,
+        sampleCmykDownloads: 8,
+        checkout79Clicks: 5,
+        paid79Count: 3,
+        paidSingle499Count: 1,
+        paidSingle420Count: 1,
+        paidPro1420Count: 1,
+        netRevenueUsd: 2576,
+      },
+      channelAttribution7d: records,
+    });
+
+    expect(sundayDecision.action_status).toBe("AUTO_COMMITTED");
+    expect(sundayDecision.channelAttribution?.reconciled_zero_double_count).toBe(true);
+    expect(sundayDecision.channelAttribution?.total_verified_net_revenue_usd).toBe(2576);
+    expect(sundayDecision.mutation.b2b_shorts_cadence).toBe(2);
+    expect(sundayDecision.nextConfig.b2b_shorts_cadence).toBe(2);
   });
 });

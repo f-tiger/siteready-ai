@@ -16,6 +16,7 @@ import {
   generateAccessibilityStatements,
 } from "@siteready/core-audit";
 import { SiteFooter, SiteHeader } from "@/components/SiteChrome";
+import { resolveDppEnv } from "@/lib/dpp/runtime";
 import { checkGtmNegativeIcp } from "@/lib/gtm/human-intent-guard";
 import {
   buildSeoJsonLdGraph,
@@ -25,6 +26,10 @@ import {
   getMicroToolDefinition,
   validateZeroNegativeIcpInText,
 } from "@/lib/seo/seed-clusters";
+import {
+  ToolToAuditBridgeCard,
+  recordMicrotoolSelfCheckIntent,
+} from "@/lib/seo/tool-to-audit-bridge";
 import { appendVerifiableCitationToCopiedOutput } from "@/lib/seo/verifiable-citation-snippet";
 import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
 
@@ -161,6 +166,18 @@ export default async function BfsgStatementGeneratorPage({
   const cleanCountry = sanitizeInlineEntityText(rawCountry) || "DE";
 
   const canRenderStatement = !isNegativeIcpBlocked && !domainError;
+
+  if (rawDomain && canRenderStatement && normalizedDomain) {
+    try {
+      const env = await resolveDppEnv();
+      await recordMicrotoolSelfCheckIntent(env.DB_EU, {
+        domain: normalizedDomain,
+        toolSlug: "bfsg-statement-generator",
+      });
+    } catch {
+      // Non-blocking when DB_EU binding is unavailable in static test renders
+    }
+  }
 
   let generatedDeMarkdown = "";
   let generatedEnMarkdown = "";
@@ -539,6 +556,13 @@ export default async function BfsgStatementGeneratorPage({
             </Link>
           </div>
         </section>
+
+        <ToolToAuditBridgeCard
+          domain={rawDomain || effectiveDomain}
+          toolSource="bfsg-statement-generator"
+          locale="de"
+          siteOrigin={origin}
+        />
 
         {/* Semantic Conformance Mapping Table */}
         <section aria-labelledby="bfsg-mapping-table-heading" className="space-y-4">

@@ -5,6 +5,7 @@ import {
   createDppCreemCheckoutSession,
   isDppSkuCode,
 } from "@/lib/billing/dpp-creem-handler";
+import { normalizeUpgradeSkuAlias } from "@/lib/billing/one-click-upgrade-token";
 
 /**
  * POST /api/dpp/checkout
@@ -14,9 +15,9 @@ import {
  * EU Battery DPP SKUs:
  * - LOCK_79 ($79 one-time Pre-Shipment CMYK K100 QR Lock; supports `lock_mode: "pre_cny"` GTIN-optional slot reservation)
  * - SINGLE_499 ($499/yr 1 battery line)
- * - SINGLE_UPGRADE_420 ($420/yr net upgrade — requires unredeemed LOCK_79 licenseKey)
+ * - SINGLE_UPGRADE_420 ($420/yr net upgrade — requires unredeemed LOCK_79 licenseKey or signed `?ut=` token; accepts `STD_UPGRADE_420` alias)
  * - PRO_1499 ($1,499/yr Multi-SKU Pro + EcoBack DE channel perk)
- * - PRO_UPGRADE_1420 ($1,420/yr net upgrade — requires unredeemed LOCK_79 licenseKey)
+ * - PRO_UPGRADE_1420 ($1,420/yr net upgrade — requires unredeemed LOCK_79 licenseKey or signed `?ut=` token)
  */
 export async function POST(req: Request): Promise<NextResponse> {
   let rawBody: unknown;
@@ -32,6 +33,23 @@ export async function POST(req: Request): Promise<NextResponse> {
   let normalizedBody = rawBody;
   if (rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)) {
     const rec = { ...(rawBody as Record<string, unknown>) };
+    try {
+      const reqUrl = new URL(req.url);
+      const queryUt = reqUrl.searchParams.get("ut")?.trim();
+      if (queryUt && !rec.ut && !rec.upgrade_token && !rec.upgradeToken) {
+        rec.ut = queryUt;
+      }
+    } catch {
+      // ignore relative test URLs if any
+    }
+
+    if (typeof rec.sku === "string") {
+      const upgradeAlias = normalizeUpgradeSkuAlias(rec.sku);
+      if (upgradeAlias) {
+        rec.sku = upgradeAlias;
+      }
+    }
+
     const lockMode =
       typeof rec.lock_mode === "string"
         ? rec.lock_mode.trim()

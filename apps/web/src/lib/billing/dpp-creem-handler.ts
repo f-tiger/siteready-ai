@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  authorizeNetUpgradeCheckoutFromTokenOrDb,
+  mintOneClickUpgradeToken,
+  normalizeUpgradeSkuAlias,
+} from "@/lib/billing/one-click-upgrade-token";
+import {
   CreemApiError,
   type CreemEnv,
   getCreemBaseUrl,
@@ -7,6 +12,10 @@ import {
   isCreemMockMode,
 } from "@/lib/creem";
 import { validateAndNormalizeGtin } from "@/lib/dpp/gs1";
+import {
+  normalizeShortlinkSlug,
+  upsertPreGtinShortlinkAlias,
+} from "@/lib/dpp/pre-gtin-resolver";
 import {
   type DppCloudflareEnv,
   type DppTenantRow,
@@ -278,12 +287,63 @@ export const DppCheckoutRequestSchema = z.object({
   lockMode: z.enum(["standard", "pre_cny"]).optional(),
   model_sku: z.string().trim().max(120).optional(),
   modelSku: z.string().trim().max(120).optional(),
+  ut: z.string().trim().max(1024).optional(),
+  upgrade_token: z.string().trim().max(1024).optional(),
+  upgradeToken: z.string().trim().max(1024).optional(),
+  ref: z.string().trim().max(120).optional(),
+  attribution_channel: z
+    .enum([
+      "PLAN_A_OUTBOUND",
+      "PLAN_B_MICROTOOL",
+      "PLAN_C_IMPORTER",
+      "PLAN_D_ECOSYSTEM",
+    ])
+    .optional(),
   geo_ref_id: z.string().trim().max(128).optional(),
   landing_path: z.string().trim().max(512).optional(),
   user_agent: z.string().trim().max(512).optional(),
 });
 
 export type DppCheckoutRequestInput = z.infer<typeof DppCheckoutRequestSchema>;
+
+function inferLeadTouchChannelFromSignals(params: {
+  explicitChannel?: string | null;
+  ref?: string | null;
+  landingPath?: string | null;
+}): "PLAN_A_OUTBOUND" | "PLAN_B_MICROTOOL" | "PLAN_C_IMPORTER" | "PLAN_D_ECOSYSTEM" {
+  const explicit = (params.explicitChannel ?? "").trim().toUpperCase();
+  if (
+    explicit === "PLAN_A_OUTBOUND" ||
+    explicit === "PLAN_B_MICROTOOL" ||
+    explicit === "PLAN_C_IMPORTER" ||
+    explicit === "PLAN_D_ECOSYSTEM"
+  ) {
+    return explicit;
+  }
+  const combined = `${params.ref ?? ""} ${params.landingPath ?? ""}`.toLowerCase();
+  if (
+    combined.includes("eu_importer_mandate") ||
+    combined.includes("lieferanten-batteriepass-check") ||
+    combined.includes("importer")
+  ) {
+    return "PLAN_C_IMPORTER";
+  }
+  if (
+    combined.includes("storefront_badge") ||
+    combined.includes("ecoback") ||
+    combined.includes("ecosystem")
+  ) {
+    return "PLAN_D_ECOSYSTEM";
+  }
+  if (
+    combined.includes("free_microtool") ||
+    combined.includes("gs1-battery-qr-checker") ||
+    combined.includes("bfsg-statement-generator")
+  ) {
+    return "PLAN_B_MICROTOOL";
+  }
+  return "PLAN_A_OUTBOUND";
+}
 
 export class DppCheckoutError extends Error {
   constructor(
@@ -359,15 +419,27 @@ async function parseKvLicenseRecord(
 }
 
 /**
- * Validates the $79 LOCK_79 prerequisite for $420 / $1,420 upgrade SKUs and creates
- * a Creem checkout session (or deterministic HMAC-signed mock session in non-prod mock mode).
+ * Validates the $79 LOCK_79 prerequisite for $420 / $1,420 upgrade SKUs (via raw licenseKey OR
+ * 1-tap signed `?ut=` upgrade token) and creates a Creem checkout session.
  */
 export async function createDppCreemCheckoutSession(
   rawInput: unknown,
   overrideEnv?: Partial<DppCloudflareEnv>,
   deps?: { fetchFn?: typeof fetch }
 ): Promise<DppCheckoutSessionResult> {
-  const parsed = DppCheckoutRequestSchema.safeParse(rawInput);
+  let preNormalizedInput = rawInput;
+  if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+    const candidate = { ...(rawInput as Record<string, unknown>) };
+    if (typeof candidate.sku === "string") {
+      const mappedUpgrade = normalizeUpgradeSkuAlias(candidate.sku);
+      if (mappedUpgrade) {
+        candidate.sku = mappedUpgrade;
+      }
+    }
+    preNormalizedInput = candidate;
+  }
+
+  const parsed = DppCheckoutRequestSchema.safeParse(preNormalizedInput);
   if (!parsed.success) {
     throw new DppCheckoutError(
       parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
@@ -399,79 +471,115 @@ export async function createDppCreemCheckoutSession(
   let inheritedOperatorName = input.euOperatorName ?? "";
   let inheritedImpressumUrl = input.euOperatorImpressumUrl ?? "";
   let inheritedCustomHostname = input.customHostname ?? "";
+  let resolvedUpgradeTokenDomain = "";
+  let resolvedUpgradeNonce = "";
 
   if (skuDef.requiresLock79Credit) {
     const suppliedKey = input.licenseKey?.trim();
-    if (!suppliedKey) {
-      throw new DppCheckoutError(
-        `Upgrade SKU ${input.sku} requires a valid $79 LOCK_79 licenseKey.`,
-        403,
-        "MISSING_LOCK_79_LICENSE"
-      );
-    }
+    const suppliedUpgradeToken = (
+      input.ut ??
+      input.upgrade_token ??
+      input.upgradeToken ??
+      ""
+    ).trim();
 
-    parentLicenseHash = await sha256Hex(suppliedKey);
+    if (suppliedUpgradeToken && !suppliedKey) {
+      const tokenAuth = await authorizeNetUpgradeCheckoutFromTokenOrDb(env, {
+        sku: input.sku,
+        upgradeToken: suppliedUpgradeToken,
+        domain: input.lead_domain ?? input.domain ?? null,
+      });
+      if (!tokenAuth.authorized) {
+        throw new DppCheckoutError(tokenAuth.error, tokenAuth.status, tokenAuth.code);
+      }
+      parentLicenseHash = tokenAuth.licenseKeyHash;
+      resolvedUpgradeTokenDomain = tokenAuth.domain ?? "";
+      resolvedUpgradeNonce = tokenAuth.nonce ?? "";
+      if (!inheritedOperatorName) {
+        inheritedOperatorName = tokenAuth.euOperatorName;
+      }
+      if (!inheritedImpressumUrl) {
+        inheritedImpressumUrl = tokenAuth.euOperatorImpressumUrl;
+      }
+      if (!inheritedCustomHostname && tokenAuth.customHostname) {
+        inheritedCustomHostname = tokenAuth.customHostname;
+      }
+    } else {
+      if (!suppliedKey) {
+        throw new DppCheckoutError(
+          `Upgrade SKU ${input.sku} requires a valid $79 LOCK_79 licenseKey or signed ?ut= upgrade token.`,
+          403,
+          "MISSING_LOCK_79_LICENSE"
+        );
+      }
 
-    const dbTenant = await env.DB_EU.prepare(
-      "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
-    )
-      .bind(parentLicenseHash)
-      .first<DppTenantRow>();
+      parentLicenseHash = await sha256Hex(suppliedKey);
 
-    const kvRaw = await env.KV_LICENSES.get(`license:${parentLicenseHash}`);
-    const kvRecord = await parseKvLicenseRecord(kvRaw);
+      const dbTenant = await env.DB_EU.prepare(
+        "SELECT tenant_id, license_key_hash, tier, custom_hostname, eu_operator_name, eu_operator_impressum_url, upgrade_credit_used FROM dpp_tenants WHERE license_key_hash = ?"
+      )
+        .bind(parentLicenseHash)
+        .first<DppTenantRow>();
 
-    if (!dbTenant && !kvRecord) {
-      throw new DppCheckoutError(
-        "Supplied licenseKey does not match any active $79 LOCK_79 record.",
-        403,
-        "INVALID_LOCK_79_LICENSE"
-      );
-    }
+      const kvRaw = await env.KV_LICENSES.get(`license:${parentLicenseHash}`);
+      const kvRecord = await parseKvLicenseRecord(kvRaw);
 
-    if (kvRecord && (kvRecord.status === "revoked" || kvRecord.status === "disputed")) {
-      throw new DppCheckoutError(
-        "Supplied $79 LOCK_79 license has been revoked or refunded.",
-        403,
-        "REVOKED_LOCK_79_LICENSE"
-      );
-    }
+      if (!dbTenant && !kvRecord) {
+        throw new DppCheckoutError(
+          "Supplied licenseKey does not match any active $79 LOCK_79 record.",
+          403,
+          "INVALID_LOCK_79_LICENSE"
+        );
+      }
 
-    const creditUsedInDb = dbTenant ? Number(dbTenant.upgrade_credit_used) !== 0 : false;
-    const creditUsedInKv = kvRecord ? kvRecord.upgrade_credit_used === true : false;
-    if (creditUsedInDb || creditUsedInKv) {
-      throw new DppCheckoutError(
-        "This $79 LOCK_79 upgrade credit has already been redeemed and cannot be used twice.",
-        409,
-        "UPGRADE_CREDIT_ALREADY_USED"
-      );
-    }
+      if (kvRecord && (kvRecord.status === "revoked" || kvRecord.status === "disputed")) {
+        throw new DppCheckoutError(
+          "Supplied $79 LOCK_79 license has been revoked or refunded.",
+          403,
+          "REVOKED_LOCK_79_LICENSE"
+        );
+      }
 
-    const effectiveTier = dbTenant?.tier ?? kvRecord?.tier;
-    if (effectiveTier !== "LOCK_79") {
-      throw new DppCheckoutError(
-        `Net upgrade SKU ${input.sku} is exclusively available to LOCK_79 holders (found tier: ${effectiveTier ?? "unknown"}).`,
-        403,
-        "INELIGIBLE_LICENSE_TIER"
-      );
-    }
+      const creditUsedInDb = dbTenant ? Number(dbTenant.upgrade_credit_used) !== 0 : false;
+      const creditUsedInKv = kvRecord ? kvRecord.upgrade_credit_used === true : false;
+      if (creditUsedInDb || creditUsedInKv) {
+        throw new DppCheckoutError(
+          "This $79 LOCK_79 upgrade credit has already been redeemed and cannot be used twice.",
+          409,
+          "UPGRADE_CREDIT_ALREADY_USED"
+        );
+      }
 
-    if (!inheritedOperatorName) {
-      inheritedOperatorName = dbTenant?.eu_operator_name ?? kvRecord?.eu_operator_name ?? "";
-    }
-    if (!inheritedImpressumUrl) {
-      inheritedImpressumUrl =
-        dbTenant?.eu_operator_impressum_url ?? kvRecord?.eu_operator_impressum_url ?? "";
-    }
-    if (!inheritedCustomHostname) {
-      inheritedCustomHostname =
-        dbTenant?.custom_hostname ?? kvRecord?.custom_hostname ?? "";
+      const effectiveTier = dbTenant?.tier ?? kvRecord?.tier;
+      if (effectiveTier !== "LOCK_79") {
+        throw new DppCheckoutError(
+          `Net upgrade SKU ${input.sku} is exclusively available to LOCK_79 holders (found tier: ${effectiveTier ?? "unknown"}).`,
+          403,
+          "INELIGIBLE_LICENSE_TIER"
+        );
+      }
+
+      if (!inheritedOperatorName) {
+        inheritedOperatorName = dbTenant?.eu_operator_name ?? kvRecord?.eu_operator_name ?? "";
+      }
+      if (!inheritedImpressumUrl) {
+        inheritedImpressumUrl =
+          dbTenant?.eu_operator_impressum_url ?? kvRecord?.eu_operator_impressum_url ?? "";
+      }
+      if (!inheritedCustomHostname) {
+        inheritedCustomHostname =
+          dbTenant?.custom_hostname ?? kvRecord?.custom_hostname ?? "";
+      }
     }
   }
 
   const effectiveLockMode = input.lock_mode ?? input.lockMode ?? "standard";
   const effectiveModelSku = (input.model_sku ?? input.modelSku ?? "").trim();
-  const rawLeadDomain = (input.lead_domain ?? input.domain ?? "").trim();
+  const rawLeadDomain = (
+    input.lead_domain ??
+    input.domain ??
+    resolvedUpgradeTokenDomain
+  ).trim();
 
   if (rawLeadDomain) {
     const icpCheck = checkGtmNegativeIcp(rawLeadDomain);
@@ -566,9 +674,20 @@ export async function createDppCreemCheckoutSession(
   if (input.domain) {
     metadata.domain = input.domain;
   }
-  const metadataLeadDomain = reservedSlot?.domain || normalizedLeadDomain;
+  const metadataLeadDomain =
+    reservedSlot?.domain || normalizedLeadDomain || resolvedUpgradeTokenDomain;
   if (metadataLeadDomain) {
     metadata.lead_domain = metadataLeadDomain;
+  }
+  if (resolvedUpgradeNonce) {
+    metadata.upgrade_nonce = resolvedUpgradeNonce;
+  }
+  if (input.attribution_channel || input.ref || input.landing_path) {
+    metadata.attribution_channel = inferLeadTouchChannelFromSignals({
+      explicitChannel: input.attribution_channel,
+      ref: input.ref,
+      landingPath: input.landing_path,
+    });
   }
   if (effectiveModelSku) {
     metadata.model_sku = effectiveModelSku;
@@ -1171,6 +1290,7 @@ export async function handleDppCreemWebhook(
     await attributeWebhookPaymentToGtmLead({
       env,
       sku,
+      tenantId,
       metadata,
       customerEmail: event.object?.customer?.email,
       tenantCustomHostname: updatedKv.custom_hostname,
@@ -1302,6 +1422,7 @@ export async function handleDppCreemWebhook(
   await attributeWebhookPaymentToGtmLead({
     env,
     sku,
+    tenantId,
     metadata,
     customerEmail: event.object?.customer?.email,
     tenantCustomHostname: kvRecord.custom_hostname ?? customHostname,
@@ -1344,6 +1465,7 @@ export async function handleDppCreemWebhook(
 async function attributeWebhookPaymentToGtmLead(params: {
   env: DppCloudflareEnv;
   sku: DppSkuCode;
+  tenantId: string;
   metadata: Record<string, string | undefined>;
   customerEmail?: string | null;
   tenantCustomHostname: string | null | undefined;
@@ -1403,6 +1525,109 @@ async function attributeWebhookPaymentToGtmLead(params: {
   const targetDomain = matchedDomain ?? fallbackNormalizedDomain;
   if (!targetDomain) return;
 
+  const touchChannel = inferLeadTouchChannelFromSignals({
+    explicitChannel: params.metadata.attribution_channel ?? null,
+    ref: params.metadata.ref ?? null,
+    landingPath: params.metadata.landing_path ?? null,
+  });
+
+  const paidAtMs = Date.parse(params.nowIso);
+  const safeNowMs = Number.isFinite(paidAtMs) ? paidAtMs : Date.now();
+  let mintedUpgradeToken: string | null = null;
+
+  // Round-10 4-Channel Attribution, Pre-GTIN Shortlink Alias Minting & 1-Tap Upgrade Nonce Lifecycle
+  try {
+    if (paidTier === "PAID_79") {
+      const upgradeNonce = crypto.randomUUID().replace(/-/g, "");
+      await params.env.DB_EU.prepare(
+        `INSERT INTO lead_channel_attribution (
+           domain,
+           first_touch_channel,
+           last_touch_channel,
+           upgrade_nonce,
+           updated_at
+         ) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(domain) DO UPDATE SET
+           first_touch_channel = COALESCE(lead_channel_attribution.first_touch_channel, excluded.first_touch_channel),
+           last_touch_channel = CASE
+             WHEN ? != 'PLAN_A_OUTBOUND' THEN ?
+             ELSE COALESCE(lead_channel_attribution.last_touch_channel, 'PLAN_A_OUTBOUND')
+           END,
+           upgrade_nonce = excluded.upgrade_nonce,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          targetDomain,
+          touchChannel,
+          touchChannel,
+          upgradeNonce,
+          params.nowIso,
+          touchChannel,
+          touchChannel
+        )
+        .run();
+
+      mintedUpgradeToken = await mintOneClickUpgradeToken(
+        {
+          domain: targetDomain,
+          tenant_id: params.tenantId,
+          nonce: upgradeNonce,
+          nowMs: safeNowMs,
+        },
+        params.env
+      );
+
+      const brandLabel = targetDomain.split(".")[0] || targetDomain;
+      const brandSlug = normalizeShortlinkSlug(brandLabel) || "smb-brand";
+      const skuSlug =
+        normalizeShortlinkSlug(params.metadata.model_sku || "flagship-pre-cny") ||
+        "flagship-pre-cny";
+      await upsertPreGtinShortlinkAlias(params.env.DB_EU, {
+        tenantId: params.tenantId,
+        brandSlug,
+        skuSlug,
+        gtin14Bound: params.metadata.gtin14?.trim() || null,
+        cnameHost: params.tenantCustomHostname ?? null,
+        hostedFallbackActive: 1,
+        nowIso: params.nowIso,
+      }).catch(() => null);
+    } else {
+      const clearNonce = DPP_SKU_CATALOG[params.sku].requiresLock79Credit;
+      await params.env.DB_EU.prepare(
+        `INSERT INTO lead_channel_attribution (
+           domain,
+           first_touch_channel,
+           last_touch_channel,
+           paid_79_activated_at,
+           upgrade_nonce,
+           updated_at
+         ) VALUES (?, ?, ?, ?, NULL, ?)
+         ON CONFLICT(domain) DO UPDATE SET
+           first_touch_channel = COALESCE(lead_channel_attribution.first_touch_channel, excluded.first_touch_channel),
+           last_touch_channel = CASE
+             WHEN ? != 'PLAN_A_OUTBOUND' THEN ?
+             ELSE COALESCE(lead_channel_attribution.last_touch_channel, 'PLAN_A_OUTBOUND')
+           END,
+           paid_79_activated_at = COALESCE(lead_channel_attribution.paid_79_activated_at, excluded.paid_79_activated_at),
+           upgrade_nonce = CASE WHEN ? = 1 THEN NULL ELSE lead_channel_attribution.upgrade_nonce END,
+           updated_at = excluded.updated_at`
+      )
+        .bind(
+          targetDomain,
+          touchChannel,
+          touchChannel,
+          params.nowIso,
+          params.nowIso,
+          touchChannel,
+          touchChannel,
+          clearNonce ? 1 : 0
+        )
+        .run();
+    }
+  } catch {
+    // Non-fatal if Round-10 migration 0008 tables are absent in an isolated Round 1-9 test DB
+  }
+
   try {
     await cancelPendingStepsForPaidTier(params.env.DB_EU, {
       domain: targetDomain,
@@ -1428,10 +1653,7 @@ async function attributeWebhookPaymentToGtmLead(params: {
         "";
 
       if (recipientEmail && leadRow?.entity_region !== "DE_EU") {
-        const paidAtMs = Date.parse(params.nowIso);
-        const schedules = computeTransitUpgradeScheduleIsos(
-          Number.isFinite(paidAtMs) ? paidAtMs : Date.now()
-        );
+        const schedules = computeTransitUpgradeScheduleIsos(safeNowMs);
 
         for (const stepType of GTM_TRANSIT_UPGRADE_STEP_TYPES) {
           const tpl = await buildDripEmailTemplate({
@@ -1442,6 +1664,7 @@ async function attributeWebhookPaymentToGtmLead(params: {
             brandName: leadRow?.brand_name ?? params.metadata.eu_operator_name ?? targetDomain,
             flagshipSku: params.metadata.model_sku ?? leadRow?.flagship_sku ?? null,
             wcagCriticalCount: leadRow?.wcag_critical_count ?? null,
+            upgradeToken: mintedUpgradeToken,
             env: params.env,
           });
 

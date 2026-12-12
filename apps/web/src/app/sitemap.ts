@@ -21,6 +21,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.95,
     },
     {
+      url: `${origin}/de/lieferanten-batteriepass-check`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.92,
+    },
+    {
       url: `${origin}/llms-txt-generator`,
       lastModified: now,
       changeFrequency: "weekly",

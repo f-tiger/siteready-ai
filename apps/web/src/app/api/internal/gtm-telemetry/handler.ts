@@ -740,12 +740,42 @@ export async function handleGtmTelemetryGet(
       ).all<{ email_or_domain: string; reason: string }>(),
     ]);
 
+    let dueQueueRows = dueQueueRes.results ?? [];
+    if (dueQueueRows.length > 0) {
+      try {
+        const attrRes = await env.DB_EU.prepare(
+          "SELECT domain, priority_score, importer_check_count, tool_self_check_count FROM lead_channel_attribution LIMIT 5000"
+        ).all<{
+          domain: string;
+          priority_score: number;
+          importer_check_count: number;
+          tool_self_check_count: number;
+        }>();
+        const attrMap = new Map(
+          (attrRes.results ?? []).map((r) => [String(r.domain).toLowerCase(), r])
+        );
+        dueQueueRows = dueQueueRows.map((row) => {
+          const match = attrMap.get(String(row.domain ?? "").toLowerCase());
+          return match
+            ? {
+                ...row,
+                priority_score: Number(match.priority_score ?? 0),
+                importer_check_count: Number(match.importer_check_count ?? 0),
+                tool_self_check_count: Number(match.tool_self_check_count ?? 0),
+              }
+            : row;
+        });
+      } catch {
+        // Non-fatal if migration 0008 is not yet applied on an isolated test DB
+      }
+    }
+
     queueExtras = {
       autonomy_state: autonomyState,
       daily_quota: warmup.dailyQuota,
       warmup_day: warmup.dayNumber,
       sent_today_count: Number(sentTodayRow?.cnt ?? 0),
-      due_queue: dueQueueRes.results ?? [],
+      due_queue: dueQueueRows,
       suppressions: supRes.results ?? [],
     };
   }
@@ -1537,6 +1567,50 @@ async function maybeBuildCooWindow7dExtras(
       vdeRiskTotal > 0 ? Number((vdeRiskConverted / vdeRiskTotal).toFixed(4)) : 0,
   };
 
+  let channelAttribution7d: Array<Record<string, unknown>> = [];
+  try {
+    const attr7dRes = await env.DB_EU.prepare(
+      `SELECT
+         a.domain,
+         a.first_touch_channel,
+         a.last_touch_channel,
+         a.importer_check_count,
+         a.tool_self_check_count,
+         a.paid_79_activated_at,
+         a.updated_at,
+         l.outreach_status
+       FROM lead_channel_attribution a
+       LEFT JOIN gtm_leads l ON l.domain = a.domain
+       WHERE a.updated_at >= ?
+       LIMIT 2000`
+    )
+      .bind(cutoff7dIso)
+      .all<{
+        domain: string;
+        first_touch_channel: string;
+        last_touch_channel: string;
+        importer_check_count: number;
+        tool_self_check_count: number;
+        paid_79_activated_at: string | null;
+        updated_at: string;
+        outreach_status: string | null;
+      }>();
+
+    channelAttribution7d = (attr7dRes.results ?? [])
+      .filter((r) => !checkGtmNegativeIcp(r.domain).outOfScope)
+      .map((r) => ({
+        domain: r.domain,
+        first_touch_channel: r.first_touch_channel,
+        last_touch_channel: r.last_touch_channel,
+        paid_79: r.outreach_status === "PAID_79" || r.outreach_status === "PAID_ANNUAL",
+        paid_annual_sku: r.outreach_status === "PAID_ANNUAL" ? "PRO_UPGRADE_1420" : null,
+        importer_check_count: Number(r.importer_check_count ?? 0),
+        tool_self_check_count: Number(r.tool_self_check_count ?? 0),
+      }));
+  } catch {
+    // Non-fatal if migration 0008 is absent in an isolated test DB
+  }
+
   return {
     window: "7d",
     window_7d_since: cutoff7dIso,
@@ -1568,6 +1642,7 @@ async function maybeBuildCooWindow7dExtras(
     mcp_referral_conversions_7d: mcpReferralConversions7d,
     mcp_registry_latest_release: mcpReleaseRow ?? null,
     litigation_triggers_7d: litigationTriggers7d,
+    channel_attribution_7d: channelAttribution7d,
     ...(postCommitMicroConvRate !== undefined
       ? { post_commit_micro_conv_rate: postCommitMicroConvRate }
       : {}),

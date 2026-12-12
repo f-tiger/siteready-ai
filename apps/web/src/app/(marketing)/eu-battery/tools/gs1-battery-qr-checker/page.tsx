@@ -32,7 +32,12 @@ import {
   buildSeoJsonLdGraph,
   serializeJsonLdSafe,
 } from "@/lib/seo/jsonld-graph";
+import { resolveDppEnv } from "@/lib/dpp/runtime";
 import { getMicroToolDefinition } from "@/lib/seo/seed-clusters";
+import {
+  ToolToAuditBridgeCard,
+  recordMicrotoolSelfCheckIntent,
+} from "@/lib/seo/tool-to-audit-bridge";
 import { getSiteOrigin } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -101,6 +106,18 @@ export default async function Gs1BatteryQrCheckerPage({
   const pageUrl = `${origin}${tool.path}`;
 
   const rawGtin = pickParam(resolved, "gtin");
+  const rawDomain = pickParam(resolved, "domain");
+  if (rawDomain) {
+    try {
+      const env = await resolveDppEnv();
+      await recordMicrotoolSelfCheckIntent(env.DB_EU, {
+        domain: rawDomain,
+        toolSlug: "gs1-battery-qr-checker",
+      });
+    } catch {
+      // Non-blocking when DB_EU binding is unavailable in static test renders
+    }
+  }
   const rawMode = pickParam(resolved, "mode").toUpperCase();
   const mode: "ITEM_DPP" | "BATCH_QR" =
     rawMode === "BATCH_QR" ? "BATCH_QR" : "ITEM_DPP";
@@ -665,6 +682,13 @@ export default async function Gs1BatteryQrCheckerPage({
             </Link>
           </div>
         </section>
+
+        <ToolToAuditBridgeCard
+          domain={rawDomain || undefined}
+          toolSource="gs1-battery-qr-checker"
+          locale="en"
+          siteOrigin={origin}
+        />
 
         {/* Semantic Specification Table */}
         <section aria-labelledby="qr-spec-matrix-heading" className="space-y-4">

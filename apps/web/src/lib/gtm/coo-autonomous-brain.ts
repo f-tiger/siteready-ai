@@ -76,12 +76,21 @@ export interface VerticalQuotaWeights {
   PORTABLE_POWER: number;
 }
 
+export const COO_ATTRIBUTION_CHANNELS = [
+  "PLAN_A_OUTBOUND",
+  "PLAN_B_MICROTOOL",
+  "PLAN_C_IMPORTER",
+  "PLAN_D_ECOSYSTEM",
+] as const;
+export type CooAttributionChannel = (typeof COO_ATTRIBUTION_CHANNELS)[number];
+
 export interface CooBoundedMutation {
   active_hook_weights?: ActiveHookWeights;
   vertical_quota_weights?: VerticalQuotaWeights;
   cta_79_microcopy_id?: Cta79MicrocopyId;
   warm_nudge_delay_mins?: number;
   seasonal_phase_mode?: SeasonalPhaseMode;
+  b2b_shorts_cadence?: number;
 }
 
 export interface CooConfigSnapshot {
@@ -90,6 +99,7 @@ export interface CooConfigSnapshot {
   cta_79_microcopy_id: Cta79MicrocopyId;
   warm_nudge_delay_mins: number;
   seasonal_phase_mode: SeasonalPhaseMode;
+  b2b_shorts_cadence?: number;
   manual_lock_until: string | null;
   updated_by?: string | null;
   updated_at?: string | null;
@@ -111,6 +121,7 @@ export const DEFAULT_COO_CONFIG_SNAPSHOT: CooConfigSnapshot = {
   cta_79_microcopy_id: "V1_CNY_LOCK_NO_GTIN",
   warm_nudge_delay_mins: 105,
   seasonal_phase_mode: "AUTO_CALENDAR",
+  b2b_shorts_cadence: 3,
   manual_lock_until: null,
 };
 
@@ -257,6 +268,7 @@ export const VerticalQuotaWeightsSchema = z
 export const Cta79MicrocopyIdSchema = z.enum(CTA_79_MICROCOPY_IDS);
 export const WarmNudgeDelayMinsSchema = z.number().int().min(90).max(150);
 export const SeasonalPhaseModeSchema = z.enum(SEASONAL_PHASE_MODES);
+export const B2bShortsCadenceSchema = z.number().int().min(2).max(5);
 
 export const CooBoundedMutationSchema = z
   .object({
@@ -265,6 +277,7 @@ export const CooBoundedMutationSchema = z
     cta_79_microcopy_id: Cta79MicrocopyIdSchema.optional(),
     warm_nudge_delay_mins: WarmNudgeDelayMinsSchema.optional(),
     seasonal_phase_mode: SeasonalPhaseModeSchema.optional(),
+    b2b_shorts_cadence: B2bShortsCadenceSchema.optional(),
   })
   .strict();
 
@@ -356,6 +369,49 @@ export interface CooTelemetryWindowSummary {
   netRevenueUsd?: number;
 }
 
+export interface CooChannelAttributionRecord {
+  domain: string;
+  first_touch_channel: CooAttributionChannel;
+  last_touch_channel: CooAttributionChannel;
+  paid_79?: boolean | number;
+  paid_annual_sku?:
+    | "SINGLE_499"
+    | "SINGLE_UPGRADE_420"
+    | "PRO_1499"
+    | "PRO_UPGRADE_1420"
+    | null;
+  net_cash_usd?: number;
+  paid_79_at?: string | null;
+  upgraded_annual_at?: string | null;
+  importer_check_count?: number;
+  tool_self_check_count?: number;
+}
+
+export interface CooSingleChannelAttributionMetrics {
+  channel: CooAttributionChannel;
+  first_touch_leads: number;
+  last_touch_leads: number;
+  first_touch_revenue_usd: number;
+  last_touch_revenue_usd: number;
+  blended_50_50_revenue_usd: number;
+  paid_79_first_touch_count: number;
+  upgraded_annual_first_touch_count: number;
+  lock79_to_annual_upgrade_rate: number;
+  avg_upgrade_velocity_days: number | null;
+}
+
+export interface CooFourChannelAttributionSummary {
+  total_verified_net_revenue_usd: number;
+  sum_first_touch_revenue_usd: number;
+  sum_last_touch_revenue_usd: number;
+  sum_blended_50_50_revenue_usd: number;
+  double_count_delta_usd: number;
+  reconciled_zero_double_count: boolean;
+  excluded_enterprise_domains: string[];
+  channels: Record<CooAttributionChannel, CooSingleChannelAttributionMetrics>;
+  recommended_b2b_shorts_cadence: number;
+}
+
 export interface CooBrainEvaluationInput {
   mode: "daily" | "sunday";
   nowIso?: string;
@@ -400,6 +456,7 @@ export interface CooBrainEvaluationInput {
     vde_4105_risk_count?: number;
     vde_4105_conv_rate?: number;
   } | null;
+  channelAttribution7d?: ReadonlyArray<CooChannelAttributionRecord> | null;
   env?: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
   llmTimeoutMs?: number;
@@ -468,6 +525,7 @@ export interface CooBrainDecisionOutput {
   nextConfig: CooConfigSnapshot;
   seasonality: CooSeasonalityContext;
   metrics: CooEvaluatedMetricsSummary;
+  channelAttribution?: CooFourChannelAttributionSummary | null;
   excludedEnterpriseCount: number;
   excludedEnterpriseDomains: string[];
 }
@@ -489,6 +547,7 @@ function buildDecisionOutput(core: {
   nextConfig: CooConfigSnapshot;
   seasonality: CooSeasonalityContext;
   metrics: CooEvaluatedMetricsSummary;
+  channelAttribution?: CooFourChannelAttributionSummary | null;
   excludedEnterpriseCount: number;
   excludedEnterpriseDomains: string[];
 }): CooBrainDecisionOutput {
@@ -698,6 +757,7 @@ function normalizeCurrentConfig(raw?: CooConfigSnapshotInput): CooConfigSnapshot
   const parsedCta = Cta79MicrocopyIdSchema.safeParse(raw?.cta_79_microcopy_id);
   const parsedDelay = WarmNudgeDelayMinsSchema.safeParse(raw?.warm_nudge_delay_mins);
   const parsedPhase = SeasonalPhaseModeSchema.safeParse(raw?.seasonal_phase_mode);
+  const parsedShortsCadence = B2bShortsCadenceSchema.safeParse(raw?.b2b_shorts_cadence);
 
   return {
     active_hook_weights: parsedHooks.success
@@ -715,6 +775,9 @@ function normalizeCurrentConfig(raw?: CooConfigSnapshotInput): CooConfigSnapshot
     seasonal_phase_mode: parsedPhase.success
       ? parsedPhase.data
       : DEFAULT_COO_CONFIG_SNAPSHOT.seasonal_phase_mode,
+    b2b_shorts_cadence: parsedShortsCadence.success
+      ? parsedShortsCadence.data
+      : (DEFAULT_COO_CONFIG_SNAPSHOT.b2b_shorts_cadence ?? 3),
     manual_lock_until:
       typeof raw?.manual_lock_until === "string" && raw.manual_lock_until.trim()
         ? raw.manual_lock_until.trim()
@@ -1650,7 +1713,261 @@ function computeBoundedDiffAndNextConfig(
     nextConfig.seasonal_phase_mode = proposal.seasonal_phase_mode;
   }
 
+  const prevShortsCadence = currentConfig.b2b_shorts_cadence ?? 3;
+  if (
+    proposal.b2b_shorts_cadence !== undefined &&
+    prevShortsCadence !== proposal.b2b_shorts_cadence
+  ) {
+    cleanMutation.b2b_shorts_cadence = proposal.b2b_shorts_cadence;
+    appliedDiff.b2b_shorts_cadence = {
+      from: prevShortsCadence,
+      to: proposal.b2b_shorts_cadence,
+    };
+    nextConfig.b2b_shorts_cadence = proposal.b2b_shorts_cadence;
+  }
+
   return { mutation: cleanMutation, appliedDiff, nextConfig };
+}
+
+function normalizeAttributionChannel(raw: unknown): CooAttributionChannel {
+  const upper = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (
+    upper === "PLAN_A_OUTBOUND" ||
+    upper === "PLAN_B_MICROTOOL" ||
+    upper === "PLAN_C_IMPORTER" ||
+    upper === "PLAN_D_ECOSYSTEM"
+  ) {
+    return upper;
+  }
+  return "PLAN_A_OUTBOUND";
+}
+
+function computeVerifiedNetCashForRecord(rec: CooChannelAttributionRecord): number {
+  if (typeof rec.net_cash_usd === "number" && Number.isFinite(rec.net_cash_usd)) {
+    return Math.max(0, Math.round(rec.net_cash_usd * 100) / 100);
+  }
+  const hasPaid79 = Boolean(rec.paid_79);
+  switch (rec.paid_annual_sku) {
+    case "PRO_1499":
+      return 1499;
+    case "PRO_UPGRADE_1420":
+      return (hasPaid79 ? 79 : 0) + 1420;
+    case "SINGLE_499":
+      return 499;
+    case "SINGLE_UPGRADE_420":
+      return (hasPaid79 ? 79 : 0) + 420;
+    default:
+      return hasPaid79 ? 79 : 0;
+  }
+}
+
+/**
+ * Evaluates First-Touch, Last-Touch, and Blended (50/50) 4-Channel (`PLAN_A_OUTBOUND`..`PLAN_D_ECOSYSTEM`)
+ * revenue attribution & `$79 -> Annual` upgrade velocity with an explicit zero-double-counting proof:
+ * - Strips Negative ICP enterprise giants (`GEMINI.md` §4)
+ * - Deduplicates records by canonical domain so no merchant payment is counted twice
+ * - Proves `sum_first_touch_revenue_usd === sum_last_touch_revenue_usd === sum_blended_50_50_revenue_usd === total_verified_net_revenue_usd`
+ */
+export function evaluateFourChannelRevenueAttribution(
+  records: ReadonlyArray<CooChannelAttributionRecord> | null | undefined,
+  currentB2bShortsCadence = 3
+): CooFourChannelAttributionSummary {
+  const channels: Record<CooAttributionChannel, CooSingleChannelAttributionMetrics> = {
+    PLAN_A_OUTBOUND: {
+      channel: "PLAN_A_OUTBOUND",
+      first_touch_leads: 0,
+      last_touch_leads: 0,
+      first_touch_revenue_usd: 0,
+      last_touch_revenue_usd: 0,
+      blended_50_50_revenue_usd: 0,
+      paid_79_first_touch_count: 0,
+      upgraded_annual_first_touch_count: 0,
+      lock79_to_annual_upgrade_rate: 0,
+      avg_upgrade_velocity_days: null,
+    },
+    PLAN_B_MICROTOOL: {
+      channel: "PLAN_B_MICROTOOL",
+      first_touch_leads: 0,
+      last_touch_leads: 0,
+      first_touch_revenue_usd: 0,
+      last_touch_revenue_usd: 0,
+      blended_50_50_revenue_usd: 0,
+      paid_79_first_touch_count: 0,
+      upgraded_annual_first_touch_count: 0,
+      lock79_to_annual_upgrade_rate: 0,
+      avg_upgrade_velocity_days: null,
+    },
+    PLAN_C_IMPORTER: {
+      channel: "PLAN_C_IMPORTER",
+      first_touch_leads: 0,
+      last_touch_leads: 0,
+      first_touch_revenue_usd: 0,
+      last_touch_revenue_usd: 0,
+      blended_50_50_revenue_usd: 0,
+      paid_79_first_touch_count: 0,
+      upgraded_annual_first_touch_count: 0,
+      lock79_to_annual_upgrade_rate: 0,
+      avg_upgrade_velocity_days: null,
+    },
+    PLAN_D_ECOSYSTEM: {
+      channel: "PLAN_D_ECOSYSTEM",
+      first_touch_leads: 0,
+      last_touch_leads: 0,
+      first_touch_revenue_usd: 0,
+      last_touch_revenue_usd: 0,
+      blended_50_50_revenue_usd: 0,
+      paid_79_first_touch_count: 0,
+      upgraded_annual_first_touch_count: 0,
+      lock79_to_annual_upgrade_rate: 0,
+      avg_upgrade_velocity_days: null,
+    },
+  };
+
+  const velocitySamples: Record<CooAttributionChannel, number[]> = {
+    PLAN_A_OUTBOUND: [],
+    PLAN_B_MICROTOOL: [],
+    PLAN_C_IMPORTER: [],
+    PLAN_D_ECOSYSTEM: [],
+  };
+
+  const excludedEnterpriseDomains: string[] = [];
+  const dedupedByDomain = new Map<string, CooChannelAttributionRecord>();
+
+  for (const rec of records ?? []) {
+    if (!rec || typeof rec.domain !== "string") continue;
+    const domain = cleanHostname(rec.domain);
+    if (!domain) continue;
+    if (isNegativeIcpEnterpriseInput(domain).excluded) {
+      if (!excludedEnterpriseDomains.includes(domain)) {
+        excludedEnterpriseDomains.push(domain);
+      }
+      continue;
+    }
+    const prev = dedupedByDomain.get(domain);
+    if (!prev) {
+      dedupedByDomain.set(domain, { ...rec, domain });
+    } else {
+      // Merge deterministically without double-counting revenue: keep earliest first_touch, latest last_touch, max verified cash
+      const prevCash = computeVerifiedNetCashForRecord(prev);
+      const nextCash = computeVerifiedNetCashForRecord(rec);
+      dedupedByDomain.set(domain, {
+        ...prev,
+        ...rec,
+        domain,
+        first_touch_channel: prev.first_touch_channel,
+        last_touch_channel: rec.last_touch_channel,
+        net_cash_usd: Math.max(prevCash, nextCash),
+      });
+    }
+  }
+
+  let totalVerifiedNetRevenueUsd = 0;
+  let totalImporterChecks = 0;
+
+  for (const rec of dedupedByDomain.values()) {
+    const firstCh = normalizeAttributionChannel(rec.first_touch_channel);
+    const lastCh = normalizeAttributionChannel(rec.last_touch_channel);
+    const cashUsd = computeVerifiedNetCashForRecord(rec);
+
+    totalVerifiedNetRevenueUsd =
+      Math.round((totalVerifiedNetRevenueUsd + cashUsd) * 100) / 100;
+    totalImporterChecks += nonNeg(rec.importer_check_count);
+
+    channels[firstCh].first_touch_leads += 1;
+    channels[lastCh].last_touch_leads += 1;
+
+    channels[firstCh].first_touch_revenue_usd =
+      Math.round((channels[firstCh].first_touch_revenue_usd + cashUsd) * 100) / 100;
+    channels[lastCh].last_touch_revenue_usd =
+      Math.round((channels[lastCh].last_touch_revenue_usd + cashUsd) * 100) / 100;
+
+    channels[firstCh].blended_50_50_revenue_usd =
+      Math.round((channels[firstCh].blended_50_50_revenue_usd + cashUsd * 0.5) * 100) / 100;
+    channels[lastCh].blended_50_50_revenue_usd =
+      Math.round((channels[lastCh].blended_50_50_revenue_usd + cashUsd * 0.5) * 100) / 100;
+
+    const hadLock79 =
+      Boolean(rec.paid_79) ||
+      rec.paid_annual_sku === "SINGLE_UPGRADE_420" ||
+      rec.paid_annual_sku === "PRO_UPGRADE_1420";
+    const upgradedFromLock79 =
+      rec.paid_annual_sku === "SINGLE_UPGRADE_420" ||
+      rec.paid_annual_sku === "PRO_UPGRADE_1420";
+
+    if (hadLock79) {
+      channels[firstCh].paid_79_first_touch_count += 1;
+    }
+    if (upgradedFromLock79) {
+      channels[firstCh].upgraded_annual_first_touch_count += 1;
+      if (rec.paid_79_at && rec.upgraded_annual_at) {
+        const t0 = Date.parse(rec.paid_79_at);
+        const t1 = Date.parse(rec.upgraded_annual_at);
+        if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+          velocitySamples[firstCh].push((t1 - t0) / 86_400_000);
+        }
+      }
+    }
+  }
+
+  let sumFirstTouch = 0;
+  let sumLastTouch = 0;
+  let sumBlended = 0;
+
+  for (const ch of COO_ATTRIBUTION_CHANNELS) {
+    const bucket = channels[ch];
+    sumFirstTouch = Math.round((sumFirstTouch + bucket.first_touch_revenue_usd) * 100) / 100;
+    sumLastTouch = Math.round((sumLastTouch + bucket.last_touch_revenue_usd) * 100) / 100;
+    sumBlended = Math.round((sumBlended + bucket.blended_50_50_revenue_usd) * 100) / 100;
+
+    bucket.lock79_to_annual_upgrade_rate =
+      bucket.paid_79_first_touch_count > 0
+        ? Math.round(
+            (bucket.upgraded_annual_first_touch_count / bucket.paid_79_first_touch_count) *
+              10000
+          ) / 10000
+        : 0;
+
+    const samples = velocitySamples[ch];
+    if (samples.length > 0) {
+      const avg = samples.reduce((acc, v) => acc + v, 0) / samples.length;
+      bucket.avg_upgrade_velocity_days = Math.round(avg * 100) / 100;
+    }
+  }
+
+  const delta = Math.max(
+    Math.abs(sumFirstTouch - totalVerifiedNetRevenueUsd),
+    Math.abs(sumLastTouch - totalVerifiedNetRevenueUsd),
+    Math.abs(sumBlended - totalVerifiedNetRevenueUsd)
+  );
+  const doubleCountDeltaUsd = Math.round(delta * 100) / 100;
+
+  // Bounded B2B Shorts cadence recommendation in [2..5]:
+  // Accelerate to every 2nd Short when Plan C Importer generates verified cash or >=3 BOM checks;
+  // relax to every 4th Short when 0 importer touches while outbound/ecosystem carry revenue.
+  const clampedCurrent = Math.min(5, Math.max(2, Math.round(currentB2bShortsCadence || 3)));
+  let recommendedCadence = clampedCurrent;
+  const planCCash = channels.PLAN_C_IMPORTER.blended_50_50_revenue_usd;
+  if (planCCash > 0 || channels.PLAN_C_IMPORTER.first_touch_leads >= 3 || totalImporterChecks >= 3) {
+    recommendedCadence = 2;
+  } else if (
+    channels.PLAN_C_IMPORTER.first_touch_leads === 0 &&
+    channels.PLAN_C_IMPORTER.last_touch_leads === 0 &&
+    totalVerifiedNetRevenueUsd > 0
+  ) {
+    recommendedCadence = 4;
+  }
+
+  return {
+    total_verified_net_revenue_usd: totalVerifiedNetRevenueUsd,
+    sum_first_touch_revenue_usd: sumFirstTouch,
+    sum_last_touch_revenue_usd: sumLastTouch,
+    sum_blended_50_50_revenue_usd: sumBlended,
+    double_count_delta_usd: doubleCountDeltaUsd,
+    reconciled_zero_double_count: doubleCountDeltaUsd === 0,
+    excluded_enterprise_domains: excludedEnterpriseDomains,
+    channels,
+    recommended_b2b_shorts_cadence: Math.min(5, Math.max(2, recommendedCadence)),
+  };
 }
 
 function containsForbiddenEnterpriseOrImmutableTokens(rawText: string): boolean {
@@ -1783,6 +2100,13 @@ export async function runCooAutonomousBrain(
   const currentConfig = normalizeCurrentConfig(input.currentConfig);
   const bundle = sanitizeAndAggregateTelemetry(input);
   const { metrics } = bundle;
+  const channelAttribution =
+    input.channelAttribution7d !== undefined && input.channelAttribution7d !== null
+      ? evaluateFourChannelRevenueAttribution(
+          input.channelAttribution7d,
+          currentConfig.b2b_shorts_cadence ?? 3
+        )
+      : null;
 
   // 1. Founder Manual Lock Gate Check
   if (currentConfig.manual_lock_until) {
@@ -1805,6 +2129,7 @@ export async function runCooAutonomousBrain(
         nextConfig: currentConfig,
         seasonality,
         metrics,
+        channelAttribution,
         excludedEnterpriseCount: bundle.excludedEnterpriseCount,
         excludedEnterpriseDomains: bundle.excludedEnterpriseDomains,
       });
@@ -1847,6 +2172,7 @@ export async function runCooAutonomousBrain(
       nextConfig: currentConfig,
       seasonality,
       metrics,
+      channelAttribution,
       excludedEnterpriseCount: bundle.excludedEnterpriseCount,
       excludedEnterpriseDomains: bundle.excludedEnterpriseDomains,
     });
@@ -1880,6 +2206,7 @@ export async function runCooAutonomousBrain(
       nextConfig: currentConfig,
       seasonality,
       metrics,
+      channelAttribution,
       excludedEnterpriseCount: bundle.excludedEnterpriseCount,
       excludedEnterpriseDomains: bundle.excludedEnterpriseDomains,
     });
@@ -1923,6 +2250,10 @@ export async function runCooAutonomousBrain(
       currentConfig.vertical_quota_weights
     );
     detProposal.seasonal_phase_mode = seasonality.phase;
+    if (channelAttribution) {
+      detProposal.b2b_shorts_cadence =
+        channelAttribution.recommended_b2b_shorts_cadence;
+    }
   }
 
   const detAllowPlan =
@@ -1961,12 +2292,14 @@ export async function runCooAutonomousBrain(
         cadence,
         seasonality,
         smbMetrics7d: metrics,
+        ...(channelAttribution ? { channelAttribution } : {}),
         currentConfig: {
           active_hook_weights: currentConfig.active_hook_weights,
           vertical_quota_weights: currentConfig.vertical_quota_weights,
           cta_79_microcopy_id: currentConfig.cta_79_microcopy_id,
           warm_nudge_delay_mins: currentConfig.warm_nudge_delay_mins,
           seasonal_phase_mode: currentConfig.seasonal_phase_mode,
+          b2b_shorts_cadence: currentConfig.b2b_shorts_cadence ?? 3,
         },
         schema: {
           bottleneck_stage: COO_BOTTLENECK_STAGES,
@@ -1992,12 +2325,17 @@ export async function runCooAutonomousBrain(
         smbMetrics7d: metrics,
         cohorts7d: bundle.smbCohorts7d,
         hooks7d: bundle.smbHooks7d,
+        ...(channelAttribution ? { channelAttribution } : {}),
         weeklyRevTargetUsd,
         constraints: {
           active_hook_weights: `integers >=10 summing strictly to 100; max cny_print <= ${seasonality.maxCnyPrintHookWeight}`,
           vertical_quota_weights:
             input.mode === "sunday"
               ? "integers in [15..150] preserving >=15 exploration floor"
+              : "FORBIDDEN in daily mode (omit key)",
+          b2b_shorts_cadence:
+            input.mode === "sunday" && channelAttribution
+              ? "integer in [2..5]"
               : "FORBIDDEN in daily mode (omit key)",
           cta_79_microcopy_id: CTA_79_MICROCOPY_IDS,
           warm_nudge_delay_mins: "integer in [90..150]",
@@ -2029,9 +2367,10 @@ export async function runCooAutonomousBrain(
       // Mode-specific & Seasonal strict invariant checks on LLM proposal
       if (
         input.mode === "daily" &&
-        parsedPass2.mutation.vertical_quota_weights !== undefined
+        (parsedPass2.mutation.vertical_quota_weights !== undefined ||
+          parsedPass2.mutation.b2b_shorts_cadence !== undefined)
       ) {
-        throw new Error("Daily mode cannot mutate vertical_quota_weights");
+        throw new Error("Daily mode cannot mutate Sunday-only levers");
       }
 
       if (parsedPass2.mutation.active_hook_weights) {
@@ -2111,6 +2450,7 @@ export async function runCooAutonomousBrain(
         nextConfig: llmDiffResult.nextConfig,
         seasonality,
         metrics,
+        channelAttribution,
         excludedEnterpriseCount: bundle.excludedEnterpriseCount,
         excludedEnterpriseDomains: bundle.excludedEnterpriseDomains,
       });
@@ -2142,6 +2482,7 @@ export async function runCooAutonomousBrain(
     nextConfig: detDiffResult.nextConfig,
     seasonality,
     metrics,
+    channelAttribution,
     excludedEnterpriseCount: bundle.excludedEnterpriseCount,
     excludedEnterpriseDomains: bundle.excludedEnterpriseDomains,
   });

@@ -103,6 +103,7 @@ export interface BuildDripEmailTemplateInput {
   hookAngle?: CooHookKey | null;
   hookWeights?: ActiveHookWeights | null;
   useLiveOpsConfig?: boolean;
+  upgradeToken?: string | null;
   nowIso?: string;
   env?: DripSecretEnvLike | null;
 }
@@ -545,12 +546,17 @@ function buildTransitUpgradeCopy(params: {
   stepType: "TRANSIT_UPGRADE_D3" | "TRANSIT_UPGRADE_D14" | "TRANSIT_UPGRADE_D25";
   baseOrigin: string;
   domain: string;
+  upgradeToken?: string | null;
 }): { subject: string; textBody: string; singleLinkUrl: string } {
   const { stepType, baseOrigin, domain } = params;
   const encodedDomain = encodeURIComponent(domain);
+  const utSuffix =
+    typeof params.upgradeToken === "string" && params.upgradeToken.trim().length > 0
+      ? `&ut=${encodeURIComponent(params.upgradeToken.trim())}`
+      : "";
 
   if (stepType === "TRANSIT_UPGRADE_D3") {
-    const singleLinkUrl = `${baseOrigin}/workspace?domain=${encodedDomain}`;
+    const singleLinkUrl = `${baseOrigin}/workspace?domain=${encodedDomain}${utSuffix}`;
     const textBody = [
       `[${domain}] 海运在途D+3提醒 (EU Battery DPP 2023/1542): 您的$79 CMYK K100印厂锁版已生效。`,
       `请在Workspace上传电池PDF规格书预填实验与碳足迹字段;到港前可全额抵扣$79预付款,按$420(单SKU)或$1,420(Pro多SKU)净额升级激活正式GS1通行证及getecoback.com德国回本计算器列名:`,
@@ -565,7 +571,7 @@ function buildTransitUpgradeCopy(params: {
   }
 
   if (stepType === "TRANSIT_UPGRADE_D14") {
-    const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420`;
+    const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
     const textBody = [
       `[${domain}] 海运在途D+14提醒: 船期过半,请尽快在Workspace上传电池PDF规格书以完成欧盟2023/1542合规核验。`,
       `您的$79锁版额度可直接抵扣($420单品/$1,420 Pro净额结账),升级后同步激活getecoback.com德国买家回本计算器导流列名:`,
@@ -579,7 +585,7 @@ function buildTransitUpgradeCopy(params: {
     };
   }
 
-  const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420`;
+  const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
   const textBody = [
     `[${domain}] 海运到港前D+25最终提醒: 货物抵欧清关前请确认已在Workspace上传电池PDF规格书并切换正式DPP解析。`,
     `立即使用$79抵扣额度完成$420/$1,420净额升级,解锁正式GS1电池护照与getecoback.com德国回本计算器列名:`,
@@ -712,6 +718,7 @@ export async function buildDripEmailTemplate(
       stepType: input.stepType,
       baseOrigin,
       domain: normalizedDomain,
+      upgradeToken: input.upgradeToken,
     });
     subject = built.subject;
     textBody = built.textBody;

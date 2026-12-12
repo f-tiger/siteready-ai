@@ -498,6 +498,74 @@ function createDbBackend(db, nowIso, env) {
         .bind(nowIso)
         .all();
 
+      const rawDueJobs = dueResult?.results ?? [];
+      const attrByDomain = new Map();
+      const litRiskByDomain = new Map();
+
+      if (rawDueJobs.length > 0) {
+        try {
+          const attrRes = await db
+            .prepare(
+              "SELECT domain, priority_score, importer_check_count, tool_self_check_count FROM lead_channel_attribution"
+            )
+            .all();
+          for (const row of attrRes?.results ?? []) {
+            if (row?.domain) {
+              attrByDomain.set(String(row.domain).toLowerCase(), row);
+            }
+          }
+        } catch {
+          // Non-fatal on isolated Round-3 test DBs without migration 0008
+        }
+
+        try {
+          const litRes = await db
+            .prepare(
+              "SELECT domain, bfsg_sec14_annex3_missing_fields_json, untagged_pdf_urls_json, reflow_320px_overflow, cookie_modal_focus_trap, vde_4105_plug_play_risk_claims_json FROM storefront_litigation_audits"
+            )
+            .all();
+          const countArr = (s) => {
+            if (typeof s !== "string" || !s.trim()) return 0;
+            try {
+              const p = JSON.parse(s);
+              return Array.isArray(p) ? p.length : 0;
+            } catch {
+              return 0;
+            }
+          };
+          for (const row of litRes?.results ?? []) {
+            if (row?.domain) {
+              const total =
+                countArr(row.bfsg_sec14_annex3_missing_fields_json) +
+                countArr(row.untagged_pdf_urls_json) +
+                (Number(row.reflow_320px_overflow ?? 0) > 0 ? 1 : 0) +
+                (Number(row.cookie_modal_focus_trap ?? 0) > 0 ? 1 : 0) +
+                countArr(row.vde_4105_plug_play_risk_claims_json);
+              litRiskByDomain.set(String(row.domain).toLowerCase(), total);
+            }
+          }
+        } catch {
+          // Non-fatal on isolated Round-3 test DBs without migration 0007
+        }
+      }
+
+      const enrichedDueJobs = rawDueJobs.map((job) => {
+        const dKey = String(job.domain ?? "").toLowerCase();
+        const attr = attrByDomain.get(dKey);
+        const litCount = litRiskByDomain.get(dKey) ?? Number(job.litigation_risk_count ?? 0);
+        const importerChecks = Number(attr?.importer_check_count ?? job.importer_check_count ?? 0);
+        const toolChecks = Number(attr?.tool_self_check_count ?? job.tool_self_check_count ?? 0);
+        const storedPriority = Number(attr?.priority_score ?? job.priority_score ?? 0);
+        const computedSignalScore =
+          (importerChecks > 0 ? 50 + Math.min(20, (importerChecks - 1) * 10) : 0) +
+          (toolChecks > 0 ? 35 : 0) +
+          (litCount >= 3 ? 25 : 0);
+        return {
+          ...job,
+          priority_score: Math.max(storedPriority, computedSignalScore),
+        };
+      });
+
       return {
         autonomyState: autonomyState ?? {
           singleton_id: 1,
@@ -509,7 +577,7 @@ function createDbBackend(db, nowIso, env) {
           weight_portable_power: 100,
         },
         sentTodayCount: Number(sentTodayRow?.cnt ?? 0),
-        dueJobs: dueResult?.results ?? [],
+        dueJobs: enrichedDueJobs,
       };
     },
 
@@ -934,13 +1002,17 @@ export async function runAutoDispatcher(options = {}) {
     };
   }
 
-  // Guard 3: Sort due QUEUED jobs by sub-vertical priority weight DESC, then scheduled_for ASC
+  // Guard 3: Sort due QUEUED jobs by Round-10 intent/litigation priority_score DESC, then sub-vertical weight DESC, then scheduled_for ASC
   const sortedDueJobs = [...(snapshot.dueJobs ?? [])]
     .map((job) => ({
       ...job,
+      _intentPriorityScore: Number(job.priority_score ?? 0),
       _priorityWeight: resolveVerticalWeight(job.sub_vertical, autonomyState),
     }))
     .sort((a, b) => {
+      if (b._intentPriorityScore !== a._intentPriorityScore) {
+        return b._intentPriorityScore - a._intentPriorityScore;
+      }
       if (b._priorityWeight !== a._priorityWeight) {
         return b._priorityWeight - a._priorityWeight;
       }

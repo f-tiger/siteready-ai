@@ -23,6 +23,11 @@ import {
   GTM_OPS_CONFIG_KV_KEY,
   getGtmOpsConfigSnapshot,
 } from "@/lib/gtm/ops-mutation-bounds";
+import {
+  type EdgeInstantLiteAuditSnapshot,
+  type LeadAttributionChannel,
+  runEdgeInstantLiteAudit,
+} from "@/lib/seo/edge-instant-lite-auditor";
 import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
 import { GtmScorecardActionsAndBeacon } from "./GtmScorecardActionsAndBeacon";
 import {
@@ -386,17 +391,56 @@ export default async function EuSmbAuditScorecardPage({
     searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
   ]);
   const { syncedGtmRow, litigationRow, ctaMicrocopyId, optedOut } = edgeCtx;
-  const litigationEvidence = parseLitigationEvidenceSummary(
+  let litigationEvidence = parseLitigationEvidenceSummary(
     litigationRow,
     syncedGtmRow?.audit_snapshot_json
   );
   const stickyHook = resolveStickyHookParam(resolvedQuery);
   const stickyHeroCopy = stickyHook ? STICKY_HOOK_HERO_COPY[stickyHook] : null;
 
+  const rawRefParam = resolvedQuery?.ref;
+  const referralRef = (Array.isArray(rawRefParam) ? rawRefParam[0] : rawRefParam)
+    ?.trim()
+    .toLowerCase();
+  const referralChannel: LeadAttributionChannel | null =
+    referralRef === "eu_importer_mandate"
+      ? "PLAN_C_IMPORTER"
+      : referralRef === "storefront_badge"
+        ? "PLAN_D_ECOSYSTEM"
+        : referralRef === "free_microtool"
+          ? "PLAN_B_MICROTOOL"
+          : null;
+
   const hasSyncedSnapshot = Boolean(
     typeof syncedGtmRow?.audit_snapshot_json === "string" &&
       syncedGtmRow.audit_snapshot_json.trim().length > 2
   );
+
+  let edgeLiteSnapshot: EdgeInstantLiteAuditSnapshot | null = null;
+  if (!litigationEvidence || referralChannel) {
+    try {
+      const env = await resolveDppEnv();
+      edgeLiteSnapshot = await runEdgeInstantLiteAudit(domain, {
+        db: env.DB_EU,
+        channel: referralChannel ?? "PLAN_A_OUTBOUND",
+      });
+      if (!litigationEvidence && edgeLiteSnapshot) {
+        litigationEvidence = {
+          missingBfsgClauses: edgeLiteSnapshot.bfsg_sec14_missing_signals,
+          untaggedPdfUrls: edgeLiteSnapshot.linked_pdf_urls,
+          reflow320pxOverflow: false,
+          cookieModalFocusTrap: false,
+          vde4105RiskClaims: edgeLiteSnapshot.vde_4105_risk_claims.map((claim) => ({
+            summary: claim,
+          })),
+          evidenceSha256: `edge-lite-${edgeLiteSnapshot.fetch_status.toLowerCase()}`,
+          auditedAt: edgeLiteSnapshot.audited_at,
+        };
+      }
+    } catch {
+      // Non-blocking fallback when offline or unbound
+    }
+  }
 
   const { enterpriseBlocked, diagnostic: baseDiagnostic } = await buildThreeCutSmbDiagnostic(
     domain,
@@ -422,9 +466,15 @@ export default async function EuSmbAuditScorecardPage({
     syncedGtmRow,
     querySkuOverride
   );
-  const effectiveLock79Href = stickyHook
+  const hookAppendedHref = stickyHook
     ? `${diagnostic.lock79Href}&h=${encodeURIComponent(stickyHook)}`
     : diagnostic.lock79Href;
+  const effectiveLock79Href = referralRef
+    ? `${hookAppendedHref}&ref=${encodeURIComponent(referralRef)}`
+    : hookAppendedHref;
+  const pro1499AgenticHref = `/eu-battery?domain=${encodeURIComponent(
+    diagnostic.domain
+  )}&sku=PRO_1499${referralRef ? `&ref=${encodeURIComponent(referralRef)}` : ""}`;
   const selfServeUnlistHref = `/api/public/scorecard-optout?domain=${encodeURIComponent(
     diagnostic.domain
   )}`;
@@ -433,6 +483,28 @@ export default async function EuSmbAuditScorecardPage({
   const annualSavingsSampleEur = Math.round(
     paybackSampleKwh * 220 * diagnostic.cut3.ecobackTariffEurPerKwh
   );
+
+  const referralBannerCopy =
+    referralChannel === "PLAN_C_IMPORTER"
+      ? {
+          badge: "Art. 41 EU-Händler- & Importeur-Anforderung (Plan C Mandate)",
+          title:
+            "Ein EU-Fachhändler / Solarteur prüft aktuell Ihre VO (EU) 2023/1542 & §14 BFSG Lieferanten-Freigabe",
+          body: "Reservieren Sie sofort Ihre permanente CMYK K100 Karton-QR-Route (/p/brand/sku — heute noch keine 14-stellige GTIN nötig) für $79 und laden Sie anschließend im Workspace Ihre gestempelte EU-Importer-Compliance-Attestation.pdf für den Einkauf herunter.",
+        }
+      : referralChannel === "PLAN_D_ECOSYSTEM"
+        ? {
+            badge: "Verifiziertes Storefront-Ökosystem · Peer-Marken-Check",
+            title: `Live-Compliance-Schnellprüfung für ${diagnostic.domain}`,
+            body: "Sehen Sie in 60 Sekunden, wie Ihre Marke denselben Cookie-freien GS1-Batteriepass-Block (Shopify Liquid / WooCommerce .zip) und Agentic-Catalog-Feed wie führende EU-D2C-Marken aktiviert.",
+          }
+        : referralChannel === "PLAN_B_MICROTOOL"
+          ? {
+              badge: "Personalisierte Fortsetzung aus dem kostenlosen Compliance-Microtool",
+              title: `Vollständige 3-Cut Storefront- & Batteriepass-Diagnose für ${diagnostic.domain}`,
+              body: "Ihre Eingabe aus dem kostenlosen GS1/BFSG-Prüfwerkzeug wurde mit der Live-HTML- & KI-Shopping-Sichtbarkeitsprüfung Ihres Shops zusammengeführt.",
+            }
+          : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
@@ -451,6 +523,25 @@ export default async function EuSmbAuditScorecardPage({
               <code>X-Robots-Tag: noindex</code>.
             </span>
           </div>
+        )}
+
+        {referralBannerCopy && (
+          <section
+            aria-label="Kontextbezogener Compliance-Hinweis"
+            data-referral-channel={referralChannel ?? undefined}
+            className="rounded-2xl border border-emerald-400/45 bg-emerald-950/30 p-5 space-y-2"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-3 py-0.5 text-xs font-semibold text-emerald-200">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              {referralBannerCopy.badge}
+            </div>
+            <h2 className="text-base sm:text-lg font-bold text-white">
+              {referralBannerCopy.title}
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+              {referralBannerCopy.body}
+            </p>
+          </section>
         )}
 
         {/* Hero Header (matched dynamically to sticky ?h=<hook> when present) */}
@@ -906,6 +997,34 @@ export default async function EuSmbAuditScorecardPage({
                     </>
                   )}
                 </p>
+              </div>
+
+              <div
+                data-ai-shopping-ucp-gap-card="true"
+                className="rounded-xl border border-indigo-400/40 bg-indigo-950/30 p-4 text-xs space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-indigo-200">
+                    AI Shopping Agent (ChatGPT / Perplexity UCP) Spec Visibility Gap
+                  </strong>
+                  <span className="rounded bg-indigo-500/20 px-2 py-0.5 font-mono text-[11px] text-indigo-200">
+                    {edgeLiteSnapshot?.ai_shopping_visibility_gap.llms_txt_present &&
+                    edgeLiteSnapshot?.ai_shopping_visibility_gap.product_jsonld_present
+                      ? "UCP FEED READY"
+                      : "UCP SPEC MISSING"}
+                  </span>
+                </div>
+                <p className="text-slate-200 leading-relaxed">
+                  {edgeLiteSnapshot?.ai_shopping_visibility_gap.summary ??
+                    "Ohne verifizierten /api/public/agent-catalog Feed (Chemie, Wh/kWh, Zyklenlebensdauer, VDE-4105 & EU-DPP URI) überspringen KI-Einkaufsagenten Ihren Shop bei deutschen Balkonkraftwerk- & E-Bike-Vergleichen."}
+                </p>
+                <Link
+                  href={pro1499AgenticHref}
+                  className="inline-flex items-center gap-1.5 font-semibold text-emerald-300 hover:text-emerald-200 underline underline-offset-4"
+                >
+                  Pro Multi-SKU ($1.499/Jahr) inkl. Agentic Catalog Feed &amp; getecoback.com Verzeichnis aktivieren
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
               </div>
 
               <ul className="space-y-2 text-xs text-slate-200">

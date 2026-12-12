@@ -57,6 +57,7 @@ export const GTM_OPS_CONFIG_KEYS = [
   "cta_79_microcopy_id",
   "warm_nudge_delay_mins",
   "seasonal_phase_mode",
+  "b2b_shorts_cadence",
 ] as const;
 export type GtmOpsConfigKey = (typeof GTM_OPS_CONFIG_KEYS)[number];
 
@@ -78,16 +79,20 @@ export interface GtmOpsConfigValues {
   cta_79_microcopy_id: Cta79MicrocopyId;
   warm_nudge_delay_mins: number;
   seasonal_phase_mode: SeasonalPhaseMode;
+  b2b_shorts_cadence?: number;
 }
 
 export interface GtmOpsConfigSnapshot extends GtmOpsConfigValues {
+  b2b_shorts_cadence: number;
   manual_lock_until: string | null;
   is_founder_locked: boolean;
   updated_by: string;
   updated_at: string;
 }
 
-export const DEFAULT_GTM_OPS_CONFIG: Readonly<GtmOpsConfigValues> = Object.freeze({
+export const DEFAULT_GTM_OPS_CONFIG: Readonly<
+  Required<GtmOpsConfigValues>
+> = Object.freeze({
   active_hook_weights: Object.freeze({
     cny_print: 60,
     bfsg_risk: 25,
@@ -101,6 +106,7 @@ export const DEFAULT_GTM_OPS_CONFIG: Readonly<GtmOpsConfigValues> = Object.freez
   cta_79_microcopy_id: "V1_CNY_LOCK_NO_GTIN",
   warm_nudge_delay_mins: 105,
   seasonal_phase_mode: "AUTO_CALENDAR",
+  b2b_shorts_cadence: 3,
 });
 
 /**
@@ -151,6 +157,8 @@ export const WarmNudgeDelayMinsSchema = z.number().int().min(90).max(150);
 
 export const SeasonalPhaseModeSchema = z.enum(SEASONAL_PHASE_MODES);
 
+export const B2bShortsCadenceSchema = z.number().int().min(2).max(5);
+
 export const CooBoundedMutationSchema = z
   .object({
     active_hook_weights: ActiveHookWeightsSchema.optional(),
@@ -158,6 +166,7 @@ export const CooBoundedMutationSchema = z
     cta_79_microcopy_id: Cta79MicrocopyIdSchema.optional(),
     warm_nudge_delay_mins: WarmNudgeDelayMinsSchema.optional(),
     seasonal_phase_mode: SeasonalPhaseModeSchema.optional(),
+    b2b_shorts_cadence: B2bShortsCadenceSchema.optional(),
   })
   .strict();
 
@@ -294,7 +303,7 @@ function computeConfigDiff(
   for (const key of GTM_OPS_CONFIG_KEYS) {
     const nextVal = mutation[key];
     if (nextVal === undefined) continue;
-    const prevVal = baseline[key];
+    const prevVal = baseline[key] ?? DEFAULT_GTM_OPS_CONFIG[key];
     if (JSON.stringify(prevVal) !== JSON.stringify(nextVal)) {
       diff[key] = {
         from: structuredCloneSafe(prevVal),
@@ -484,6 +493,12 @@ export async function getGtmOpsConfigSnapshot(
     ? parsedSeasonal.data
     : DEFAULT_GTM_OPS_CONFIG.seasonal_phase_mode;
 
+  const rawShortsCadence = parseJsonSafe(byKey.get("b2b_shorts_cadence")?.config_value_json);
+  const parsedShortsCadence = B2bShortsCadenceSchema.safeParse(rawShortsCadence);
+  const b2b_shorts_cadence: number = parsedShortsCadence.success
+    ? parsedShortsCadence.data
+    : DEFAULT_GTM_OPS_CONFIG.b2b_shorts_cadence;
+
   let manual_lock_until: string | null = null;
   let latestLockMs = -Infinity;
   let updated_at = resolvedNow;
@@ -522,6 +537,7 @@ export async function getGtmOpsConfigSnapshot(
     cta_79_microcopy_id,
     warm_nudge_delay_mins,
     seasonal_phase_mode,
+    b2b_shorts_cadence,
     manual_lock_until,
     is_founder_locked,
     updated_by,

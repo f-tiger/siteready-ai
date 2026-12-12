@@ -32,6 +32,7 @@ export const DISALLOWED_CRAWL_PATHS = [
   "/workspace",
   "/workspace/",
   "/01/*/21/*",
+  "/p/",
   "/unlock",
   "/report",
 ] as const;
@@ -44,6 +45,7 @@ export const PUBLIC_ALLOWED_GEO_PATHS = [
   "/eu-battery",
   "/eu-battery/guides/",
   "/eu-battery/tools/",
+  "/de/lieferanten-batteriepass-check",
   "/pricing",
   "/pricing.md",
   "/benchmarks",
@@ -77,8 +79,8 @@ function normalizePathname(rawInput: string): string {
  * Resolves the statutory / SEO `X-Robots-Tag` directive for a given pathname, or `null` when indexable.
  *
  * - `/api/mcp` returns `null` so external MCP directory backlinks pass equity through the SSR HTML hub.
- * - `/01/<gtin>/21/<serial>` item-level serial URLs return `"noindex, nofollow"` (prevents 100k+ serial spider traps;
- *   batch `/01/<gtin>/10/<batch>` and model-level public pages remain `null` unless opted out).
+ * - `/01/<gtin>/21/<serial>` item-level serial URLs and `/p/<brand>/<sku>` pre-GTIN carton shortlinks
+ *   return `"noindex, nofollow"`.
  * - `/scorecard/eu-audit/<domain>` returns `"noindex, nofollow"` whenever `isOptedOut === true` OR
  *   `isShowcaseScorecard !== true` (protecting site-wide domain authority from cold-outreach doorway indexing).
  * - Other `/api/*`, `/workspace*`, `/unlock*`, and `/report*` return `"noindex, nofollow"`.
@@ -102,6 +104,8 @@ export function resolveRobotsTagForPath(
   }
 
   if (
+    cleanPath === "/p" ||
+    cleanPath.startsWith("/p/") ||
     cleanPath === "/api" ||
     cleanPath.startsWith("/api/") ||
     cleanPath === "/workspace" ||
