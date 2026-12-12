@@ -42,6 +42,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # tools/siteready-lead-radar imports packages/core-audit/dist/url-guard.js (gitignored build output).
+      - name: Build @siteready/core-audit
+        run: pnpm --filter @siteready/core-audit build
+
       - name: Run Enterprise-Excluded SMB EU Energy Radar (Read-Only Report Mode)
         env:
           INPUT_DOMAIN: ${{ inputs.domain }}

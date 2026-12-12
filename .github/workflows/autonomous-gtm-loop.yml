@@ -70,6 +70,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # tools/siteready-lead-radar/german-litigation-checks.mjs imports
+      # packages/core-audit/dist/url-guard.js (gitignored build output).
+      - name: Build @siteready/core-audit
+        run: pnpm --filter @siteready/core-audit build
+
       - name: Idempotently Register Telegram Ops Webhook
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.register_telegram_webhook != false && inputs.dry_run != true }}
         env:
