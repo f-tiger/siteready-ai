@@ -32,6 +32,7 @@
     "packages/core-audit/src/**/*.ts",
     "packages/mcp-server/src/**/*.ts",
     "mcp/**/*.ts",
+    "bridges/agi-site-seo/**/*.tsx",
     "tests/*.ts",
     "tests/*.tsx",
     "tests/helpers/**/*.ts"

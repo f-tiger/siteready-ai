@@ -19,21 +19,24 @@ import {
   type EuBatteriepassBrandInput,
   sortBrandsByObjectiveEurPerKwh,
   verifyObjectiveEurPerKwhNeutrality,
-} from "../../agi-site/sites/getecoback/components/eu-batteriepass-geprueft";
+} from "../bridges/agi-site-seo/eu-batteriepass-geprueft";
 import { runRound7SeoWafCron } from "../tools/seo/run-round7-seo-waf-cron.mjs";
 import { SqliteD1Adapter } from "./helpers/dpp-sql-env";
 
 const SITEREADY_ROOT = path.resolve(__dirname, "..");
-const AGI_SITE_ROOT = path.resolve(SITEREADY_ROOT, "../agi-site");
+const BRIDGE_SEO_ROOT = path.join(SITEREADY_ROOT, "bridges/agi-site-seo");
+const SIBLING_AGI_SITE_ROOT = path.resolve(SITEREADY_ROOT, "../agi-site");
+const HAS_MOUNTED_AGI_SITE = fs.existsSync(
+  path.join(SIBLING_AGI_SITE_ROOT, "ecoback_shorts/geo_citation_footer.py")
+);
+const AGI_SITE_ROOT = HAS_MOUNTED_AGI_SITE ? SIBLING_AGI_SITE_ROOT : BRIDGE_SEO_ROOT;
 
-const HUB_PRIMARY_PATH = path.join(
-  AGI_SITE_ROOT,
-  "sites/getecoback/components/eu-batteriepass-geprueft.tsx"
-);
-const HUB_MIRROR_PATH = path.join(
-  AGI_SITE_ROOT,
-  "getecoback/eu-batteriepass-geprueft.tsx"
-);
+const HUB_PRIMARY_PATH = HAS_MOUNTED_AGI_SITE
+  ? path.join(SIBLING_AGI_SITE_ROOT, "sites/getecoback/components/eu-batteriepass-geprueft.tsx")
+  : path.join(BRIDGE_SEO_ROOT, "eu-batteriepass-geprueft.tsx");
+const HUB_MIRROR_PATH = HAS_MOUNTED_AGI_SITE
+  ? path.join(SIBLING_AGI_SITE_ROOT, "getecoback/eu-batteriepass-geprueft.tsx")
+  : path.join(BRIDGE_SEO_ROOT, "eu-batteriepass-geprueft.tsx");
 const GEO_FOOTER_PY_PATH = path.join(
   AGI_SITE_ROOT,
   "ecoback_shorts/geo_citation_footer.py"
