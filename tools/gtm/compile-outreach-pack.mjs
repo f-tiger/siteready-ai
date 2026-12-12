@@ -358,20 +358,44 @@ export async function verifyLiveAuditScorecard(domain, options = {}) {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent":
           "FleetAnalyticsProbe/1.0 SiteReadyAI-OutreachCompiler/1.0 (+live-200-verification)",
+        "X-SiteReady-Preflight": "1",
       },
       signal: controller.signal,
     });
 
+    const html = typeof response.text === "function" ? await response.text() : "";
+    const cfMitigated =
+      typeof response?.headers?.get === "function"
+        ? String(response.headers.get("cf-mitigated") ?? "")
+        : "";
+    const isWafChallenged =
+      cfMitigated.toLowerCase().includes("challenge") ||
+      /<title>\s*Just a moment\.\.\.\s*<\/title>/i.test(html.slice(0, 1200));
+
+    if (isWafChallenged) {
+      const snippet = html.replace(/\s+/g, " ").trim().slice(0, 240);
+      return {
+        ok: false,
+        status: response.status,
+        url: auditPageUrl,
+        reason: "live_audit_waf_challenged",
+        detail: `Cloudflare WAF Managed Challenge intercepted GET ${auditPageUrl} (HTTP ${response.status}): ${snippet}`,
+        error_body: snippet,
+      };
+    }
+
     if (response.status !== 200) {
+      const snippet = html.replace(/\s+/g, " ").trim().slice(0, 240) || "(empty body)";
       return {
         ok: false,
         status: response.status,
         url: auditPageUrl,
         reason: "live_audit_not_200",
+        detail: `GET ${auditPageUrl} returned HTTP ${response.status}: ${snippet}`,
+        error_body: snippet,
       };
     }
 
-    const html = await response.text();
     if (!html || !html.trim()) {
       return {
         ok: false,

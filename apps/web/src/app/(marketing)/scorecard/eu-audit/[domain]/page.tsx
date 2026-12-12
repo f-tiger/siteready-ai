@@ -809,6 +809,37 @@ export default async function EuSmbAuditScorecardPage({
             </div>
           )}
 
+          {/* Pure-Digital Cohort Check: EU AI Act Art. 50 (expired 2026-12-02) & WCAG 2.5.8 (<24x24px, EN 301 549 v4.1.1) */}
+          <div
+            data-eu-ai-act-art50-wcag258-card="true"
+            className="rounded-xl border border-sky-400/35 bg-slate-950/85 p-4 text-xs space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong className="text-sky-200">
+                EU AI Act Art. 50 (Frist abgelaufen am 02.12.2026) &amp; WCAG 2.5.8 (&lt;24×24 px,
+                EN 301 549 v4.1.1)
+              </strong>
+              <span className="rounded bg-slate-900 border border-slate-700 px-2 py-0.5 font-mono text-[11px] text-slate-200">
+                Cohort:{" "}
+                {edgeLiteSnapshot?.ai_chat_and_target_size_audit?.cohort_allocation
+                  .assigned_bucket ?? "BATTERY_LMT_70"}{" "}
+                (70% Battery / 30% Pure-Digital)
+              </span>
+            </div>
+            {edgeLiteSnapshot?.ai_chat_and_target_size_audit?.missing_eu_ai_act_art50_disclosure ||
+            (edgeLiteSnapshot?.ai_chat_and_target_size_audit?.wcag_258_sub24px_controls_count ??
+              0) > 0 ? (
+              <p className="text-amber-200 leading-relaxed">
+                {edgeLiteSnapshot?.ai_chat_and_target_size_audit?.summary}
+              </p>
+            ) : (
+              <p className="text-slate-300 leading-relaxed">
+                {edgeLiteSnapshot?.ai_chat_and_target_size_audit?.summary ??
+                  "Prüfung auf ungekennzeichnete KI-/Chat-Widgets (Intercom, Tidio, Crisp, Zendesk, Shopware AI) gemäß Art. 50 KI-VO sowie interaktive Bedienelemente <24×24 CSS-Pixel (WCAG 2.5.8 / EN 301 549 v4.1.1)."}
+              </p>
+            )}
+          </div>
+
           {/* Mandatory ~35% Automated Coverage & Non-Legal-Advice Disclaimer (GEMINI.md §6) */}
           <p className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl p-3.5">
             <strong className="text-white">Abdeckungs- &amp; Rechtshinweis (~35 % Regelabdeckung):</strong>{" "}
@@ -860,6 +891,25 @@ export default async function EuSmbAuditScorecardPage({
             <span className="self-start rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-mono font-semibold text-amber-200">
               WASSERZEICHEN: UNVERIFIZIERTER SHOP-EXTRAKT
             </span>
+          </div>
+
+          {/* Nov-2026 EU v4 Guideline Tier-1 Filter & LMT Zero 2 kWh Exemption Clarification */}
+          <div
+            data-nov2026-v4-guideline-banner="true"
+            className="relative z-10 rounded-xl border border-emerald-400/35 bg-emerald-950/35 p-4 text-xs text-slate-100 space-y-1"
+          >
+            <p className="font-semibold text-emerald-200">
+              Nov 2026 EU-Leitfaden v4 &amp; LMT/E-Bike 0-kWh-Ausnahme (100 % Pflicht ab 18.02.2027)
+            </p>
+            <p className="text-slate-200 leading-relaxed">
+              <strong>LMT-/E-Bike-Batterien haben KEINE 2-kWh-Freigrenze</strong> (100 %
+              Batteriepass-Pflicht ab <code>2027-02-18</code> unabhängig von der Wh-Kapazität; die{" "}
+              <code>&gt;2 kWh</code>-Schwelle gilt ausschließlich für stationäre/industrielle
+              Speicher). Gemäß dem <strong>EU-Batteriepass-Leitfaden v4 (Nov. 2026)</strong> blendet
+              SiteReady aufgeschobene <em>Carbon-Footprint-</em> &amp; <em>Recycled-Content-</em>Felder
+              automatisch aus, sodass Exporteure heute nur verbindliche Tier-1-Datenblattfelder
+              ausfüllen müssen.
+            </p>
           </div>
 
           <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-4">

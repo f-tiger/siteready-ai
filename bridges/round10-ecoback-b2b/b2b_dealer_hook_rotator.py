@@ -137,6 +137,22 @@ _B2B_HOOK_VARIANTS: tuple[dict[str, str], ...] = (
 )
 
 
+BATTERY_SOLAR_STORAGE_EBIKE_TOPIC_RE = re.compile(
+    r"(?:balkonkraftwerk|speicher|batterie|akku|e-?bike)",
+    re.IGNORECASE,
+)
+
+
+def is_battery_solar_storage_ebike_topic(*signals: Any) -> bool:
+    """Return True strictly when category/slug/url explicitly matches battery/solar/storage/ebike."""
+    combined = " ".join(
+        str(sig).strip() for sig in signals if sig is not None and str(sig).strip()
+    )
+    if not combined:
+        return False
+    return bool(BATTERY_SOLAR_STORAGE_EBIKE_TOPIC_RE.search(combined))
+
+
 def clamp_b2b_shorts_cadence(cadence: Any) -> int:
     """Clamp B2B dealer Short rotation cadence strictly into `[2..5]` (default `3`)."""
     if cadence is None or isinstance(cadence, bool):
@@ -157,12 +173,17 @@ def should_run_b2b_dealer_short(
     cadence: int = DEFAULT_B2B_SHORTS_CADENCE,
     *,
     is_partner_slot: bool = False,
+    category: str | None = None,
+    slug_or_url: str | None = None,
 ) -> bool:
-    """Return True every Nth run (`cadence` clamped to `[2..5]`), never colliding with a partner ad slot."""
+    """Return True every Nth run (`cadence` clamped to `[2..5]`) ONLY on battery/solar/storage/ebike topics."""
     if bool(is_partner_slot):
         return False
     if isinstance(run_index, bool) or not isinstance(run_index, int):
         raise ValueError("run_index must be an integer.")
+    if category is not None or slug_or_url is not None:
+        if not is_battery_solar_storage_ebike_topic(category, slug_or_url):
+            return False
     if run_index <= 0:
         return False
     effective_cadence = clamp_b2b_shorts_cadence(cadence)
@@ -191,10 +212,17 @@ def build_b2b_dealer_short_payload(
     run_index: int,
     *,
     base_url: str = CANONICAL_SITEREADY_BASE_URL,
+    category: str | None = None,
+    slug_or_url: str | None = None,
 ) -> dict[str, Any]:
     """Build deterministic German Art. 41 dealer/installer Short metadata & UTM-tagged pinned comment."""
     if isinstance(run_index, bool) or not isinstance(run_index, int) or run_index < 0:
         raise ValueError("run_index must be a non-negative integer.")
+    if category is not None or slug_or_url is not None:
+        if not is_battery_solar_storage_ebike_topic(category, slug_or_url):
+            raise ValueError(
+                "Cross-topic B2B Art. 41 battery footer is strictly blocked for non-battery household videos."
+            )
 
     clean_base = _normalize_and_validate_base_url(base_url)
     target_url = f"{clean_base}{B2B_DEALER_CHECK_PATH}?{B2B_SHORTS_UTM_QUERY}"

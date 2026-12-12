@@ -89,6 +89,8 @@ export interface DripSecretEnvLike {
   KV_LICENSES?: KVNamespaceLike;
 }
 
+export type OutboundCohortTrack = "BATTERY_LMT_70" | "PURE_DIGITAL_30";
+
 export interface BuildDripEmailTemplateInput {
   stepType: GtmDripStepType;
   domain: string;
@@ -104,6 +106,8 @@ export interface BuildDripEmailTemplateInput {
   hookWeights?: ActiveHookWeights | null;
   useLiveOpsConfig?: boolean;
   upgradeToken?: string | null;
+  cohortTrack?: OutboundCohortTrack | null;
+  aiWidgetVendor?: string | null;
   nowIso?: string;
   env?: DripSecretEnvLike | null;
 }
@@ -120,6 +124,7 @@ export interface BuiltDripEmailTemplate {
   unsubscribeUrl: string;
   headers: DripRfc8058Headers;
   hookAngle?: CooHookKey;
+  cohortTrack?: OutboundCohortTrack;
 }
 
 /**
@@ -441,48 +446,63 @@ function buildInitialCnyAuditCopy(params: {
   rawSku: string | null | undefined;
   wcagCriticalCount: number;
   hookAngle?: CooHookKey;
+  cohortTrack?: OutboundCohortTrack | null;
+  aiWidgetVendor?: string | null;
 }): { subject: string; textBody: string; singleLinkUrl: string } {
-  const { baseOrigin, domain, rawSku, hookAngle } = params;
+  const { baseOrigin, domain, rawSku, hookAngle, cohortTrack, aiWidgetVendor } = params;
   const wcagCount = Math.max(1, Math.trunc(Number(params.wcagCriticalCount ?? 3)) || 3);
   const encodedDomain = encodeURIComponent(domain);
   const hookSuffix = hookAngle ? `&h=${encodeURIComponent(hookAngle)}` : "";
+  const cohortSuffix = cohortTrack === "PURE_DIGITAL_30" ? "&cohort=pure_digital" : "";
 
   const skuLengths = [10, 8, 6, 4];
   for (const skuLen of skuLengths) {
     const sku = compactDripSkuSlug(rawSku, skuLen);
     const singleLinkUrl = `${baseOrigin}/scorecard/eu-audit/${encodedDomain}?domain=${encodedDomain}&sku=${encodeURIComponent(
       sku
-    )}&lock_mode=pre_cny${hookSuffix}`;
+    )}&lock_mode=pre_cny${hookSuffix}${cohortSuffix}`;
 
     let candidatePrefixes: string[];
     let subjectTemplate: string;
     const subjectSku = compactDripSkuSlug(rawSku, 14);
 
-    if (hookAngle === "bfsg_risk") {
+    if (cohortTrack === "PURE_DIGITAL_30") {
+      const widgetTag = (aiWidgetVendor ?? "AI客服").trim().slice(0, 12) || "AI客服";
       candidatePrefixes = [
+        `检出${widgetTag}缺EU AI Act Art.50(12/2已生效)披露及${wcagCount}处BFSG/WCAG2.5.8(<24px)缺陷 `,
+        `检出${widgetTag}缺EU AI Act Art.50披露+${wcagCount}处BFSG/WCAG2.5.8(<24px)缺陷 `,
+        `检出EU AI Act Art.50披露缺失+${wcagCount}处德国BFSG/WCAG2.5.8缺陷 `,
+        `${wcagCount}处德国BFSG/WCAG2.5.8与EU AI Act Art.50缺陷 `,
+      ];
+      subjectTemplate = `[${domain}] EU AI Act Art.50 (12/2到期) & 德国BFSG/EN 301 549 v4.1.1 (${wcagCount}处缺陷) 预检`;
+    } else if (hookAngle === "bfsg_risk") {
+      candidatePrefixes = [
+        `${sku}检出${wcagCount}处德国BFSG与2/18电池QR缺陷(LMT无2kWh豁免·v4免填碳足迹);$79锁自有域CMYK K100 `,
         `${sku}检出${wcagCount}处德国BFSG无障碍与2/18欧盟电池QR缺陷;$79锁自有域CMYK K100合规页 `,
         `${sku}:${wcagCount}处德国BFSG与2/18电池QR缺陷;$79锁自有域CMYK K100 `,
         `${wcagCount}处德国BFSG与2/18电池QR缺陷;$79锁自有域CMYK K100 `,
         `${wcagCount}处BFSG与2/18电池QR缺陷;$79锁CMYK K100 `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR 合规预检`;
+      subjectTemplate = `[${domain}] ${subjectSku} 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR (LMT零2kWh豁免·v4免填碳足迹)`;
     } else if (hookAngle === "ecoback_de") {
       candidatePrefixes = [
+        `${sku}检出${wcagCount}处BFSG缺陷(LMT无2kWh豁免·v4免填碳足迹);$79锁2/18欧标CMYK QR+EcoBack德国导流 `,
         `${sku}检出${wcagCount}处BFSG缺陷;$79锁2/18欧标CMYK QR并预备EcoBack德国回本计算器导流 `,
         `${sku}:${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+EcoBack德国计算器列名 `,
         `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+EcoBack德国计算器列名 `,
         `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+德国导流 `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} EU Battery DPP ($79 CMYK锁版) & EcoBack DE 德国导流预检`;
+      subjectTemplate = `[${domain}] ${subjectSku} EU Battery DPP (v4免填碳足迹·$79 CMYK锁版) & EcoBack DE 德国导流`;
     } else {
       candidatePrefixes = [
+        `${sku}:${wcagCount}处BFSG缺陷;LMT无2kWh豁免,v4免填碳足迹,2/6春节印厂前$79锁2/18自有域CMYK QR `,
         `${sku}检出${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18欧盟电池自有域CMYK K100 QR `,
         `${sku}:${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR `,
         `${sku}:${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
         `${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR `,
         `${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} 2/6春节印厂前 EU Battery QR (${wcagCount}处BFSG缺陷) CMYK K100 锁版`;
+      subjectTemplate = `[${domain}] ${subjectSku} 2/6春节印厂前 EU Battery QR (LMT零2kWh豁免·v4免填碳足迹·${wcagCount}处BFSG缺陷) CMYK K100锁版`;
     }
 
     for (const prefix of candidatePrefixes) {
@@ -518,6 +538,7 @@ function buildWarmNudgeDelayedCopy(params: {
     )}&lock_mode=pre_cny`;
 
     const candidatePrefixes = [
+      `$79无14位GTIN可先锁版(v4免填碳足迹),含HK/EU发票+离线.zip `,
       `$79无14位GTIN可先锁版,含HK/EU商业发票+离线.zip `,
       `无GTIN可先锁版,含HK/EU商业发票+离线.zip `,
       `无GTIN先锁版,含HK/EU商业发票+离线.zip `,
@@ -529,7 +550,7 @@ function buildWarmNudgeDelayedCopy(params: {
       if (candidate.length < 140 && Array.from(candidate).length < 140) {
         const subjectSku = compactDripSkuSlug(rawSku, 14);
         return {
-          subject: `[${domain}] ${subjectSku} 无GTIN可先锁版 · 含HK/EU商业发票+离线.zip`,
+          subject: `[${domain}] ${subjectSku} 无GTIN可先锁版 (欧盟v4免填碳足迹) · 含HK/EU商业发票+离线.zip`,
           textBody: candidate,
           singleLinkUrl,
         };
@@ -559,12 +580,12 @@ function buildTransitUpgradeCopy(params: {
     const singleLinkUrl = `${baseOrigin}/workspace?domain=${encodedDomain}${utSuffix}`;
     const textBody = [
       `[${domain}] 海运在途D+3提醒 (EU Battery DPP 2023/1542): 您的$79 CMYK K100印厂锁版已生效。`,
-      `请在Workspace上传电池PDF规格书预填实验与碳足迹字段;到港前可全额抵扣$79预付款,按$420(单SKU)或$1,420(Pro多SKU)净额升级激活正式GS1通行证及getecoback.com德国回本计算器列名:`,
+      `注意LMT/E-bike电池零2kWh豁免(2027-02-18起100%强制持证),且SiteReady已按2026年11月欧盟v4指南自动过滤暂缓的碳足迹与再生材料字段,您仅需在Workspace上传PDF核对一阶必填规格(Tier-1 datasheet);到港前全额抵扣$79预付款,按$420(单SKU)或$1,420(Pro多SKU)净额升级激活正式GS1通行证及getecoback.com德国回本计算器列名:`,
       singleLinkUrl,
     ].join(" ");
 
     return {
-      subject: `[${domain}] D+3 在途规格预填: 上传电池PDF并抵扣$79净额升级 ($420/$1,420)`,
+      subject: `[${domain}] D+3 一阶规格预填 (欧盟v4免填碳足迹): 抵扣$79净额升级 ($420/$1,420)`,
       textBody,
       singleLinkUrl,
     };
@@ -573,13 +594,13 @@ function buildTransitUpgradeCopy(params: {
   if (stepType === "TRANSIT_UPGRADE_D14") {
     const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
     const textBody = [
-      `[${domain}] 海运在途D+14提醒: 船期过半,请尽快在Workspace上传电池PDF规格书以完成欧盟2023/1542合规核验。`,
+      `[${domain}] 海运在途D+14提醒: 船期过半,LMT/E-bike电池无2kWh豁免且>2kWh储能2027-02-18起强制查验;SiteReady已按2026年11月欧盟v4指南自动剔除暂缓的碳足迹与再生材料项,仅需完成Tier-1规格书确认。`,
       `您的$79锁版额度可直接抵扣($420单品/$1,420 Pro净额结账),升级后同步激活getecoback.com德国买家回本计算器导流列名:`,
       singleLinkUrl,
     ].join(" ");
 
     return {
-      subject: `[${domain}] D+14 到港前合规激活: $79抵扣净额升级 ($420/$1,420) + getecoback.com列名`,
+      subject: `[${domain}] D+14 到港前Tier-1合规激活 (v4免填碳足迹): $79抵扣升级 ($420/$1,420) + getecoback.com列名`,
       textBody,
       singleLinkUrl,
     };
@@ -587,13 +608,13 @@ function buildTransitUpgradeCopy(params: {
 
   const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
   const textBody = [
-    `[${domain}] 海运到港前D+25最终提醒: 货物抵欧清关前请确认已在Workspace上传电池PDF规格书并切换正式DPP解析。`,
+    `[${domain}] 海运到港前D+25最终提醒: 抵欧清关前请确认Tier-1电池规格书(已按2026年11月欧盟v4指南自动豁免未定稿碳足迹与再生材料字段;LMT/E-bike零2kWh豁免100%必查)并切换正式GS1 DPP解析。`,
     `立即使用$79抵扣额度完成$420/$1,420净额升级,解锁正式GS1电池护照与getecoback.com德国回本计算器列名:`,
     singleLinkUrl,
   ].join(" ");
 
   return {
-    subject: `[${domain}] D+25 抵港清关前确认: 抵扣$79激活正式EU电池DPP与getecoback.com导流`,
+    subject: `[${domain}] D+25 抵港清关前确认 (Nov-2026 v4 Tier-1): 抵扣$79激活正式EU电池DPP与getecoback.com导流`,
     textBody,
     singleLinkUrl,
   };
@@ -693,12 +714,17 @@ export async function buildDripEmailTemplate(
       );
     }
 
+    const resolvedCohortTrack: OutboundCohortTrack =
+      input.cohortTrack === "PURE_DIGITAL_30" ? "PURE_DIGITAL_30" : "BATTERY_LMT_70";
+
     const built = buildInitialCnyAuditCopy({
       baseOrigin,
       domain: normalizedDomain,
       rawSku: input.flagshipSku,
       wcagCriticalCount: input.wcagCriticalCount ?? 3,
       hookAngle: resolvedHookAngle,
+      cohortTrack: resolvedCohortTrack,
+      aiWidgetVendor: input.aiWidgetVendor,
     });
     subject = built.subject;
     textBody = built.textBody;
@@ -744,5 +770,6 @@ export async function buildDripEmailTemplate(
     unsubscribeUrl,
     headers,
     ...(resolvedHookAngle ? { hookAngle: resolvedHookAngle } : {}),
+    ...(input.cohortTrack ? { cohortTrack: input.cohortTrack } : {}),
   };
 }

@@ -1,0 +1,22 @@
+{
+  "schema_version": "mcp-contracts-lock.v1",
+  "repository": "f-tiger/siteready-ai",
+  "endpoint_count": 1,
+  "endpoints": [
+    {
+      "name": "io.github.f-tiger/siteready-ai",
+      "endpoint": "https://siteready.agiscorecard.com/api/mcp",
+      "manifestPath": "server.json",
+      "version": "1.1.0",
+      "toolsSha256": "d04587b70f6984bc0775dec5da45dc0911cfb865d660934846178f459b022695",
+      "contractSources": [
+        "apps/web/src/app/api/mcp/route.ts",
+        "apps/web/src/lib/dpp/search-eu-energy-skus.ts",
+        "apps/web/src/lib/seo/agentic-catalog-compiler.ts",
+        "mcp/tools/verify-eu-battery-gs1.ts",
+        "mcp/tools/generate-bfsg-statement.ts",
+        "packages/mcp-server/src/index.ts"
+      ]
+    }
+  ]
+}

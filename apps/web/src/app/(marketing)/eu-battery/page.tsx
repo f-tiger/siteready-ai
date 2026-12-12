@@ -29,11 +29,11 @@ export const metadata: Metadata = {
 const EU_DPP_FAQ = [
   {
     q: "Why do SMB E-bike and balcony storage exporters need a QR lock before 2027-02-18?",
-    a: "Under Regulation (EU) 2023/1542 (Art. 77 & Annex VI/XIII), LMT E-bike batteries and industrial/balcony storage systems >2kWh placed on the EU market from 2027-02-18 require a GS1-resolvable Battery Passport QR on the physical battery and carton. Because carton die-lines, laser etching, and Shenzhen-to-Rotterdam/Hamburg ocean freight lock 4 to 6 months ahead, waiting on final lab carbon footprint or recycled cobalt PDFs stalls factory print runs.",
+    a: "Under Regulation (EU) 2023/1542 (Art. 77 & Annex VI/XIII), ALL LMT / E-bike batteries have ZERO 2 kWh exemption (100% mandatory Digital Battery Passport by 2027-02-18 regardless of Wh/kWh capacity), alongside industrial and balcony storage systems >2kWh. Because carton die-lines, laser etching, and Shenzhen-to-Rotterdam/Hamburg ocean freight lock months ahead, SiteReady lets you lock your permanent CMYK K100 QR today while automatically filtering out deferred Carbon Footprint & Recycled Content fields per the Nov 2026 EU v4 Battery Passport Guideline so you only complete mandatory Tier-1 datasheet fields.",
   },
   {
     q: "How does the $79 Pre-Shipment CMYK K100 QR Lock credit work?",
-    a: "Pay $79 once (LOCK_79) to reserve your canonical GS1 Digital Link (/01/{gtin14}/21/{serial} or /10/{batch}), bind your BYOC CNAME (id.yourbrand.de), and download pure-black 0 0 0 1 setcmykcolor EPS & PDF print-house vectors immediately. When your accredited lab reports arrive, enter your $79 license key at checkout to pay only the net difference: $420/yr (instead of $499/yr) for Single or $1,420/yr (instead of $1,499/yr) for Pro.",
+    a: "Pay $79 once (LOCK_79) to reserve your canonical GS1 Digital Link (/01/{gtin14}/21/{serial} or /10/{batch} — or Pre-GTIN /p/{brand}/{sku}), bind your BYOC CNAME (id.yourbrand.de), and download pure-black 0 0 0 1 setcmykcolor EPS & PDF print-house vectors immediately. During ocean transit, complete only the mandatory Tier-1 Annex XIII datasheet fields (deferred carbon & recycled-content metrics are auto-filtered per the Nov 2026 EU v4 guideline) and credit 100% of your $79 Lock to pay only $420/yr (instead of $499/yr) for Single or $1,420/yr (instead of $1,499/yr) for Pro.",
   },
   {
     q: "What happens if we want to self-host our 10-year GS1 links later?",
@@ -62,7 +62,7 @@ export default function EuBatteryLandingPage() {
         applicationCategory: "BusinessApplication",
         operatingSystem: "Cloudflare Workers (EU weur / eu Jurisdiction)",
         description:
-          "GS1 Digital Link Battery Passport compiler (Regulation (EU) 2023/1542 Annex VI & XIII), CMYK K100 vector QR generator, VIES repairer gate, and BYOC self-custody Escape Hatch for SMB EU battery exporters.",
+          "GS1 Digital Link Battery Passport compiler (Regulation (EU) 2023/1542 Annex VI & XIII, Nov 2026 EU v4 Guideline Tier-1 scope), CMYK K100 vector QR generator, VIES repairer gate, and BYOC self-custody Escape Hatch for SMB EU battery exporters.",
         offers: skus.map((item) => ({
           "@type": "Offer",
           sku: item.sku,
@@ -98,8 +98,8 @@ export default function EuBatteryLandingPage() {
           <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-amber-400/40 bg-amber-950/50 px-3.5 py-1.5 text-xs font-semibold text-amber-200">
             <CalendarClock className="h-4 w-4 text-amber-300" aria-hidden="true" />
             <span>
-              Statutory Cutoff: <strong>2027-02-18</strong> · Regulation (EU) 2023/1542 Carton &amp;
-              Casing Print Window Open Now
+              Statutory Cutoff: <strong>2027-02-18</strong> · LMT E-Bikes Have{" "}
+              <strong>ZERO 2 kWh Exemption (100% Mandatory)</strong> · Nov 2026 EU v4 Tier-1 Scope
             </span>
           </div>
 
@@ -113,10 +113,10 @@ export default function EuBatteryLandingPage() {
               </h1>
               <p className="text-base sm:text-lg text-slate-200 leading-relaxed">
                 Purpose-built for agile <strong>SMB &amp; Mid-Market D2C brands and OEMs</strong>{" "}
-                shipping <strong>LMT E-bikes</strong>,{" "}
+                shipping <strong>LMT E-bikes (zero 2 kWh exemption — 100% mandatory)</strong>,{" "}
                 <strong>&gt;2kWh Balkonkraftwerk / home storage</strong>, and{" "}
-                <strong>portable power stations</strong> into Germany &amp; the EU on Shopify,
-                WooCommerce, or Shoplazza.
+                <strong>portable power stations (Art. 13(6) QR)</strong> into Germany &amp; the EU on
+                Shopify, WooCommerce, or Shoplazza.
               </p>
 
               <ul className="space-y-3 text-sm text-slate-200">
@@ -124,7 +124,7 @@ export default function EuBatteryLandingPage() {
                   <Printer className="h-5 w-5 text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
                     <strong>$79 Pre-Shipment CMYK K100 QR Lock:</strong> Reserve your GS1 GTIN-14
-                    route and hand your print house pure-black{" "}
+                    (or Pre-GTIN <code>/p/brand/sku</code>) route and hand your print house pure-black{" "}
                     <code className="text-indigo-200">0 0 0 1 setcmykcolor</code> EPS &amp; PDF
                     vectors before ocean freight departs — zero 4-color rich-black blur on cardboard
                     or laser plates.
@@ -133,12 +133,12 @@ export default function EuBatteryLandingPage() {
                 <li className="flex items-start gap-2.5">
                   <Sparkles className="h-5 w-5 text-indigo-300 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    <strong>100% Credit Toward Live Publishing:</strong> Every dollar of your $79
-                    Lock applies automatically when lab carbon footprint &amp; recycled cobalt
-                    reports arrive — upgrade to Single for{" "}
-                    <strong className="text-emerald-300">$420/yr</strong> (normally $499/yr) or Pro
-                    for <strong className="text-emerald-300">$1,420/yr</strong> (normally
-                    $1,499/yr).
+                    <strong>Nov 2026 EU v4 Guideline Auto-Filter + 100% $79 Credit:</strong>{" "}
+                    SiteReady automatically filters out deferred Carbon Footprint &amp; Recycled
+                    Content fields whose EU implementing acts are still pending — you only complete
+                    mandatory Tier-1 datasheet fields and pay the net difference:{" "}
+                    <strong className="text-emerald-300">$420/yr</strong> (Single) or{" "}
+                    <strong className="text-emerald-300">$1,420/yr</strong> (Pro).
                   </span>
                 </li>
                 <li className="flex items-start gap-2.5">
@@ -197,14 +197,15 @@ export default function EuBatteryLandingPage() {
                 <li className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-emerald-200">
-                      Stage 2 · Lab Sign-Off ($420 or $1,420/yr)
+                      Stage 2 · Tier-1 Sign-Off ($420 or $1,420/yr)
                     </span>
                     <span className="text-xs font-mono text-emerald-200">100% $79 Credited</span>
                   </div>
                   <p className="text-xs text-slate-200 leading-relaxed">
-                    Extract TÜV / SGS PDFs in the Trilingual (ZH/EN/DE) Engineer Workspace, confirm
-                    Annex XIII 3-Tier RBAC fields (Public / VIES Repairer / Authority), and flip the
-                    already-printed QR live before EU customs clearance.
+                    Upload TÜV / CE / UN38.3 PDFs in the Trilingual (ZH/EN/DE) Workspace — deferred
+                    Carbon Footprint &amp; Recycled Content fields are auto-filtered per the{" "}
+                    <strong>Nov 2026 EU v4 Guideline</strong> so you confirm only mandatory Tier-1
+                    Annex XIII fields and flip the printed QR live before EU customs entry.
                   </p>
                 </li>
               </ol>

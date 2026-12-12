@@ -44,6 +44,30 @@ export interface AiShoppingVisibilityGap {
   summary: string;
 }
 
+export type DetectedAiChatWidgetVendor =
+  | "Intercom"
+  | "Tidio"
+  | "Crisp"
+  | "Zendesk"
+  | "Shopware AI";
+
+export interface AiChatAndTargetSizeAudit {
+  detected_widgets: DetectedAiChatWidgetVendor[];
+  eu_ai_act_art50_disclosure_present: boolean;
+  missing_eu_ai_act_art50_disclosure: boolean;
+  eu_ai_act_art50_deadline_expired: "2026-12-02";
+  wcag_258_sub24px_controls_count: number;
+  wcag_258_sub24px_samples: string[];
+  en_301_549_version: "v4.1.1";
+  pure_digital_cohort_eligible: boolean;
+  cohort_allocation: {
+    assigned_bucket: "BATTERY_LMT_70" | "PURE_DIGITAL_30";
+    battery_lmt_pct: 70;
+    pure_digital_pct: 30;
+  };
+  summary: string;
+}
+
 export interface EdgeInstantLiteAuditSnapshot {
   domain: string;
   target_url: string;
@@ -56,6 +80,7 @@ export interface EdgeInstantLiteAuditSnapshot {
   linked_pdf_urls: string[];
   vde_4105_risk_claims: string[];
   ai_shopping_visibility_gap: AiShoppingVisibilityGap;
+  ai_chat_and_target_size_audit?: AiChatAndTargetSizeAudit;
   elapsed_ms: number;
   audited_at: string;
   disclaimer: string;
@@ -890,6 +915,199 @@ function inspectJsonLdProductSignals(html: string): {
   return { productJsonLdPresent, gtinOrOfferPresent };
 }
 
+const AI_CHAT_WIDGET_SIGNATURES: ReadonlyArray<{
+  vendor: DetectedAiChatWidgetVendor;
+  re: RegExp;
+}> = [
+  {
+    vendor: "Intercom",
+    re: /widget\.intercom\.io|intercomSettings|\bIntercom\s*\(\s*["']boot["']/i,
+  },
+  {
+    vendor: "Tidio",
+    re: /code\.tidio\.co|\btidioChatApi\b|tidio-chat/i,
+  },
+  {
+    vendor: "Crisp",
+    re: /client\.crisp\.chat|\$crisp\b|CRISP_WEBSITE_ID/i,
+  },
+  {
+    vendor: "Zendesk",
+    re: /static\.zdassets\.com|\bzE\s*\(\s*["']webWidget|zendesk-messenger/i,
+  },
+  {
+    vendor: "Shopware AI",
+    re: /shopware[-_\s]*ai|\bsw-ai-copilot\b|data-shopware-ai|ai-copilot-widget/i,
+  },
+];
+
+const EU_AI_ACT_ART50_DISCLOSURE_RE =
+  /(?:ki[-\s]*(?:assistent|chatbot|chat|beratung|hinweis)|k[üu]nstliche[nr]?\s+intelligenz|ai[-\s]*(?:assistant|chatbot|agent|powered|generated)|art\.?\s*50\b[^<]{0,60}(?:ki|ai\s+act)|automatisierte[nr]?\s+ki[-\s]*antwort)/i;
+
+/**
+ * Deterministic 70% Battery/LMT vs 30% Pure-Digital storefront A/B capacity bucket
+ * (FNV-1a 32-bit hash mod 100: `0..29` => `PURE_DIGITAL_30` when eligible or pure-digital).
+ */
+export function assignCohortBucket7030(
+  domain: string,
+  options: { hasBatterySignals?: boolean; pureDigitalEligible?: boolean } = {}
+): "BATTERY_LMT_70" | "PURE_DIGITAL_30" {
+  const clean = (normalizeDomainSlug(domain) ?? domain).trim().toLowerCase();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const bucket = (hash >>> 0) % 100;
+  if (options.hasBatterySignals === true && options.pureDigitalEligible !== true) {
+    return "BATTERY_LMT_70";
+  }
+  if (options.hasBatterySignals === false && options.pureDigitalEligible === true) {
+    return "PURE_DIGITAL_30";
+  }
+  return bucket < 30 ? "PURE_DIGITAL_30" : "BATTERY_LMT_70";
+}
+
+/**
+ * Pure-JS DOM check detecting third-party AI/chat widgets (Intercom, Tidio, Crisp, Zendesk,
+ * Shopware AI) lacking visible EU AI Act Art. 50 disclosure (expired 2026-12-02) plus
+ * WCAG 2.5.8 (<24x24px target size, EN 301 549 v4.1.1) interactive controls.
+ */
+export function detectAiChatWidgetAndTargetSizeGap(
+  html: string,
+  domain = ""
+): AiChatAndTargetSizeAudit {
+  const detectedWidgets: DetectedAiChatWidgetVendor[] = [];
+  for (const sig of AI_CHAT_WIDGET_SIGNATURES) {
+    if (sig.re.test(html)) {
+      detectedWidgets.push(sig.vendor);
+    }
+  }
+
+  // Strip <script> and <style> blocks so only visible DOM + aria-label text counts as Art. 50 disclosure
+  const visibleMarkupAndAria = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ");
+  const visiblePlain = decodeHtmlEntitiesAndStripTags(visibleMarkupAndAria);
+  const ariaAttrMatches = Array.from(
+    visibleMarkupAndAria.matchAll(/\b(?:aria-label|title|alt)\s*=\s*["']([^"']+)["']/gi),
+    (m) => m[1] ?? ""
+  ).join(" ");
+
+  const disclosurePresent = EU_AI_ACT_ART50_DISCLOSURE_RE.test(
+    `${visiblePlain} ${ariaAttrMatches}`
+  );
+  const missingArt50Disclosure = detectedWidgets.length > 0 && !disclosurePresent;
+
+  // Inspect interactive controls (<button>, <a ...>, role="button", <input type="button|submit|checkbox|radio">)
+  // for explicit <24x24 CSS px target sizes (WCAG 2.5.8 / EN 301 549 v4.1.1)
+  const sub24Samples: string[] = [];
+  const controlTagRe =
+    /<(button|a|input|div|span)\b([^>]{0,420})>/gi;
+  for (const m of visibleMarkupAndAria.matchAll(controlTagRe)) {
+    const tag = (m[1] ?? "").toLowerCase();
+    const attrs = m[2] ?? "";
+    const isInteractive =
+      tag === "button" ||
+      (tag === "a" && /\bhref\s*=/i.test(attrs)) ||
+      (tag === "input" && /\btype\s*=\s*["'](?:button|submit|reset|checkbox|radio)["']/i.test(attrs)) ||
+      /\brole\s*=\s*["']button["']/i.test(attrs);
+    if (!isInteractive) continue;
+
+    let sub24Reason: string | null = null;
+    const styleMatch = /\bstyle\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    if (styleMatch?.[1]) {
+      const styleText = styleMatch[1];
+      const wMatch = /(?:^|;|\s)width\s*:\s*(\d+(?:\.\d+)?)\s*px\b/i.exec(styleText);
+      const hMatch = /(?:^|;|\s)height\s*:\s*(\d+(?:\.\d+)?)\s*px\b/i.exec(styleText);
+      const wPx = wMatch?.[1] ? Number.parseFloat(wMatch[1]) : null;
+      const hPx = hMatch?.[1] ? Number.parseFloat(hMatch[1]) : null;
+      if ((wPx !== null && wPx > 0 && wPx < 24) || (hPx !== null && hPx > 0 && hPx < 24)) {
+        sub24Reason = `${wPx ?? "?"}x${hPx ?? "?"}px inline style`;
+      }
+    }
+
+    if (!sub24Reason) {
+      const attrW = /\bwidth\s*=\s*["']?(\d{1,2})(?:px)?["']?(?:\s|$)/i.exec(attrs);
+      const attrH = /\bheight\s*=\s*["']?(\d{1,2})(?:px)?["']?(?:\s|$)/i.exec(attrs);
+      const wNum = attrW?.[1] ? Number.parseInt(attrW[1], 10) : null;
+      const hNum = attrH?.[1] ? Number.parseInt(attrH[1], 10) : null;
+      if ((wNum !== null && wNum > 0 && wNum < 24) || (hNum !== null && hNum > 0 && hNum < 24)) {
+        sub24Reason = `${wNum ?? "?"}x${hNum ?? "?"}px HTML attr`;
+      }
+    }
+
+    if (!sub24Reason) {
+      const clsMatch = /\bclass\s*=\s*["']([^"']+)["']/i.exec(attrs);
+      const cls = clsMatch?.[1] ?? "";
+      // Tailwind w-3/w-4/w-5 or h-3/h-4/h-5 (12px/16px/20px < 24px) without min-w-6 / min-h-6 / p-2+
+      if (
+        /\b(?:w-[345]|h-[345]|size-[345])\b/.test(cls) &&
+        !/\b(?:min-w-(?:6|7|8|9|10|11|12|\[24px\])|min-h-(?:6|7|8|9|10|11|12|\[24px\])|p-[2345])\b/.test(
+          cls
+        )
+      ) {
+        sub24Reason = `Tailwind sub-24px class (${cls.trim().slice(0, 48)})`;
+      }
+    }
+
+    if (sub24Reason) {
+      const idOrClass =
+        /\b(?:id|aria-label|class)\s*=\s*["']([^"']{1,40})["']/i.exec(attrs)?.[1] ?? tag;
+      sub24Samples.push(`<${tag} "${idOrClass}"> (${sub24Reason})`);
+      if (sub24Samples.length >= 12) break;
+    }
+  }
+
+  const hasBatteryHardwareKeywords =
+    /\b(?:kwh|wh|lifepo4|batteriepass|balkonkraftwerk|heimspeicher|e-bike|ebike|pedelec|akku)\b/i.test(
+      visiblePlain
+    );
+  const pureDigitalEligible = missingArt50Disclosure || sub24Samples.length > 0;
+  const assignedBucket = assignCohortBucket7030(domain, {
+    hasBatterySignals: hasBatteryHardwareKeywords,
+    pureDigitalEligible,
+  });
+
+  const parts: string[] = [];
+  if (missingArt50Disclosure) {
+    parts.push(
+      `AI/Chat widget (${detectedWidgets.join(", ")}) lacks visible EU AI Act Art. 50 AI transparency disclosure (grace expired 2026-12-02)`
+    );
+  } else if (detectedWidgets.length > 0) {
+    parts.push(
+      `AI/Chat widget (${detectedWidgets.join(", ")}) detected with visible AI disclosure text`
+    );
+  }
+  if (sub24Samples.length > 0) {
+    parts.push(
+      `${sub24Samples.length} interactive control(s) < 24x24 CSS px (WCAG 2.5.8 / EN 301 549 v4.1.1 violation risk)`
+    );
+  }
+
+  const summary =
+    parts.length > 0
+      ? `Pure-Digital Storefront Audit: ${parts.join("; ")}.`
+      : "No unlabelled third-party AI chat widgets or explicit <24x24px inline controls detected in initial HTML snapshot.";
+
+  return {
+    detected_widgets: detectedWidgets,
+    eu_ai_act_art50_disclosure_present: disclosurePresent,
+    missing_eu_ai_act_art50_disclosure: missingArt50Disclosure,
+    eu_ai_act_art50_deadline_expired: "2026-12-02",
+    wcag_258_sub24px_controls_count: sub24Samples.length,
+    wcag_258_sub24px_samples: sub24Samples,
+    en_301_549_version: "v4.1.1",
+    pure_digital_cohort_eligible: pureDigitalEligible,
+    cohort_allocation: {
+      assigned_bucket: assignedBucket,
+      battery_lmt_pct: 70,
+      pure_digital_pct: 30,
+    },
+    summary,
+  };
+}
+
 function buildAiShoppingVisibilityGap(params: {
   llmsTxtPresent: boolean;
   productJsonLdPresent: boolean;
@@ -960,12 +1178,16 @@ async function upsertEdgeLiteSnapshotInD1(params: {
   const { db, domain, channel, snapshot, nowIso } = params;
   const isImporter = channel === "PLAN_C_IMPORTER" ? 1 : 0;
   const isMicrotool = channel === "PLAN_B_MICROTOOL" ? 1 : 0;
+  const aiWidgetBonus =
+    (snapshot.ai_chat_and_target_size_audit?.missing_eu_ai_act_art50_disclosure ? 20 : 0) +
+    ((snapshot.ai_chat_and_target_size_audit?.wcag_258_sub24px_controls_count ?? 0) > 0 ? 10 : 0);
   const computedPriority = Math.min(
     100,
     snapshot.bfsg_sec14_missing_signals.length * 10 +
       (snapshot.linked_pdf_urls.length > 0 ? 15 : 0) +
       snapshot.vde_4105_risk_claims.length * 25 +
-      (!snapshot.ai_shopping_visibility_gap.llms_txt_present ? 10 : 0)
+      (!snapshot.ai_shopping_visibility_gap.llms_txt_present ? 10 : 0) +
+      aiWidgetBonus
   );
 
   await db
@@ -1028,6 +1250,9 @@ export async function runEdgeInstantLiteAudit(
   ) {
     return {
       ...existingCached,
+      ai_chat_and_target_size_audit:
+        existingCached.ai_chat_and_target_size_audit ??
+        detectAiChatWidgetAndTargetSizeGap("", domain),
       fetch_status: "CACHED_D1",
       elapsed_ms: Number((performance.now() - startedAt).toFixed(2)),
     };
@@ -1089,6 +1314,10 @@ export async function runEdgeInstantLiteAudit(
     );
     const vdeClaims = detectVde4105RiskClaims(htmlRes.text);
     const jsonLdSignals = inspectJsonLdProductSignals(htmlRes.text);
+    const aiChatAndTargetAudit = detectAiChatWidgetAndTargetSizeGap(
+      htmlRes.text,
+      domain
+    );
 
     const llmsTxtPresent = Boolean(
       llmsRes &&
@@ -1118,6 +1347,7 @@ export async function runEdgeInstantLiteAudit(
       linked_pdf_urls: linkedPdfs,
       vde_4105_risk_claims: vdeClaims,
       ai_shopping_visibility_gap: aiGap,
+      ai_chat_and_target_size_audit: aiChatAndTargetAudit,
       elapsed_ms: Number((performance.now() - startedAt).toFixed(2)),
       audited_at: nowIso,
       disclaimer: EDGE_INSTANT_LITE_DISCLAIMER,
@@ -1145,6 +1375,9 @@ export async function runEdgeInstantLiteAudit(
     if (existingCached && existingCached.fetch_status === "LIVE_HTML") {
       return {
         ...existingCached,
+        ai_chat_and_target_size_audit:
+          existingCached.ai_chat_and_target_size_audit ??
+          detectAiChatWidgetAndTargetSizeGap("", domain),
         fetch_status: "CACHED_D1",
         elapsed_ms: Number((performance.now() - startedAt).toFixed(2)),
         fallback_reason:
@@ -1182,6 +1415,7 @@ export async function runEdgeInstantLiteAudit(
         summary:
           "Live storefront HTML timed out within the 2,200ms Edge budget; baseline EU Battery DPP & BFSG checklist displayed without fabricated DOM scores.",
       },
+      ai_chat_and_target_size_audit: detectAiChatWidgetAndTargetSizeGap("", domain),
       elapsed_ms: Number((performance.now() - startedAt).toFixed(2)),
       audited_at: nowIso,
       disclaimer: EDGE_INSTANT_LITE_DISCLAIMER,

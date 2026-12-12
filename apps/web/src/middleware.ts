@@ -245,6 +245,17 @@ export async function middleware(req: NextRequest): Promise<Response> {
     if (robotsTag) {
       nextRes.headers.set("X-Robots-Tag", robotsTag);
     }
+    if (
+      pathname.startsWith("/api/webhooks/") ||
+      pathname.startsWith("/api/internal/") ||
+      pathname === "/api/mcp" ||
+      pathname.startsWith("/api/mcp/") ||
+      pathname.startsWith("/llms") ||
+      ((req.method === "GET" || req.method === "HEAD") &&
+        pathname.startsWith("/scorecard/eu-audit/"))
+    ) {
+      nextRes.headers.set("X-SiteReady-Edge-Preflight", "ok");
+    }
     return nextRes;
   }
 

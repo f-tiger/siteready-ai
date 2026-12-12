@@ -51,6 +51,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build @siteready/core-audit
+        run: pnpm --filter @siteready/core-audit build
+
       - name: Execute Unattended Autonomous COO Cycle
         env:
           EVENT_SCHEDULE: ${{ github.event.schedule }}

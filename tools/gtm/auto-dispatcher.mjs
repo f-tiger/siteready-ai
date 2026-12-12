@@ -131,11 +131,105 @@ export function assertSafeOutreachFromEmail(fromEmail) {
     );
   }
 
+  let displayName = angleMatch ? angleMatch[1].trim() : "";
+  if (displayName) {
+    // Strip outer quotes if already quoted, then quote safely if RFC 5322 specials (:;,@()[]) appear
+    if (displayName.startsWith('"') && displayName.endsWith('"') && displayName.length >= 2) {
+      displayName = displayName.slice(1, -1).replace(/\\"/g, '"').trim();
+    }
+    if (/[:;,@()[\]\\]/.test(displayName)) {
+      displayName = `"${displayName.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    }
+  }
+
   return {
-    formattedFrom: angleMatch ? `${angleMatch[1].trim()} <${emailLower}>` : emailLower,
+    formattedFrom: angleMatch ? `${displayName} <${emailLower}>` : emailLower,
     email: emailLower,
     domain: senderDomain,
+    isVerifiedSitereadyEuDomain:
+      senderDomain === "siteready-eu.com" || senderDomain.endsWith(".siteready-eu.com"),
   };
+}
+
+export function sanitizeHttpErrorBody(rawText, maxLen = 360) {
+  const cleaned = String(rawText ?? "")
+    .replace(/re_[A-Za-z0-9_]{8,}/g, "re_[REDACTED]")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+/gi, "Bearer [REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "(empty response body)";
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
+}
+
+export function detectCloudflareWafChallenge(res, bodyText = "") {
+  const cfMitigated =
+    typeof res?.headers?.get === "function" ? String(res.headers.get("cf-mitigated") ?? "") : "";
+  if (cfMitigated.toLowerCase().includes("challenge")) {
+    return true;
+  }
+  const sample = String(bodyText ?? "").slice(0, 1200);
+  return (
+    /<title>\s*Just a moment\.\.\.\s*<\/title>/i.test(sample) ||
+    /cf-browser-verification|__cf_chl_opt|Enable JavaScript and cookies to continue/i.test(sample)
+  );
+}
+
+export function formatResendEmailPayload({ from, to, subject, text, headers }) {
+  const validated = assertSafeOutreachFromEmail(from);
+  const recipient = String(to ?? "").trim().toLowerCase();
+  if (!SIMPLE_EMAIL_RE.test(recipient)) {
+    throw new Error(`INVALID_RESEND_RECIPIENT: "${String(to)}" is not a valid email address.`);
+  }
+  const cleanSubject = String(subject ?? "").replace(/[\r\n]+/g, " ").trim();
+  const cleanText = String(text ?? "").trim();
+  if (!cleanSubject || !cleanText) {
+    throw new Error("INVALID_RESEND_PAYLOAD: Both subject and text body must be non-empty.");
+  }
+  return {
+    from: validated.formattedFrom,
+    to: [recipient],
+    subject: cleanSubject,
+    text: cleanText,
+    ...(headers && typeof headers === "object" ? { headers } : {}),
+  };
+}
+
+export function appendCiStepSummary(markdownBlock) {
+  const summaryPath = String(process.env.GITHUB_STEP_SUMMARY ?? "").trim();
+  if (!summaryPath || !markdownBlock) return false;
+  try {
+    fs.appendFileSync(summaryPath, `${markdownBlock}\n`, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function notifyTelegramDispatchFailure({ env = {}, summaryText, telegramFetchFn }) {
+  const token = String(env.TELEGRAM_BOT_TOKEN ?? "").trim();
+  const chatId = String(env.TELEGRAM_CRO_CHAT_ID ?? env.TELEGRAM_CHAT_ID ?? "").trim();
+  if (!token || !chatId || !summaryText) return false;
+  const fetchImpl =
+    typeof telegramFetchFn === "function"
+      ? telegramFetchFn
+      : process.env.VITEST
+        ? null
+        : globalThis.fetch;
+  if (typeof fetchImpl !== "function") return false;
+  try {
+    const res = await fetchImpl(`https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: String(summaryText).slice(0, 3800),
+        disable_web_page_preview: true,
+      }),
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -307,9 +401,21 @@ async function verifyScorecardLive200({
       headers: {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+        "X-SiteReady-Preflight": "1",
       },
       signal: controller.signal,
     });
+
+    const html = typeof res.text === "function" ? await res.text() : "";
+    if (detectCloudflareWafChallenge(res, html)) {
+      return {
+        ok: false,
+        status: res.status,
+        url: scorecardUrl,
+        reason: `scorecard_waf_challenged_http_${res.status}`,
+        error_body: sanitizeHttpErrorBody(html, 240),
+      };
+    }
 
     if (res.status !== 200) {
       return {
@@ -317,10 +423,10 @@ async function verifyScorecardLive200({
         status: res.status,
         url: scorecardUrl,
         reason: `scorecard_http_${res.status}`,
+        error_body: sanitizeHttpErrorBody(html, 240),
       };
     }
 
-    const html = typeof res.text === "function" ? await res.text() : "";
     if (html && LIVE_AUDIT_OUT_OF_SCOPE_RE.test(html)) {
       return {
         ok: false,
@@ -686,10 +792,15 @@ function createHttpTelemetryBackend({ prodBaseUrl, gtmAdminToken, telemetryFetch
           Authorization: `Bearer ${gtmAdminToken}`,
           Accept: "application/json",
           "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+          "X-SiteReady-Preflight": "1",
         },
       });
       if (!res.ok) {
-        throw new Error(`TELEMETRY_FETCH_FAILED: GET ${url} returned HTTP ${res.status}.`);
+        const rawErr = typeof res.text === "function" ? await res.text().catch(() => "") : "";
+        const wafTag = detectCloudflareWafChallenge(res, rawErr) ? " [CLOUDFLARE_WAF_CHALLENGE]" : "";
+        const errMsg = `TELEMETRY_FETCH_FAILED: GET ${url} returned HTTP ${res.status}${wafTag}: ${sanitizeHttpErrorBody(rawErr)}`;
+        appendCiStepSummary(`### ❌ GTM Auto-Dispatcher Telemetry Error\n- \`${errMsg}\``);
+        throw new Error(errMsg);
       }
       const payload = await res.json();
       const autonomyState = payload.autonomy_state ??
@@ -1226,22 +1337,27 @@ export async function runAutoDispatcher(options = {}) {
         headers: rfc8058Headers,
       });
     } else {
+      const resendBodyPayload = formatResendEmailPayload({
+        from: validatedSender.formattedFrom,
+        to: recipientEmailStr,
+        subject: job.subject,
+        text: job.text_body,
+        headers: rfc8058Headers,
+      });
+
       const resendRes = await resendFetchFn("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${resendApiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          from: validatedSender.formattedFrom,
-          to: [recipientEmailStr],
-          subject: job.subject,
-          text: job.text_body,
-          headers: rfc8058Headers,
-        }),
+        body: JSON.stringify(resendBodyPayload),
       });
 
       if (!resendRes.ok) {
+        const rawErrText =
+          typeof resendRes.text === "function" ? await resendRes.text().catch(() => "") : "";
+        const sanitizedErrBody = sanitizeHttpErrorBody(rawErrText, 360);
         failedCount += 1;
         skipped.push({
           queue_id: job.queue_id,
@@ -1249,6 +1365,7 @@ export async function runAutoDispatcher(options = {}) {
           step_type: job.step_type,
           outcome: "RESEND_HTTP_ERROR",
           reason: `resend_http_${resendRes.status}`,
+          error_body: sanitizedErrBody,
         });
         continue;
       }
@@ -1284,12 +1401,34 @@ export async function runAutoDispatcher(options = {}) {
     });
   }
 
+  const httpErrors = skipped.filter(
+    (s) => s.outcome === "RESEND_HTTP_ERROR" || String(s.reason ?? "").includes("waf_challenged")
+  );
+  if (httpErrors.length > 0) {
+    const lines = httpErrors
+      .slice(0, 8)
+      .map(
+        (e) =>
+          `- \`${e.domain}\` (\`${e.step_type}\` / \`${e.reason}\`): ${e.error_body ?? "(no body)"}`
+      )
+      .join("\n");
+    appendCiStepSummary(
+      `### ⚠️ GTM Auto-Dispatcher HTTP / WAF Errors (${httpErrors.length})\n- Sender: \`${validatedSender.formattedFrom}\`\n${lines}`
+    );
+    await notifyTelegramDispatchFailure({
+      env,
+      telegramFetchFn: options.telegramFetchFn,
+      summaryText: `[GTM DISPATCH ALERT] ${httpErrors.length} send/preflight error(s) on ${validatedSender.domain}:\n${lines}`,
+    });
+  }
+
   return {
     ok: true,
     dryRun,
     simulatedSend: useDryRunSimulation,
     backendMode: backend.mode,
     fromEmail: validatedSender.formattedFrom,
+    senderDomainVerifiedSitereadyEu: validatedSender.isVerifiedSitereadyEuDomain,
     nowIso,
     paused: false,
     pauseReason: null,
@@ -1304,6 +1443,7 @@ export async function runAutoDispatcher(options = {}) {
     blockedDeEuCount,
     blockedLive200Count,
     failedCount,
+    httpErrors,
     dispatched,
     skipped,
   };

@@ -1,5 +1,6 @@
 declare module "*/tools/seo/sync-cf-waf-ai-allowlist.mjs" {
   export const AI_GEO_ALLOWLIST_RULE_REF: string;
+  export const FLEET_CLOUD_ASN_EXEMPT_WIRE_EXPR: string;
 
   export function validateAndNormalizeCidrs(rawList: unknown[]): Record<string, any>;
   export function loadSnapshotAiBotCidrs(snapshotPath?: string): Record<string, any>;
@@ -11,6 +12,13 @@ declare module "*/tools/seo/sync-cf-waf-ai-allowlist.mjs" {
   export function evaluateWirefilterAllowlistSim(
     input: Record<string, any>
   ): Record<string, any>;
+  export function isFleetCloudAsnExemptRequest(input?: {
+    method?: string;
+    path?: string;
+  }): boolean;
+  export function hardenFleetCloudAsnChallengeRules(
+    rules: Array<Record<string, any>>
+  ): Array<Record<string, any>>;
   export function assertNonDestructiveMergeInvariant(
     existingRules: Array<Record<string, any>>,
     nextRules: Array<Record<string, any>>
@@ -80,4 +88,55 @@ declare module "*/tools/siteready-lead-radar/german-litigation-checks.mjs" {
   export function check320pxReflowAndCookieModal(input: Record<string, any>): Promise<Record<string, any>>;
   export function checkVde4105BalconyStorageAdClaims(input: Record<string, any>): Record<string, any>;
   export function runGermanLitigationAudit(input: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/gtm/auto-dispatcher.mjs" {
+  export function assertSafeOutreachFromEmail(fromEmail: unknown): Record<string, any>;
+  export function sanitizeHttpErrorBody(rawText: unknown, maxLen?: number): string;
+  export function detectCloudflareWafChallenge(res: unknown, bodyText?: string): boolean;
+  export function formatResendEmailPayload(input: Record<string, any>): {
+    from: string;
+    to: string[];
+    subject: string;
+    text: string;
+    headers?: Record<string, string>;
+  };
+  export function computeDailyWarmupQuota(input?: Record<string, any>): number;
+  export function runAutoDispatcher(options?: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/gtm/compile-outreach-pack.mjs" {
+  export function validateOutreachSenderDomain(
+    rawSenderDomain: unknown,
+    options?: Record<string, any>
+  ): Record<string, any>;
+  export function verifyLiveAuditScorecard(
+    domain: string,
+    options?: Record<string, any>
+  ): Promise<Record<string, any>>;
+  export function compileOutreachPack(options?: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/verify-mcp-semver.mjs" {
+  export const DEFAULT_REPO_ROOT: string;
+  export const DEFAULT_LOCK_PATH: string;
+  export function parseSemver(rawVersion: unknown): Record<string, any> | null;
+  export function compareSemver(a: string, b: string): number;
+  export function collectSitereadyMcpEndpoints(repoRoot?: string): Array<{
+    name: string;
+    endpoint: string;
+    manifestPath: string;
+    version: string;
+    toolsSha256: string;
+    contractSources: string[];
+  }>;
+  export function verifyMcpSemverContracts(input: {
+    currentEndpoints: Array<Record<string, any>>;
+    baselineLock: Record<string, any>;
+  }): {
+    ok: boolean;
+    endpointCount: number;
+    checked: Array<Record<string, any>>;
+    violations: string[];
+  };
 }

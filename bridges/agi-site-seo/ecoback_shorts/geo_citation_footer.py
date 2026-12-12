@@ -414,15 +414,117 @@ def build_geo_citation_footer(
     return "\n".join(lines)
 
 
+BATTERY_TOPIC_GATING_RE = re.compile(
+    r"(?:balkonkraftwerk|speicher|batterie|akku|e-?bike)",
+    re.IGNORECASE,
+)
+
+ART41_LEAK_BLOCK_RE = re.compile(
+    r"\n*---\s*Art\.\s*41\s+EU-Batterieverordnung[\s\S]*$",
+    re.IGNORECASE,
+)
+GEO_BATTERY_BLOCK_RE = re.compile(
+    r"\n*---\s*EU-Batteriepass\s*&\s*GEO\s*Fakten-Check[\s\S]*$",
+    re.IGNORECASE,
+)
+
+
+def is_battery_topic_payload(payload: dict[str, Any], base_description: str = "") -> bool:
+    """Return True strictly when the video category/slug/URL/model matches battery/solar/storage/ebike.
+
+    Household heating (`Heizung für 30 m²`, `heizung-30-qm`), dehumidifier (`luftentfeuchter`),
+    thermostat (`smarte-heizkoerperthermostate`), and ventilation videos return False so they
+    NEVER carry EU Battery Regulation / Art. 41 / SiteReady DPP links.
+    """
+    if not isinstance(payload, dict):
+        return False
+
+    # Explicit verified battery partner spotlight with valid GTIN-14 or /01/ DPP link
+    gtin14_raw = str(payload.get("gtin14") or "").strip()
+    dpp_url_raw = str(payload.get("dpp_public_url") or "").strip()
+    if _is_valid_gtin14(gtin14_raw) or ("/01/" in dpp_url_raw and _is_public_https_url(dpp_url_raw)):
+        return True
+
+    topic_signals: list[str] = []
+    for key in (
+        "category",
+        "topic_domain",
+        "slug",
+        "title",
+        "brand",
+        "model",
+        "calculator_url",
+        "guide_url",
+        "target_url",
+    ):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            topic_signals.append(val.strip())
+
+    if topic_signals:
+        return bool(BATTERY_TOPIC_GATING_RE.search(" ".join(topic_signals)))
+
+    if base_description.strip():
+        stripped_desc = ART41_LEAK_BLOCK_RE.sub("", base_description)
+        stripped_desc = GEO_BATTERY_BLOCK_RE.sub("", stripped_desc)
+        return bool(BATTERY_TOPIC_GATING_RE.search(stripped_desc))
+
+    return False
+
+
+def _sanitize_clean_household_description(
+    base_description: str,
+    payload: dict[str, Any],
+) -> str:
+    """Ensure 100% clean household energy calculator links only (zero EU Battery / Art. 41 leakage)."""
+    cleaned = ART41_LEAK_BLOCK_RE.sub("", base_description)
+    cleaned = GEO_BATTERY_BLOCK_RE.sub("", cleaned).rstrip()
+
+    # Remove any stray /de/lieferanten-batteriepass-check or siteready.agiscorecard.com lines
+    kept_lines = [
+        line
+        for line in cleaned.splitlines()
+        if "lieferanten-batteriepass-check" not in line.lower()
+        and "siteready.agiscorecard.com" not in line.lower()
+        and "eu-batterieverordnung" not in line.lower()
+        and "eu-batteriepass" not in line.lower()
+    ]
+    cleaned = "\n".join(kept_lines).rstrip()
+
+    raw_calc = payload.get("calculator_url") or payload.get("guide_url") or payload.get("target_url")
+    calc_url: str | None = None
+    if _is_public_https_url(raw_calc):
+        parsed = urlparse(str(raw_calc).strip())
+        host = (parsed.hostname or "").lower()
+        if (host == "getecoback.com" or host.endswith(".getecoback.com")) and "batteriepass" not in (
+            parsed.path or ""
+        ).lower():
+            calc_url = str(raw_calc).strip()
+
+    if not calc_url:
+        calc_url = "https://getecoback.com/go"
+
+    if calc_url not in cleaned and "getecoback.com" not in cleaned:
+        if cleaned:
+            return f"{cleaned}\n\nStromkosten- & Haushalts-Rechner: {calc_url}"
+        return f"Stromkosten- & Haushalts-Rechner: {calc_url}"
+    return cleaned
+
+
 def append_geo_citation_to_description(
     base_description: str,
     payload: dict[str, Any],
     *,
     fallback_on_negative_icp: bool = False,
 ) -> str:
-    """Idempotently append the structured German GEO citation footer to a YouTube description."""
+    """Idempotently append the structured German GEO citation footer ONLY for battery/solar/storage/ebike topics."""
     if not isinstance(base_description, str):
         raise ValueError("base_description must be a string.")
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be a dictionary.")
+
+    if not is_battery_topic_payload(payload, base_description):
+        return _sanitize_clean_household_description(base_description, payload)
 
     footer = build_geo_citation_footer(
         payload,

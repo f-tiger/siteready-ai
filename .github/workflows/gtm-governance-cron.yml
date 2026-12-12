@@ -47,6 +47,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build @siteready/core-audit
+        run: pnpm --filter @siteready/core-audit build
+
       - name: Run GTM Morning CRO / Evening IC Stop-Loss Digest (Zero External Cold Email)
         env:
           NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"

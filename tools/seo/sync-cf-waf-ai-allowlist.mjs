@@ -670,6 +670,86 @@ export function mergeEntrypointRulesNonDestructively(existingRules, allowlistRul
   return nextRules;
 }
 
+/**
+ * Operational routes that MUST NEVER be challenged by `fleet_waf_03_challenge` (public-cloud ASN
+ * Managed Challenge) or `04-Challenge-SG-Direct-Bots` when called from GitHub Actions Azure runners,
+ * webhook providers (Resend / Creem / Telegram), MCP clients, or cloud-proxied GS1 QR scanners:
+ * - `/api/webhooks/*` (HMAC-verified)
+ * - `/api/internal/*` (Bearer GTM_ADMIN_TOKEN constant-time verified)
+ * - `/api/mcp` & `/api/mcp/*` (public JSON-RPC + SSR HTML hub)
+ * - `/01/*` & `/p/*` (statutory zero-cookie EU Battery DPP & Pre-GTIN QR shortlinks)
+ * - `/llms*.txt` (`starts_with(http.request.uri.path, "/llms")`)
+ * - `GET` / `HEAD` `/scorecard/eu-audit/*` pre-flight Live-200 probes
+ */
+export const FLEET_CLOUD_ASN_EXEMPT_WIRE_EXPR =
+  '(starts_with(http.request.uri.path, "/api/webhooks/") or starts_with(http.request.uri.path, "/api/internal/") or http.request.uri.path eq "/api/mcp" or starts_with(http.request.uri.path, "/api/mcp/") or starts_with(http.request.uri.path, "/01/") or starts_with(http.request.uri.path, "/p/") or starts_with(http.request.uri.path, "/llms") or (http.request.method in {"GET" "HEAD"} and starts_with(http.request.uri.path, "/scorecard/eu-audit/")))';
+
+const PRIOR_FLEET_EXEMPT_SUFFIX_RE =
+  /\s+and\s+not\s+\(starts_with\(http\.request\.uri\.path,\s*"\/api\/webhooks\/"\)[\s\S]*?\)\s*$/;
+
+export function isFleetCloudAsnExemptRequest({ method = "GET", path: rawPath = "" } = {}) {
+  const m = String(method || "GET").trim().toUpperCase();
+  const uriPath = String(rawPath || "").split(/[?#]/)[0];
+  if (
+    uriPath.startsWith("/api/webhooks/") ||
+    uriPath.startsWith("/api/internal/") ||
+    uriPath === "/api/mcp" ||
+    uriPath.startsWith("/api/mcp/") ||
+    uriPath.startsWith("/01/") ||
+    uriPath.startsWith("/p/") ||
+    uriPath.startsWith("/llms")
+  ) {
+    return true;
+  }
+  if ((m === "GET" || m === "HEAD") && uriPath.startsWith("/scorecard/eu-audit/")) {
+    return true;
+  }
+  return false;
+}
+
+function stripOuterParensIfBalanced(expr) {
+  const s = expr.trim();
+  if (!s.startsWith("(") || !s.endsWith(")")) return s;
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "(") depth += 1;
+    else if (s[i] === ")") depth -= 1;
+    if (depth === 0 && i < s.length - 1) {
+      return s;
+    }
+  }
+  return depth === 0 ? s.slice(1, -1).trim() : s;
+}
+
+/**
+ * Idempotently hardens `fleet_waf_03_challenge` (and `04-Challenge-SG-Direct-Bots` if present)
+ * so cloud-ASN Managed Challenge rules never self-lock webhook, internal Bearer API, MCP, GS1/Pre-GTIN
+ * QR, `/llms*.txt`, or `GET`/`HEAD` `/scorecard/eu-audit/*` pre-flight probes, while leaving all
+ * other custom rules (`fleet_waf_02_block`, SG/CN/Boardman user rules, etc.) untouched.
+ */
+export function hardenFleetCloudAsnChallengeRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return rules.map((rule) => {
+    if (!rule || typeof rule !== "object" || typeof rule.expression !== "string") {
+      return rule;
+    }
+    const isFleetCloudChallenge =
+      rule.ref === "fleet_waf_03_challenge" ||
+      (typeof rule.description === "string" &&
+        (rule.description.startsWith("03-Challenge-Chrome116-And-CloudASN") ||
+          rule.description.startsWith("04-Challenge-SG-Direct-Bots")));
+    if (!isFleetCloudChallenge) {
+      return { ...rule };
+    }
+    let baseExpr = rule.expression.trim().replace(PRIOR_FLEET_EXEMPT_SUFFIX_RE, "").trim();
+    baseExpr = stripOuterParensIfBalanced(baseExpr);
+    return {
+      ...rule,
+      expression: `(${baseExpr}) and not ${FLEET_CLOUD_ASN_EXEMPT_WIRE_EXPR}`,
+    };
+  });
+}
+
 function computeSha256Hex(text) {
   return crypto.createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -945,8 +1025,10 @@ export async function syncDualZoneCloudflareWaf(options = {}) {
     fs.writeFileSync(backupPath, backupJson, "utf8");
     const backupSha256 = computeSha256Hex(backupJson);
 
-    // Step B: Non-destructive merge
-    const existingRules = existingRuleset.rules;
+    // Step B: Non-destructive merge (+ idempotent fleet_waf_03_challenge self-lock exemptions)
+    const existingRules = hardenFleetCloudAsnChallengeRules(existingRuleset.rules);
+    const rulesChangedInPlace =
+      JSON.stringify(existingRules) !== JSON.stringify(existingRuleset.rules);
     const preservedRuleCount = existingRules.filter(
       (r) => !r || r.ref !== AI_GEO_ALLOWLIST_RULE_REF
     ).length;
@@ -994,6 +1076,27 @@ export async function syncDualZoneCloudflareWaf(options = {}) {
         }
       } else {
         rulesetId = putJson?.result?.id ?? existingRuleset.id ?? null;
+      }
+    }
+
+    // If Free zone 5-rule cap prevented adding a 6th rule, apply in-place fleet_waf_03_challenge hardening within the 5-rule budget
+    if (quotaCappedPreserved && rulesChangedInPlace) {
+      const inPlaceRes = await fetchFn(entrypointUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          description: existingRuleset.description || "Custom firewall rules",
+          rules: existingRules,
+        }),
+      });
+      if (!inPlaceRes.ok) {
+        const errBody = await inPlaceRes.text().catch(() => "");
+        throw new Error(
+          `Cloudflare WAF in-place 5-rule PUT failed for zone "${zoneName}" (HTTP ${inPlaceRes.status}): ${errBody.slice(0, 300)}`
+        );
       }
     }
 

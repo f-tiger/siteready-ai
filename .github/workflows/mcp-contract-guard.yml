@@ -1,0 +1,50 @@
+name: MCP Contract & SemVer Drift Guard
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server.json"
+      - "mcp/**"
+      - "packages/mcp-server/**"
+      - "apps/web/src/app/api/mcp/**"
+      - "apps/web/src/lib/mcp-observability.ts"
+      - "apps/web/src/lib/seo/mcp-html-landing.ts"
+      - "apps/web/src/lib/seo/agentic-catalog-compiler.ts"
+      - "apps/web/src/lib/dpp/search-eu-energy-skus.ts"
+      - "tools/verify-mcp-semver.mjs"
+      - "tools/mcp-contracts-lock.json"
+      - ".github/workflows/mcp-contract-guard.yml"
+  pull_request:
+    paths:
+      - "server.json"
+      - "mcp/**"
+      - "packages/mcp-server/**"
+      - "apps/web/src/app/api/mcp/**"
+      - "apps/web/src/lib/mcp-observability.ts"
+      - "apps/web/src/lib/seo/mcp-html-landing.ts"
+      - "apps/web/src/lib/seo/agentic-catalog-compiler.ts"
+      - "apps/web/src/lib/dpp/search-eu-energy-skus.ts"
+      - "tools/verify-mcp-semver.mjs"
+      - "tools/mcp-contracts-lock.json"
+      - ".github/workflows/mcp-contract-guard.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-mcp-semver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enforce MCP tools/list SemVer contract lock
+        run: node tools/verify-mcp-semver.mjs
