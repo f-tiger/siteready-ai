@@ -37,7 +37,7 @@
       "upstream_path": "sites/agiscorecard/ai-tools.html",
       "mirror_path": "agiscorecard/ai-tools.html",
       "mirror_mode": "full",
-      "sha256": "081a327742f6d741e04ea5c19efe90049609a9cd51b2f2b57bd6a38074bf01f3",
+      "sha256": "9d9e854c7184463e800e48658aa2624d795ebe2d5f5d94089819382c9052ae23",
       "ga4_id": "G-FZXLMBB5QB"
     },
     {
@@ -53,7 +53,7 @@
       "upstream_path": "sites/agiscorecard/zh/ai-tools.html",
       "mirror_path": "agiscorecard/zh-ai-tools.html",
       "mirror_mode": "full",
-      "sha256": "eb2db8305859616ae1de83661496f4034a651deb26b7d60b404be518a9f15622",
+      "sha256": "4610263f44e8c7d850d05456c0f419dd3a527c7173a53e9162a45b060637610f",
       "ga4_id": "G-FZXLMBB5QB"
     },
     {
@@ -85,7 +85,7 @@
       "upstream_path": "sites/getecoback/site/eu-batteriepass-geprueft.html",
       "mirror_path": "getecoback/eu-batteriepass-geprueft.html",
       "mirror_mode": "full",
-      "sha256": "a947b5e1c8ae7dcd2ef38e109adbd4c5684e85cfe3675e2f0c407b3a8be5cd05",
+      "sha256": "f6ef619c974ab5c459f58ca8391f0f44084775c029c889a9050680a46e38c608",
       "ga4_id": "G-E2V0Q9SJ9V"
     },
     {
