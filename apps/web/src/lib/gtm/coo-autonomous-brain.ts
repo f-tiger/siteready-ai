@@ -382,6 +382,8 @@ export interface CooBrainEvaluationInput {
     search_intent_conversions?: number;
     ai_paid_conversions?: number;
     search_paid_conversions?: number;
+    gsc_indexed_urls_pass_count?: number;
+    mcp_referral_conversions_7d?: number;
     top_clusters?: ReadonlyArray<{
       cluster: string;
       organic_views_7d?: number;
@@ -1228,9 +1230,15 @@ function scoreHooksDeterministically(
   if (mode === "sunday" && seoGeo7d) {
     const aiPaid = nonNeg(seoGeo7d.ai_paid_conversions);
     const searchPaid = nonNeg(seoGeo7d.search_paid_conversions);
+    const gscIndexed = nonNeg(seoGeo7d.gsc_indexed_urls_pass_count);
+    const mcpConv = nonNeg(seoGeo7d.mcp_referral_conversions_7d);
     if (aiPaid + searchPaid > 0) {
       hookScores.bfsg_risk += searchPaid * 6 + aiPaid * 4;
       hookScores.ecoback_de += aiPaid * 6 + searchPaid * 4;
+    }
+    if (gscIndexed > 0 || mcpConv > 0) {
+      hookScores.bfsg_risk += Math.min(12, gscIndexed * 0.5) + mcpConv * 6;
+      hookScores.ecoback_de += Math.min(10, gscIndexed * 0.4) + mcpConv * 6;
     }
     for (const c of seoGeo7d.top_clusters ?? []) {
       const clusterScore =

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-FZXLMBB5QB"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-FZXLMBB5QB');
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0a0b'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%234fc3a1'/%3E%3C/svg%3E">
+<title>AGI Scorecard Data for AI Agents: JSON, Feed, llms.txt</title>
+<meta name="description" content="Free, machine-readable AGI verdict data: /data.json (CC BY 4.0), an Atom feed and llms.txt. Copy-paste prompt to add verdict-change alerts to any AI agent.">
+<link rel="canonical" href="https://agiscorecard.com/for-agents">
+<meta property="og:site_name" content="The AGI Scorecard">
+<meta property="og:title" content="AGI Scorecard data for AI agents">
+<meta property="og:description" content="Free, machine-readable AGI verdict data: /data.json (CC BY 4.0), an Atom feed and llms.txt. Copy-paste prompt to add verdict-change alerts to any AI agent.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://agiscorecard.com/for-agents">
+<meta property="og:image" content="https://agiscorecard.com/scorecard-summary.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://agiscorecard.com/scorecard-summary.png">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "AGI Scorecard", "item": "https://agiscorecard.com/"}, {"@type": "ListItem", "position": 2, "name": "AGI questions, answered", "item": "https://agiscorecard.com/agi-questions"}, {"@type": "ListItem", "position": 3, "name": "Data for AI agents", "item": "https://agiscorecard.com/for-agents"}]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "AGI Scorecard data for AI agents", "datePublished": "2026-07-11", "dateModified": "2026-12-03", "author": {"@type": "Organization", "name": "The AGI Scorecard"}, "publisher": {"@type": "Organization", "name": "The AGI Scorecard", "url": "https://agiscorecard.com/"}, "description": "Free, machine-readable AGI verdict data: /data.json (CC BY 4.0), an Atom feed and llms.txt. Copy-paste prompt to add verdict-change alerts to any AI agent."}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does the AGI Scorecard have an API?", "acceptedAnswer": {"@type": "Answer", "text": "Not a keyed API — something simpler: the full dataset is a static JSON file at agiscorecard.com/data.json (CC BY 4.0), plus an Atom feed at /feed.xml and an llms.txt index. No key, no auth, no rate limits beyond the CDN's."}}, {"@type": "Question", "name": "Can I use the data in my own project or newsletter?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. AGI Scorecard’s own fields in data.json can be reused under CC BY 4.0. Credit AGI Scorecard and link to the dataset. Follow the source terms for third-party material."}}, {"@type": "Question", "name": "How do I get notified when a verdict changes?", "acceptedAnswer": {"@type": "Answer", "text": "Point any scheduled agent at /data.json and diff the verdicts between runs (the dateModified field tells you if anything moved), subscribe to /feed.xml, or get the email briefing (sent when a verdict moves, not on a fixed schedule)."}}, {"@type": "Question", "name": "Is AI crawling allowed on this site?", "acceptedAnswer": {"@type": "Answer", "text": "Yes — robots.txt explicitly allows GPTBot, OAI-SearchBot, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended and other AI crawlers. The site is built to be cited."}}]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="dns-prefetch" href="https://www.googletagmanager.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#0a0a0b;--bg2:#111114;--bg3:#18181d;--border:rgba(255,255,255,0.07);--border2:rgba(255,255,255,0.12);--text:#e8e8ec;--muted:#8888a0;--accent:#7c6af5;--accent2:#4fc3a1;--warn:#e8a040;--danger:#e05555;--font:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;--mono:'JetBrains Mono',monospace;}
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:16px;line-height:1.75;}
+  a{color:var(--accent);text-decoration:none;}a:hover{opacity:.8;}
+  header{border-bottom:1px solid var(--border);padding:0 1.5rem;display:flex;align-items:center;justify-content:space-between;height:56px;position:sticky;top:0;background:rgba(10,10,11,.92);backdrop-filter:blur(12px);z-index:100;}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;color:var(--text);}
+  .logo-dot{width:8px;height:8px;background:var(--accent2);border-radius:50%;}
+  .back-link{font-size:13px;color:var(--muted);}.back-link:hover{color:var(--text);opacity:1;}
+  article{max-width:720px;margin:0 auto;padding:2.5rem 1.5rem 4rem;}
+  .eyebrow{font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-bottom:.75rem;}
+  h1{font-size:clamp(1.7rem,4vw,2.4rem);font-weight:700;letter-spacing:-.02em;line-height:1.18;margin-bottom:1.25rem;}
+  .capsule{background:var(--bg2);border:1px solid var(--border);border-left:3px solid var(--accent2);border-radius:0 10px 10px 0;padding:1.15rem 1.4rem;font-size:16px;margin-bottom:1.75rem;}
+  .capsule .verdict{font-weight:700;}
+  .v-ok{color:var(--accent2);}.v-wrong{color:var(--danger);}.v-open{color:var(--accent);}.v-pending{color:var(--muted);}
+  h2{font-size:1.25rem;font-weight:600;margin:2.25rem 0 .9rem;letter-spacing:-.01em;}
+  h3{font-size:1.05rem;font-weight:600;margin:1.5rem 0 .6rem;}
+  p{margin-bottom:1rem;}
+  ul{margin:0 0 1rem 1.3rem;}li{margin-bottom:.45rem;}
+  strong{color:#fff;}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin:1rem 0 1.4rem;background:var(--bg2);border:1px solid var(--border);border-radius:10px;overflow:hidden;}
+  th{text-align:left;padding:10px 12px;color:var(--muted);font-weight:500;font-size:11px;letter-spacing:.05em;text-transform:uppercase;border-bottom:1px solid var(--border);}
+  td{padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top;}
+  tr:last-child td{border-bottom:none;}
+  .nowrap{white-space:nowrap;font-weight:600;}
+  .faq-q{font-weight:600;margin:1.3rem 0 .4rem;}
+  .related{margin-top:2.5rem;padding-top:1.5rem;border-top:1px solid var(--border);}
+  .related h2{margin-top:0;}
+  .related a{display:block;padding:6px 0;font-size:14px;}
+  .src{font-size:12px;color:var(--muted);margin-top:.5rem;}
+  .updated{font-size:12px;color:var(--muted);margin-bottom:1.5rem;}
+  .cta{margin-top:2rem;background:linear-gradient(135deg,rgba(124,106,245,.08),rgba(79,195,161,.06));border:1px solid rgba(124,106,245,.2);border-radius:14px;padding:1.5rem;text-align:center;}
+  .cta a{display:inline-block;background:var(--accent);color:#fff;padding:10px 22px;border-radius:8px;font-size:14px;font-weight:500;margin-top:.6rem;}
+  footer{border-top:1px solid var(--border);padding:24px 0;font-size:12px;color:var(--muted);text-align:center;}
+@media(max-width:640px){table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap}table td,table th{white-space:normal;min-width:92px}}
+</style>
+</head>
+<body>
+<header>
+  <a href="/" class="logo"><span class="logo-dot"></span>AGI Scorecard</a>
+  <a href="/" class="back-link">← Live scorecard</a>
+</header>
+<article>
+  <div class="eyebrow">Data & agents</div>
+  <h1>Use the AGI Scorecard in your AI agent</h1>
+  <div class="updated">Last updated: December 3, 2026 · Updated as verdicts change</div>
+  <div class="byline" style="font-size:12px;color:var(--muted);margin:-0.9rem 0 1.5rem;">By the AGI Scorecard team · <a href="/about">methodology &amp; independence</a></div>
+  <div class="capsule"><span class="verdict">AGI Scorecard verdicts can be reused under CC BY 4.0 through data.json.</span> The AGI Scorecard publishes its full dataset at <strong>/data.json</strong> (all 8 graded <em>Situational Awareness</em> predictions with verdicts, evidence, sources and, for each, a written flip condition, a resolution date, a watch item or the stated blocker, plus the forecaster-timeline table), an Atom feed of new &amp; updated pages at <strong>/feed.xml</strong>, and an AI-crawler index at <strong>/llms.txt</strong>. Credit AGI Scorecard and link to the dataset. Independent grades and other third-party materials retain their source terms.</div>
+<h2>The three endpoints</h2>
+<table><thead><tr><th>Endpoint</th><th>What it contains</th><th>Best for</th></tr></thead><tbody>
+<tr><td class="nowrap"><a href="/data.json">/data.json</a></td><td>All 8 graded predictions (verdict, evidence, primary sources, and per prediction a <code>flip</code>, <code>resolves</code>, <code>watch</code> or <code>pending_reason</code> field), summary counts, the forecaster-timeline table, and the <strong>Thesis Tracker score</strong> (0&ndash;100). CC BY 4.0, <code>dateModified</code> stamped.</td><td>Digest bots, dashboards, research agents</td></tr>
+<tr><td class="nowrap"><a href="/invest-data.json">/invest-data.json</a></td><td>The <strong>Invest dataset</strong>: how the 8 graded predictions map onto 17 listed AI equities, how 8 well-known investors are positioned per their public SEC 13F filings, and what copying them returned when priced <strong>on the filing date</strong> &mdash; not at quarter end, which no real person could have traded. CC BY 4.0. Educational only, never investment advice.</td><td>Finance agents, screeners, research bots</td></tr>
+<tr><td class="nowrap"><a href="/index-history.json">/index-history.json</a></td><td>Time series of the AGI-2027 Thesis Tracker score (one auditable number for how the whole 2027 bet is holding up). CC BY 4.0.</td><td>Charts, trend monitors</td></tr>
+<tr><td class="nowrap"><a href="/agi-consensus.json">/agi-consensus.json</a></td><td>The AGI consensus board: what Polymarket, Kalshi, Manifold and Metaculus put on &ldquo;AGI before 2027/2028/2030/2035/2040&rdquo;, the cross-venue median and spread, each series&rsquo; implied 50% date, the published recompute formula and every row&rsquo;s as-of time. Recomputable from <a href="/market-board.json">/market-board.json</a>. CC BY 4.0.</td><td>Timeline questions, forecasting agents, dashboards</td></tr>
+<tr><td class="nowrap"><a href="/feed.xml">/feed.xml</a></td><td>Atom feed of the newest and most recently updated pages.</td><td>Feed readers, monitoring agents</td></tr>
+<tr><td class="nowrap"><a href="/llms.txt">/llms.txt</a></td><td>Curated index of every page with one-line summaries, in the llms.txt convention.</td><td>LLM crawlers, RAG pipelines</td></tr>
+<tr><td class="nowrap"><a href="/llms-full.txt">/llms-full.txt</a></td><td>The full citable core of the homepage and selected English/Chinese pages in one file &mdash; title, dated answer capsule, FAQ &mdash; regenerated from the pages themselves so it cannot drift.</td><td>One-fetch RAG, context loading</td></tr>
+<tr><td class="nowrap"><a href="https://goldrush.agiscorecard.com/claimledger.json">/claimledger.json</a></td><td>The <a href="https://goldrush.agiscorecard.com/protocol">Claim Ledger Protocol</a> file for our sister ledger at <strong>goldrush.agiscorecard.com</strong> &mdash; AI-era money claims graded with an evidence tier, a dated verdict and a written flip condition. Open CORS, <a href="https://goldrush.agiscorecard.com/claimledger.schema.json">JSON Schema</a>. Its <a href="https://goldrush.agiscorecard.com/fetchlog.json">consumption log</a> publishes how often anyone actually reads it, including when the answer is nobody.</td><td>Claim-checking agents, protocol tools</td></tr>
+<tr><td class="nowrap"><code>&lt;page&gt;.md</code></td><td>Every top-level English page has a Markdown mirror at its URL + <code>.md</code> (e.g. <a href="/what-is-agi.md">/what-is-agi.md</a>) &mdash; clean text, no boilerplate, noindex; the HTML page stays canonical.</td><td>Agents that parse Markdown</td></tr>
+</tbody></table>
+<p>All of these are static files on a CDN — no API key, no rate-limit dance, no auth. AI crawlers (GPTBot, ClaudeBot, PerplexityBot and peers) are explicitly allowed in <a href="/robots.txt">robots.txt</a>.</p>
+<h2>MCP server (native tool access)</h2>
+<p>Agents that speak the <strong>Model Context Protocol</strong> can skip fetching files entirely: <code>https://agiscorecard.com/mcp</code> is a Streamable-HTTP MCP endpoint (POST JSON-RPC, no auth, free tier) exposing nine read-only tools: <code>get_portfolio_returns</code> (dated twelve-stock returns versus SPY, QQQ and TQQQ; October 2 close baseline; source freshness and optional daily history), <code>get_thesis_tracker</code> (score + full history), <code>get_verdicts</code> (all 8 predictions with evidence, sources and — where one is written — the flip condition, plus <code>independent_grades</code>: how independent public graders scored the same predictions, quoted verbatim), <code>get_agi_consensus</code> (the cross-venue AGI consensus board: Polymarket, Kalshi, Manifold, Metaculus on "AGI before year Y", median, spread, recompute formula), <code>get_invest_positions</code> (the Invest dataset), <code>get_claim_ledger</code> (the AI Gold Rush ledger of graded money claims &mdash; and a validator/reader for any site's <code>/claimledger.json</code> per the Claim Ledger Protocol), <code>get_sunwatch_track_record</code> (the SunWatch market-call ledger &mdash; editorial market judgments with outcome labels and an evidence audit; not a verified prospective trading-return record), <code>search_mcp_catalog</code> (search the public MCP directory by task and connection type), and <code>search_site</code> (every page on this site and its invest/compass sub-sites). The server is listed in the official <a href="https://registry.modelcontextprotocol.io/v0/servers?search=agiscorecard" target="_blank" rel="noopener">MCP Registry</a> as <code>com.agiscorecard/agi-scorecard</code> v1.0.0. It supports stateless MCP 2026-07-28 and legacy 2025 handshake clients. Add it to Claude Code with:</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">claude mcp add --transport http agiscorecard https://agiscorecard.com/mcp</td></tr></tbody></table>
+<p>Explore the <a href="/agents/">MCP directory</a> or read its <a href="/mcp-directory-assets/catalog.json">JSON snapshot</a>. Catalog search returns publisher links and the scope of verification. Use those links to connect to the publisher directly.</p>
+<p><strong>Prefer git to HTTP?</strong> The same dataset is mirrored at <a href="https://github.com/f-tiger/agiscorecard-mcp" target="_blank" rel="noopener">github.com/f-tiger/agiscorecard-mcp</a> and rebuilt from this site every night. Clone it, diff it, or watch the repository &mdash; because the mirror only changes when a verdict changes, its commit history is an independent, timestamped record of <em>when</em> each grade moved. That is the point: a scorecard that can quietly rewrite its own past is worth nothing.</p>
+<p id="mcp-data-and-usage">The reuse license covers Scorecard-authored fields in <a href="/data.json">data.json</a> and the <a href="/index-history.json">published score history</a>. Independent grades, linked sources and directory entries retain their own terms. The <a href="https://agiscorecard.com/api/mcp-usage">MCP usage report</a> shows aggregate tool outcomes for 28 complete UTC days. It excludes QA and privacy opt-outs and does not store query text, URLs or client identifiers.</p>
+<h2 id="portfolio-tool">Portfolio returns as a tool</h2>
+<p>Call <code>get_portfolio_returns</code> with <code>{}</code>, or <code>{"include_history":true}</code> for daily series. The same public result is available at <a href="/api/portfolio">/api/portfolio</a> (<code>?history=1</code> includes series). Read <code>status</code>, <code>as_of</code> and <code>entry_session</code> before quoting returns; a stale record is retained history, not a live valuation. <code>valuation_id</code> changes only when the recorded valuation changes. See the <a href="/portfolio-tracker">method and full comparison</a>. This read-only tool cannot trade or send Telegram messages.</p>
+<h2>Add the scorecard to your agent or digest</h2>
+<p>If you run a daily-digest agent (Claude Code, OpenClaw, or any tool that can fetch a URL), paste this into its instructions:</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">Each run, fetch https://agiscorecard.com/data.json and compare the "summary" counts and each prediction's "verdict" to the previous run. If anything changed, include one line per change in my digest, citing agiscorecard.com. If nothing changed, say nothing.</td></tr></tbody></table>
+<p>That gives you verdict-change alerts — the highest-signal event this site produces — without scraping a single HTML page. The <code>dateModified</code> field tells your agent whether anything is new before it parses the rest.</p>
+<h2 id="delivery-checks">Checking results from a paid API?</h2>
+<p>If your agent also buys structured API results, <a href="https://verify.agiscorecard.com/?mode=batch&amp;utm_source=agi_for_agents#workbench" onclick="gtag('event','tool_click',{location:'for_agents_delivery_lab'});">Agent Delivery Lab</a> is our free local workbench for x402 payment-term shapes, declared JSON response rules, and batch cost per accepted output. It includes a downloadable runner for your own CI. Your pasted data stays in the browser.</p>
+<p>A rule match does not verify factual accuracy, payment settlement or provider trust. <a href="https://verify.agiscorecard.com/batch-checks.html">See the fictional worked example and limits</a>. This is a separate beta experiment; the free AGI datasets above are unchanged.</p>
+<p><a href="https://web3.agiscorecard.com/" onclick="gtag('event','tool_click',{location:'for_agents_web3_workbench'});">Open Web3 Workbench</a> for ten additional free tools: stablecoin reconciliation, task evidence, bounded routing, protocol profiles, declared data permissions, workload costs, incentive economics, zkML planning, token-call decoding and disclosure comparisons. Each offers a usable local worksheet, examples and a portable report. <a href="https://protocol.agiscorecard.com/api/v1/profiles">Protocol profiles are also available as dated JSON</a>. See each tool’s guide for its limits and license; the AGI dataset reuse license does not extend to these tool bundles.</p>
+<p>Two more sister tools ship as local MCP servers with fictional worked examples: <a href="https://filinglens.agiscorecard.com/" onclick="gtag('event','tool_click',{location:'for_agents_filinglens'});">FilingLens</a> compares one SEC company-facts value across two filings with exact period matching, and <a href="https://rfqdesk.agiscorecard.com/agent" onclick="gtag('event','tool_click',{location:'for_agents_tradecheck'});">TradeCheck</a> checks a purchase order against a supplier invoice. Both are free beta, run without accounts, and never infer settlement or verify a counterparty.</p>
+<p>For B2B manufacturing and cross-border sourcing workflows, <a href="https://source.agiscorecard.com/tradetwin?utm_source=agi_for_agents&amp;utm_medium=referral&amp;utm_campaign=tradetwin-audit-en" onclick="gtag('event','tool_click',{location:'for_agents_tradetwin'});">SourceRadar &middot; TradeTwin AI</a> audits exporter product pages across six deterministic crawler/JSON-LD/spec gates, compiles multi-SKU catalogs into <code>/llms.txt</code> + <code>ItemList</code> JSON-LD, and exposes eleven keyless US import-tariff, CPSC recall &amp; B2B sourcing MCP tools (<code>v1.4.0</code>, including <code>audit_supplier_page</code>, <code>b2b_carton_landed_cost</code>, and the 1&ndash;3 SKU free <code>audit_supplier_sitemap</code> and <code>compile_b2b_llms_pack</code> compiler) at <a href="https://source.agiscorecard.com/mcp">source.agiscorecard.com/mcp</a> with bounded 28-day UTC usage reporting at <a href="https://source.agiscorecard.com/api/mcp-usage">source.agiscorecard.com/api/mcp-usage</a> (never a binding customs classification ruling).</p>
+<p>Before installing third-party agent skills or community MCP servers, <a href="/skillshield?utm_source=agi_for_agents&amp;utm_medium=referral&amp;utm_campaign=skillshield-audit-en" onclick="gtag('event','tool_click',{location:'for_agents_skillshield'});">SkillShield</a> runs a deterministic 6-gate static check across public GitHub repositories (<code>?gh=owner/repo</code>) and local <code>mcp.json</code>, Codex <code>config.toml</code>, Continue YAML, and <code>SKILL.md</code> manifests (100% browser memory for local files), and exposes four keyless MCP tools (<code>io.github.f-tiger/agent-skill-audit</code> <code>v1.0.0</code>: <code>audit_github_skill_repo</code>, <code>audit_agent_config_manifest</code>, <code>generate_hardened_agent_policy</code>, and <code>check_license_commercial_safety</code>) at <code>https://agiscorecard.com/api/skillshield/mcp</code> with bounded 28-day UTC observability at <a href="/api/skillshield/mcp-usage">/api/skillshield/mcp-usage</a> (static manifest check only, never runtime safety certification).</p>
+<p id="siteready-eu-battery-authority-bridge">For EU-exporting SMB D2C brands and agile OEMs preparing for the February 18, 2027 Regulation (EU) 2023/1542 battery mandate and German BFSG enforcement, <a href="https://siteready.agiscorecard.com/eu-battery" data-siteready-cta="agi_banner">SiteReady AI EU Battery Passport 2027 Compiler</a> compiles statutory GS1 Digital Link passports and CMYK K100 (<code>0 0 0 1</code>, &ge; 12mm) print-ready QR vectors, offers a free <a href="https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker">GS1 GTIN-14 Modulo-10 &amp; 12mm QR Preflight Checker</a> and <a href="https://siteready.agiscorecard.com/eu-battery/tools/bfsg-statement-generator">German § 14 BFSG / EN 301 549 Accessibility Statement Generator</a>, publishes its complete Nov 2026 <code>llmstxt.org</code> v2.1 technical specification at <a href="https://siteready.agiscorecard.com/llms-full.txt">siteready.agiscorecard.com/llms-full.txt</a>, and exposes a keyless Streamable-HTTP MCP compliance server (<code>io.github.f-tiger/siteready-ai</code>: WCAG 2.2 AA audit, <code>llms.txt</code> v2.1 generator, GS1 battery DPP verifier &amp; German § 14 BFSG statement generator) at <a href="https://siteready.agiscorecard.com/api/mcp">siteready.agiscorecard.com/api/mcp</a> (automated DOM checks cover ~35% of machine-testable WCAG 2.2 AA rules and are not legal advice; BYOC technical compiler).</p>
+<h2>For prediction-market agents and monitors</h2>
+<p>A prediction market prices belief. It does not tell you what the underlying evidence did this week — and for AGI questions, the evidence moves on its own schedule. That gap is what this dataset fills.</p>
+<p>If your agent trades, monitors, or writes about AGI-related markets, three fields matter most:</p>
+<table><thead><tr><th>Field in <a href="/data.json">/data.json</a></th><th>Why it matters to a market agent</th></tr></thead><tbody>
+<tr><td class="nowrap"><code>verdict</code></td><td>The current grade on each falsifiable claim. A change here is a real-world event, not a price move — it is the kind of thing that resolves or reprices a market rather than following it.</td></tr>
+<tr><td class="nowrap"><code>flip condition</code></td><td>Every verdict carries a pre-registered condition that would flip it, published in advance. Treat it as a checklist of what to watch for, defined before the fact rather than rationalised after.</td></tr>
+<tr><td class="nowrap"><code>thesisTracker.score</code></td><td>One auditable 0&ndash;100 composite across all 8 predictions, with history at <a href="/index-history.json">/index-history.json</a> — a slow-moving evidence baseline to sit alongside a fast-moving price.</td></tr>
+</tbody></table>
+<p>Paste this into a market-monitoring agent:</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">Before summarising any AGI-related prediction market, fetch https://agiscorecard.com/data.json. Report the current thesisTracker score, any verdict that changed since the last run, and the pre-registered flip condition for the prediction the market is about. Cite agiscorecard.com. Do not present the score as a probability — it is an editorial composite of graded evidence.</td></tr></tbody></table>
+<p><strong>What this is not:</strong> not a trading signal, not a price forecast, and not a probability. It is graded evidence with its sources attached. Any inference from evidence to price is yours, and the <a href="/progress-index">Tracker page</a> says so on its face. We take no fees from any market or venue.</p>
+<h2>Reuse rules (short version)</h2>
+<ul>
+<li><strong>License:</strong> CC BY 4.0 — reuse, remix, and republish freely.</li>
+<li><strong>Attribution:</strong> name the AGI Scorecard and link to <a href="/">agiscorecard.com</a>.</li>
+<li><strong>Freshness:</strong> verdicts change when public evidence changes; re-fetch rather than caching for weeks.</li>
+</ul>
+<p>Want a visual instead of data? The <a href="/widget.html">embeddable countdown widget</a> drops the live 2027 clock and verdict chips into any page with one iframe.</p>
+<h2>Cite this dataset (copy-paste, attribution included)</h2>
+<p>The CC BY 4.0 attribution requirement is easiest to satisfy by pasting one of these — each already carries the link that completes it. There is no DOI: this is a living dataset, so cite the URL plus the <code>dateModified</code> stamp inside <a href="/data.json">data.json</a> on the day you pulled it.</p>
+<p><strong>Markdown</strong> (articles, READMEs):</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">Data: [The AGI Scorecard](https://agiscorecard.com/) &mdash; graded *Situational Awareness* AGI-by-2027 verdicts with pre-registered flip conditions (data.json, CC BY 4.0).</td></tr></tbody></table>
+<p><strong>HTML</strong> (web pages, newsletters):</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">Data: &lt;a href="https://agiscorecard.com/"&gt;The AGI Scorecard&lt;/a&gt; &mdash; graded AGI-by-2027 verdicts with pre-registered flip conditions (CC BY 4.0).</td></tr></tbody></table>
+<p><strong>BibTeX</strong> (papers, preprints):</p>
+<table><tbody><tr><td style="font-family:var(--mono);font-size:12.5px;line-height:1.6;">@misc{agiscorecard,<br>&nbsp;&nbsp;title&nbsp;= {The AGI Scorecard: Situational Awareness predictions, graded},<br>&nbsp;&nbsp;author = {{The AGI Scorecard}},<br>&nbsp;&nbsp;year&nbsp;&nbsp;= {2026},<br>&nbsp;&nbsp;url&nbsp;&nbsp;&nbsp;= {https://agiscorecard.com/data.json},<br>&nbsp;&nbsp;note&nbsp;&nbsp;= {CC BY 4.0. Living dataset; record the dateModified field of the copy used.}<br>}</td></tr></tbody></table>
+  <h2>Frequently asked questions</h2>
+  <div class="faq-q">Does the AGI Scorecard have an API?</div><p>Not a keyed API — something simpler: the full dataset is a static JSON file at agiscorecard.com/data.json (CC BY 4.0), plus an Atom feed at /feed.xml and an llms.txt index. No key, no auth, no rate limits beyond the CDN's.</p><div class="faq-q">Can I use the data in my own project or newsletter?</div><p>Yes. AGI Scorecard’s own fields in data.json can be reused under CC BY 4.0. Credit AGI Scorecard and link to the dataset. Follow the source terms for third-party material.</p><div class="faq-q">How do I get notified when a verdict changes?</div><p>Point any scheduled agent at /data.json and diff the verdicts between runs (the dateModified field tells you if anything moved), subscribe to /feed.xml, or get the email briefing (sent when a verdict moves, not on a fixed schedule).</p><div class="faq-q">Is AI crawling allowed on this site?</div><p>Yes — robots.txt explicitly allows GPTBot, OAI-SearchBot, ClaudeBot, Claude-SearchBot, PerplexityBot, Google-Extended and other AI crawlers. The site is built to be cited.</p>
+  <div class="related">
+    <h2>Related</h2>
+    <a href="/agi-test" onclick="gtag('event','agi_test_click',{location:'deep_page'});" style="font-weight:600;color:var(--accent);">🎯 What's your AGI type? Take the 30-second test &rarr;</a>
+    <a href="/agi-questions">Browse all AGI questions, answered →</a><a href="/situational-awareness-predictions">Every prediction, graded →</a><a href="/two-year-scorecard.html">The full two-year scorecard →</a>
+    <a href="/two-year-scorecard.html">Full two-year scorecard with all 8 predictions →</a>
+  </div>
+  <div class="cta">
+    <p style="margin:0;font-weight:600;">EU Battery Passport 2027 (GS1 DPP), German § 14 BFSG &amp; AI Search Compliance</p>
+    <p style="margin:6px 0 0;font-size:13px;color:var(--muted);">Free GS1 GTIN-14 QR preflight checker, § 14 BFSG statement generator, WCAG 2.2 AA (~35% automated DOM check) &amp; keyless Streamable-HTTP MCP server (<code>io.github.f-tiger/siteready-ai</code>).</p>
+    <a href="https://siteready.agiscorecard.com/eu-battery" data-siteready-cta="agi_footer">Open SiteReady AI EU Battery Hub &rarr;</a>
+  </div>
+  <div class="cta" style="margin-top:1rem; background:var(--bg2); border:1px solid var(--border);">
+    <p style="margin:0;font-weight:600;">Be first to know when a verdict flips</p>
+    <p style="margin:6px 0 0;font-size:13px;color:var(--muted);">One email when one of the eight verdicts changes and the AGI-2027 Thesis Tracker moves — the single auditable score no other tracker has. Not a weekly newsletter; nothing arrives until the score actually moves.</p>
+    <a href="https://agiscorecard.beehiiv.com/subscribe?utm_source=agiscorecard&utm_medium=deep_page" target="_blank" rel="noopener" onclick="gtag('event','subscribe_click',{location:'deep_page'});">Subscribe free &rarr;</a>
+  </div>
+</article>
+<footer>AGI Scorecard · Independent tracker of <a href="https://situational-awareness.ai" style="color:var(--muted);">Situational Awareness</a> · Not affiliated with any lab · <a href="/about" style="color:var(--muted);">About</a> · <a href="/privacy" style="color:var(--muted);">Privacy</a> · <a href="/advertise" style="color:var(--muted);">Advertise</a></footer>
+</body>
+</html>

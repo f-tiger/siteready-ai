@@ -114,3 +114,5 @@ pnpm license-check
 ## Disclaimer
 
 > Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.
+
+<!-- mcp-name: io.github.f-tiger/siteready-ai -->

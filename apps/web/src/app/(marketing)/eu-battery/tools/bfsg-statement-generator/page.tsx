@@ -25,6 +25,7 @@ import {
   getMicroToolDefinition,
   validateZeroNegativeIcpInText,
 } from "@/lib/seo/seed-clusters";
+import { appendVerifiableCitationToCopiedOutput } from "@/lib/seo/verifiable-citation-snippet";
 import { getSiteOrigin, normalizeDomainSlug } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -170,15 +171,33 @@ export default async function BfsgStatementGeneratorPage({
     );
 
     const providerDescriptor = `${cleanBrand} (${cleanCountry})`;
-    generatedDeMarkdown = baseStatements.de.markdown
+    const rawDeMarkdown = baseStatements.de.markdown
       .replace(/`\[Unternehmensname \/ Diensteanbieter eintragen\]`/g, providerDescriptor)
       .replace(/`\[Unternehmensname und Anschrift eintragen\]`/g, providerDescriptor)
       .replace(new RegExp(`barrierefreiheit@${effectiveDomain.replace(/\./g, "\\\\.")}`, "g"), cleanEmail);
 
-    generatedEnMarkdown = baseStatements.en.markdown
+    const rawEnMarkdown = baseStatements.en.markdown
       .replace(/`\[Insert Legal Entity \/ Service Provider Name\]`/g, providerDescriptor)
       .replace(/`\[Insert Company Name & Postal Address\]`/g, providerDescriptor)
       .replace(new RegExp(`accessibility@${effectiveDomain.replace(/\./g, "\\\\.")}`, "g"), cleanEmail);
+
+    generatedDeMarkdown = appendVerifiableCitationToCopiedOutput(rawDeMarkdown, {
+      toolId: "bfsg-statement-generator",
+      origin,
+      subjectDomainOrBrand: effectiveDomain,
+      locale: "de",
+      verifiedDateIso: tool.updatedAt.slice(0, 10),
+      format: "markdown",
+    });
+
+    generatedEnMarkdown = appendVerifiableCitationToCopiedOutput(rawEnMarkdown, {
+      toolId: "bfsg-statement-generator",
+      origin,
+      subjectDomainOrBrand: effectiveDomain,
+      locale: "en",
+      verifiedDateIso: tool.updatedAt.slice(0, 10),
+      format: "markdown",
+    });
   }
 
   const jsonLdGraph = buildSeoJsonLdGraph({

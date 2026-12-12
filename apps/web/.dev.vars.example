@@ -44,3 +44,7 @@ CLOUDFLARE_ZONE_ID_SITEREADY=
 CLOUDFLARE_ZONE_ID_ECOBACK=
 INDEXNOW_KEY=
 
+# Round-8 Zero-UI Google Search Console Self-Verification, Sitemap Submitter & URL Inspector
+GSC_SERVICE_ACCOUNT_JSON_BASE64=
+
+

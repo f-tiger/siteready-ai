@@ -658,6 +658,36 @@ export async function runRound7SeoWafCron(options = {}) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Optional Round-8 Chain (--with-round8 / options.includeRound8Chain)
+  // ---------------------------------------------------------------------------
+  let round8Chain = null;
+  if (Boolean(options.includeRound8Chain)) {
+    const gscRes = await import(
+      pathToFileURL(path.join(__dirname, "auto-gsc-verify-and-submit.mjs")).href
+    )
+      .then((m) => m.runAutoGscVerifyAndSubmit({ dryRun, env, fetchFn, db }))
+      .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+
+    const forensicsRes = await import(
+      pathToFileURL(path.join(__dirname, "live-seo-geo-forensics.mjs")).href
+    )
+      .then((m) => m.runLiveSeoGeoForensics({ dryRun, env, fetchFn, db }))
+      .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+
+    const mcpSyncRes = await import(
+      pathToFileURL(path.join(__dirname, "publish-mcp-registry.mjs")).href
+    )
+      .then((m) => m.publishMcpRegistryRelease({ dryRun, checkSyncOnly: true, env, fetchFn, db }))
+      .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+
+    round8Chain = {
+      gsc: gscRes,
+      forensics: forensicsRes,
+      mcpRegistrySync: mcpSyncRes,
+    };
+  }
+
   const report = {
     ok: healthy,
     healthy,
@@ -668,6 +698,7 @@ export async function runRound7SeoWafCron(options = {}) {
     endpointChecks,
     indexNow: indexNowResult,
     telemetryPersistence,
+    ...(round8Chain ? { round8Chain } : {}),
     anomalies,
     alertSent,
     alertMessage,
@@ -686,10 +717,13 @@ export async function runRound7SeoWafCron(options = {}) {
 function parseCliArgs(argv) {
   let dryRun = false;
   let outPath = null;
+  let includeRound8Chain = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--with-round8") {
+      includeRound8Chain = true;
     } else if (arg === "--out" && argv[i + 1]) {
       outPath = argv[i + 1];
       i += 1;
@@ -697,12 +731,12 @@ function parseCliArgs(argv) {
       outPath = arg.slice("--out=".length);
     }
   }
-  return { dryRun, outPath };
+  return { dryRun, outPath, includeRound8Chain };
 }
 
 async function main() {
-  const { dryRun, outPath } = parseCliArgs(process.argv.slice(2));
-  const report = await runRound7SeoWafCron({ dryRun, outPath });
+  const { dryRun, outPath, includeRound8Chain } = parseCliArgs(process.argv.slice(2));
+  const report = await runRound7SeoWafCron({ dryRun, outPath, includeRound8Chain });
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   if (!report.healthy && !dryRun) {
     process.exitCode = 1;

@@ -1,0 +1,110 @@
+name: Official MCP Registry Keyless OIDC Auto-Publish
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "server.json"
+      - "mcp/**"
+      - "apps/web/src/lib/seo/mcp-html-landing.ts"
+      - "tools/seo/publish-mcp-registry.mjs"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run deterministic schema & collision dry-run without publishing"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: mcp-registry-oidc-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-mcp-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Wait for live Cloudflare Edge /api/mcp propagation
+        if: ${{ inputs.dry_run != true }}
+        env:
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+        run: |
+          for attempt in $(seq 1 16); do
+            echo "[mcp-registry-oidc-publish] Probing live ${PROD_BASE_URL}/api/mcp (attempt ${attempt}/16)..."
+            RESP="$(curl -fsS -m 10 -X POST "${PROD_BASE_URL}/api/mcp" \
+              -H "Content-Type: application/json" \
+              -H "Accept: application/json" \
+              -H "X-Probe: 1" \
+              -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || true)"
+            if echo "${RESP}" | grep -q "verify_eu_battery_gs1_dpp"; then
+              echo "[mcp-registry-oidc-publish] Live Edge exposes commercial Round-8 MCP tools."
+              break
+            fi
+            if [ "${attempt}" -lt 16 ]; then
+              sleep 15
+            fi
+          done
+
+      - name: Download official mcp-publisher CLI
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          ARCH="amd64"
+          if [ "$(uname -m)" = "aarch64" ]; then
+            ARCH="arm64"
+          fi
+          mkdir -p /tmp/mcp-publisher-bin
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_${ARCH}.tar.gz" \
+            -o /tmp/mcp-publisher-bin/mcp-publisher.tar.gz
+          tar -xzf /tmp/mcp-publisher-bin/mcp-publisher.tar.gz -C /tmp/mcp-publisher-bin
+          chmod +x /tmp/mcp-publisher-bin/mcp-publisher
+          cp /tmp/mcp-publisher-bin/mcp-publisher /tmp/mcp-publisher
+          echo "/tmp/mcp-publisher-bin" >> "${GITHUB_PATH}"
+          /tmp/mcp-publisher --version
+
+      - name: Execute Schema-Safe Keyless OIDC MCP Registry Publisher
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          mkdir -p /tmp/mcp-registry-artifacts
+          DRY_FLAG=""
+          if [ "${INPUT_DRY_RUN}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+          node tools/seo/publish-mcp-registry.mjs \
+            ${DRY_FLAG} \
+            --out /tmp/mcp-registry-artifacts/mcp-registry-publish-report.json
+
+      - name: Upload MCP Registry Publish Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-registry-publish-report
+          path: /tmp/mcp-registry-artifacts/*.json
+          retention-days: 30

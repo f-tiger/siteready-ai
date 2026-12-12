@@ -117,6 +117,7 @@ export interface DppCloudflareEnv {
   CLOUDFLARE_ZONE_ID_SITEREADY?: string;
   CLOUDFLARE_ZONE_ID_ECOBACK?: string;
   INDEXNOW_KEY?: string;
+  GSC_SERVICE_ACCOUNT_JSON_BASE64?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }

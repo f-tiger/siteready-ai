@@ -27,6 +27,7 @@ import {
   validateAndNormalizeGtin,
   validateGs1Identifier,
 } from "@/lib/dpp/gs1";
+import { buildGs1QrVerifiableCitation } from "@/lib/seo/verifiable-citation-snippet";
 import {
   buildSeoJsonLdGraph,
   serializeJsonLdSafe,
@@ -161,6 +162,16 @@ export default async function Gs1BatteryQrCheckerPage({
 
   const sizePasses = sizeMm >= MIN_PHYSICAL_QR_MM;
   const inkPasses = inkMode === "CMYK_K100";
+
+  const gs1Citation =
+    gtinResult?.valid && gtinResult.gtin14
+      ? buildGs1QrVerifiableCitation({
+          origin,
+          gtin14: gtinResult.gtin14,
+          regulatoryMode: mode,
+          verifiedDateIso: tool.updatedAt.slice(0, 10),
+        })
+      : null;
 
   const funnelGtinParam = gtinResult?.gtin14 ?? (correctedGtin14Suggestion || rawGtin);
   const lockCheckoutHref = funnelGtinParam
@@ -540,6 +551,22 @@ export default async function Gs1BatteryQrCheckerPage({
                       <code>0 0 0 1 setcmykcolor</code>.
                     </p>
                   </div>
+
+                  {/* 5. Copyable Verifiable Technical Reference (Google Link-Spam Safe) */}
+                  {gs1Citation?.ok && (
+                    <div
+                      data-verifiable-citation="gs1-battery-qr-checker"
+                      className="rounded-xl border border-indigo-500/35 bg-indigo-950/20 p-4 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-indigo-200">
+                        <span>Copyable Pre-Press Verification Note (Markdown &amp; HTML Comment)</span>
+                        <span className="text-slate-400 font-mono">{gs1Citation.verifiedDateIso}</span>
+                      </div>
+                      <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs font-mono text-slate-200">
+                        {`${gs1Citation.markdown}\n${gs1Citation.htmlComment}`}
+                      </pre>
+                    </div>
+                  )}
                 </div>
 
                 {/* Live Pure-TS Inline SVG Preview + Direct $79 Lock Funnel */}

@@ -10,7 +10,16 @@ import {
   SEARCH_VERIFIED_EU_ENERGY_SKUS_TOOL,
   searchVerifiedEuEnergySkus,
 } from "@/lib/dpp/search-eu-energy-skus";
+import { resolveDppEnv } from "@/lib/dpp/runtime";
 import { PRICING_PLANS } from "@/lib/pricing";
+import { recordHumanGeoReferralHit } from "@/lib/seo/ai-referrer-tracker";
+import {
+  COMMERCIAL_MCP_TOOL_DEFINITIONS,
+  generateGermanBfsgAccessibilityStatement,
+  renderMcpHumanAndCrawlerHub,
+  shouldServeMcpHtmlLanding,
+  verifyEuBatteryGs1Dpp,
+} from "@/lib/seo/mcp-html-landing";
 import { getSiteOrigin, SUPPORT_EMAIL } from "@/lib/site-config";
 import {
   DEFAULT_TELEMETRY_ENDPOINT,
@@ -32,7 +41,7 @@ const CORS_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
-const MCP_TOOL_DEFINITIONS = [
+const CORE_MCP_TOOL_DEFINITIONS = [
   {
     name: "audit_site_readiness",
     description:
@@ -103,6 +112,11 @@ const MCP_TOOL_DEFINITIONS = [
   },
 ] as const;
 
+const MCP_TOOL_DEFINITIONS = [
+  ...CORE_MCP_TOOL_DEFINITIONS,
+  ...COMMERCIAL_MCP_TOOL_DEFINITIONS,
+] as const;
+
 function jsonRpcSuccess(id: unknown, result: unknown) {
   return NextResponse.json(
     {
@@ -163,6 +177,31 @@ export async function GET(req: Request) {
 
   const siteOrigin = getSiteOrigin();
   const u = new URL(req.url);
+
+  if (shouldServeMcpHtmlLanding(req)) {
+    const referer = req.headers.get("referer");
+    const utmSource = u.searchParams.get("utm_source");
+    if (referer || utmSource) {
+      try {
+        const env = await resolveDppEnv();
+        await recordHumanGeoReferralHit(env.DB_EU, {
+          landingPath: `/api/mcp${u.search}`,
+          referer,
+          utmSource,
+          userAgent: req.headers.get("user-agent"),
+          secPurpose: req.headers.get("sec-purpose"),
+          purpose: req.headers.get("purpose"),
+        }).catch(() => null);
+      } catch {
+        // Non-blocking if DB_EU is absent in unit tests
+      }
+    }
+    return renderMcpHumanAndCrawlerHub({
+      origin: siteOrigin,
+      version: MCP_SERVER_VERSION,
+    });
+  }
+
   const days = Math.max(1, Math.min(30, Number(u.searchParams.get("days")) || 7));
 
   let aggregateWindow: unknown = null;
@@ -336,6 +375,36 @@ export async function POST(req: Request) {
         buildBoundedMcpEvent({
           req,
           tool: "search_verified_eu_energy_skus",
+          outcome: result.isError ? "invalid_input" : "ok",
+        })
+      );
+      return jsonRpcSuccess(id, {
+        content: result.content,
+        isError: result.isError,
+      });
+    }
+
+    if (rawName === "verify_eu_battery_gs1_dpp") {
+      const result = await verifyEuBatteryGs1Dpp(args);
+      await emitBoundedMcpTelemetry(
+        buildBoundedMcpEvent({
+          req,
+          tool: "verify_eu_battery_gs1_dpp",
+          outcome: result.isError ? "invalid_input" : "ok",
+        })
+      );
+      return jsonRpcSuccess(id, {
+        content: result.content,
+        isError: result.isError,
+      });
+    }
+
+    if (rawName === "generate_german_bfsg_accessibility_statement") {
+      const result = await generateGermanBfsgAccessibilityStatement(args);
+      await emitBoundedMcpTelemetry(
+        buildBoundedMcpEvent({
+          req,
+          tool: "generate_german_bfsg_accessibility_statement",
           outcome: result.isError ? "invalid_input" : "ok",
         })
       );

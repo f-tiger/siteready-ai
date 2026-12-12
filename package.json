@@ -1,6 +1,7 @@
 {
   "name": "siteready-ai",
   "version": "0.1.0",
+  "mcpName": "io.github.f-tiger/siteready-ai",
   "private": true,
   "packageManager": "pnpm@10.0.0",
   "scripts": {

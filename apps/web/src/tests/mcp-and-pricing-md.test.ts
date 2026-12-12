@@ -211,6 +211,8 @@ describe("SiteReady AI /pricing.md & remote /api/mcp with bounded observability"
       "audit_site_readiness",
       "preview_llms_txt",
       "get_fix_pack_options",
+      "verify_eu_battery_gs1_dpp",
+      "generate_german_bfsg_accessibility_statement",
     ]);
 
     const optRes = await postMcp(

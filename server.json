@@ -1,9 +1,10 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.f-tiger/siteready-ai",
-  "description": "Stateless Nov 2026 llms.txt v2.1 preview & WCAG 2.2 AA DOM checks (~35% automated coverage).",
-  "version": "1.0.0",
-  "websiteUrl": "https://siteready.agiscorecard.com/mcp",
+  "title": "SiteReady AI — EU Battery Passport 2027 (GS1 DPP), German BFSG/WCAG 2.2 AA & llms.txt v2.1",
+  "description": "EU Battery Passport 2027 (GS1 DPP), German BFSG/WCAG 2.2 AA & llms.txt v2.1 compliance engine",
+  "version": "1.1.0",
+  "websiteUrl": "https://siteready.agiscorecard.com/eu-battery",
   "repository": {
     "url": "https://github.com/f-tiger/siteready-ai",
     "source": "github"

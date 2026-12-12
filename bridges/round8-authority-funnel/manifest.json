@@ -1,0 +1,120 @@
+{
+  "schema_version": "round8-authority-funnel.v1",
+  "generated_at": "2026-12-12T02:07:00Z",
+  "canonical_siteready_origin": "https://siteready.agiscorecard.com",
+  "required_agiscorecard_dofollow_targets": [
+    "https://siteready.agiscorecard.com/eu-battery",
+    "https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker",
+    "https://siteready.agiscorecard.com/eu-battery/tools/bfsg-statement-generator",
+    "https://siteready.agiscorecard.com/llms-full.txt",
+    "https://siteready.agiscorecard.com/api/mcp"
+  ],
+  "required_getecoback_bridge_targets": [
+    "/eu-batteriepass-geprueft",
+    "/eu-batteriepass-geprueft.html",
+    "https://siteready.agiscorecard.com/eu-battery",
+    "https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker"
+  ],
+  "forbidden_negative_icp_tokens": [
+    "ecoflow",
+    "anker",
+    "ankersolix",
+    "sigenergy",
+    "思格",
+    "jackery",
+    "bluetti",
+    "bluettipower",
+    "zendure",
+    "byd",
+    "huawei",
+    "sungrow",
+    "sunsharetek",
+    "tesla"
+  ],
+  "surfaces": [
+    {
+      "id": "agiscorecard_ai-tools_html",
+      "upstream_path": "sites/agiscorecard/ai-tools.html",
+      "mirror_path": "agiscorecard/ai-tools.html",
+      "mirror_mode": "full",
+      "sha256": "081a327742f6d741e04ea5c19efe90049609a9cd51b2f2b57bd6a38074bf01f3",
+      "ga4_id": "G-FZXLMBB5QB"
+    },
+    {
+      "id": "agiscorecard_ai-tools_md",
+      "upstream_path": "sites/agiscorecard/ai-tools.md",
+      "mirror_path": "agiscorecard/ai-tools.md",
+      "mirror_mode": "full",
+      "sha256": "de0ec54681da2b26f9acd62bd0498097a75c21962e495ceb94689343e9b0e7a6",
+      "ga4_id": null
+    },
+    {
+      "id": "agiscorecard_zh-ai-tools_html",
+      "upstream_path": "sites/agiscorecard/zh/ai-tools.html",
+      "mirror_path": "agiscorecard/zh-ai-tools.html",
+      "mirror_mode": "full",
+      "sha256": "eb2db8305859616ae1de83661496f4034a651deb26b7d60b404be518a9f15622",
+      "ga4_id": "G-FZXLMBB5QB"
+    },
+    {
+      "id": "agiscorecard_zh-ai-tools_md",
+      "upstream_path": "sites/agiscorecard/zh/ai-tools.md",
+      "mirror_path": "agiscorecard/zh-ai-tools.md",
+      "mirror_mode": "full",
+      "sha256": "21446a56076596a57b4785fdc3c975515c7c78785a6afecc3664b6662a7b39cb",
+      "ga4_id": null
+    },
+    {
+      "id": "agiscorecard_for-agents_html",
+      "upstream_path": "sites/agiscorecard/for-agents.html",
+      "mirror_path": "agiscorecard/for-agents.html",
+      "mirror_mode": "full",
+      "sha256": "3f576d904560586fa8a8579630d1cd47cd37c8c3e7d87133091de5540f9c7e8c",
+      "ga4_id": "G-FZXLMBB5QB"
+    },
+    {
+      "id": "agiscorecard_for-agents_md",
+      "upstream_path": "sites/agiscorecard/for-agents.md",
+      "mirror_path": "agiscorecard/for-agents.md",
+      "mirror_mode": "full",
+      "sha256": "7eae2cc88885707157e6ecde674456622285fafb59ac1368fe1d0f9a5c6dceba",
+      "ga4_id": null
+    },
+    {
+      "id": "getecoback_eu-batteriepass-geprueft_html",
+      "upstream_path": "sites/getecoback/site/eu-batteriepass-geprueft.html",
+      "mirror_path": "getecoback/eu-batteriepass-geprueft.html",
+      "mirror_mode": "full",
+      "sha256": "a947b5e1c8ae7dcd2ef38e109adbd4c5684e85cfe3675e2f0c407b3a8be5cd05",
+      "ga4_id": "G-E2V0Q9SJ9V"
+    },
+    {
+      "id": "getecoback_index_excerpt_html",
+      "upstream_path": "sites/getecoback/site/index.html",
+      "mirror_path": "getecoback/index.excerpt.html",
+      "mirror_mode": "excerpt",
+      "verbatim_substrings": [
+        "<link rel=\"canonical\" href=\"https://getecoback.com/\">",
+        "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-E2V0Q9SJ9V');</script>",
+        "<!--EB_EU_BATTERIEPASS_BRIDGE--><section id=\"eb-eu-batteriepass-bridge\" aria-labelledby=\"eb-eubat-bridge-heading\" style=\"max-width:1000px;margin:20px auto;padding:20px;background:#eff7fb;border:1px solid #cfe0ea;border-left:5px solid #065f46;border-radius:12px;box-sizing:border-box;\"><div style=\"font-size:12px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#065f46;margin-bottom:4px;\">🔋 Stromspeicher &amp; EU-Batteriepass ab 18.02.2027 (VO (EU) 2023/1542)</div><h2 id=\"eb-eubat-bridge-heading\" style=\"font-size:20px;text-align:left;margin:0 0 8px;color:#1a2733;\">Balkonkraftwerk-Speicher &amp; E-Bike-Akkus: EUR/kWh objektiv rechnen &amp; Batteriepass prüfen</h2><p style=\"margin:0 0 14px;color:#34434f;font-size:14.5px;line-height:1.55;\">Wer Haushaltsstrom (Referenzwert 0,34 €/kWh) mit einem Speicher zwischenpuffert, sollte zuerst den reinen <strong>EUR/kWh-Kapitalwert</strong> und die Amortisationszeit vergleichen — unabhängig von Siegeln. Ab Februar 2027 schreibt die EU-Batterieverordnung zudem maschinenlesbare GS1-QR-Codes und digitale Batteriepässe (&gt; 2 kWh &amp; LMT-Akkus) vor.</p><div style=\"display:flex;flex-wrap:wrap;gap:10px;\"><a href=\"/eu-batteriepass-geprueft.html\" style=\"flex:1 1 240px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>🇩🇪 EUR/kWh &amp; EU-Batteriepass Vergleich →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">100 % sortierneutraler KMU-Speicher-Hub auf EcoBack</span></a><a href=\"https://siteready.agiscorecard.com/eu-battery\" style=\"flex:1 1 240px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>⚡ EU-Batteriepass 2027 Compiler →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">GS1 Digital Link &amp; CMYK K100 QR-Technik (SiteReady AI)</span></a><a href=\"https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker\" style=\"flex:1 1 240px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>🔍 Kostenloser GS1 Batterie-QR-Prüfer →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">GTIN-14 Prüfziffer &amp; 12-mm-Mindestgröße testen</span></a></div><p style=\"margin:12px 0 0;font-size:12.5px;color:#5b6b78;\">Direkteinstieg: <a href=\"/eu-batteriepass-geprueft\" style=\"color:#0f6ba8;font-weight:700;\">getecoback.com/eu-batteriepass-geprueft</a> · <a href=\"https://siteready.agiscorecard.com/eu-battery/tools/bfsg-statement-generator\" style=\"color:#0f6ba8;font-weight:700;\">§ 14 BFSG Barrierefreiheitserklärung</a> · Technische Spezifikation (<a href=\"https://siteready.agiscorecard.com/llms-full.txt\" style=\"color:#0f6ba8;\">llms-full.txt</a>).</p></section><!--/EB_EU_BATTERIEPASS_BRIDGE-->",
+        "<link rel=\"stylesheet\" href=\"/analytics-assets/consent.css?v=baa85eb672f2\"><script type=\"module\" src=\"/analytics-assets/consent.mjs?v=baa85eb672f2\" data-ga4-id=\"G-E2V0Q9SJ9V\" data-ga4-host=\"getecoback.com\" data-ga4-page=\"https://getecoback.com/\" data-ga4-title=\"Luftentfeuchter gegen Schimmel &amp; clever heizen | EcoBack\"></script>"
+      ],
+      "sha256": "53e68808ec5b536c87311295f585964c068c12cb8aa6db528e13ab575591d3d2",
+      "ga4_id": "G-E2V0Q9SJ9V"
+    },
+    {
+      "id": "getecoback_en-index_excerpt_html",
+      "upstream_path": "sites/getecoback/site/en/index.html",
+      "mirror_path": "getecoback/en-index.excerpt.html",
+      "mirror_mode": "excerpt",
+      "verbatim_substrings": [
+        "<link rel=\"canonical\" href=\"https://getecoback.com/en/\">",
+        "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-E2V0Q9SJ9V');</script>",
+        "<!--EB_EU_BATTERIEPASS_BRIDGE--><section id=\"eb-eu-batteriepass-bridge\" aria-labelledby=\"eb-eubat-bridge-en-heading\" style=\"max-width:960px;margin:18px auto 24px;padding:20px;background:#eff7fb;border:1px solid #cfe0ea;border-left:5px solid #065f46;border-radius:12px;box-sizing:border-box;\"><div style=\"font-size:12px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;color:#065f46;margin-bottom:4px;\">🔋 Home &amp; Balcony Storage · EU Battery Regulation (EU) 2023/1542</div><h2 id=\"eb-eubat-bridge-en-heading\" style=\"font-size:20px;text-align:left;margin:0 0 8px;color:#1a2733;\">Compare EUR/kWh storage payback &amp; February 18, 2027 EU Battery Passport readiness</h2><p style=\"margin:0 0 14px;color:#34434f;font-size:14.5px;line-height:1.55;\">Evaluating balcony solar storage (&gt; 2 kWh) or LMT E-bike batteries for European households? Compare objective <strong>EUR/kWh capital efficiency</strong> at German reference tariffs (0.34 €/kWh, 100% sort-neutral) and preflight mandatory GS1 Digital Link QR codes before February 18, 2027.</p><div style=\"display:flex;flex-wrap:wrap;gap:10px;\"><a href=\"/eu-batteriepass-geprueft.html\" style=\"flex:1 1 230px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>🇩🇪 EUR/kWh &amp; EU Battery Hub (DE) →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">Sort-neutral SMB storage comparison on EcoBack</span></a><a href=\"https://siteready.agiscorecard.com/eu-battery\" style=\"flex:1 1 230px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>⚡ EU Battery Passport 2027 Compiler →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">GS1 Digital Link &amp; CMYK K100 QR vectors (SiteReady AI)</span></a><a href=\"https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker\" style=\"flex:1 1 230px;padding:12px 14px;background:#fff;border:1px solid #cfe0ea;border-radius:10px;text-decoration:none;color:#1a2733;\"><strong>🔍 Free GS1 Battery QR Checker →</strong><br><span style=\"font-size:13px;color:#5b6b78;\">Validate GTIN-14 Modulo-10 &amp; 12mm print sizing</span></a></div><p style=\"margin:12px 0 0;font-size:12.5px;color:#5b6b78;\">Direct hub: <a href=\"/eu-batteriepass-geprueft\" style=\"color:#0f6ba8;font-weight:700;\">getecoback.com/eu-batteriepass-geprueft</a> · <a href=\"https://siteready.agiscorecard.com/eu-battery/tools/bfsg-statement-generator\" style=\"color:#0f6ba8;font-weight:700;\">German § 14 BFSG Statement Generator</a> · Full technical spec (<a href=\"https://siteready.agiscorecard.com/llms-full.txt\" style=\"color:#0f6ba8;\">llms-full.txt</a>).</p></section><!--/EB_EU_BATTERIEPASS_BRIDGE-->",
+        "<link rel=\"stylesheet\" href=\"/analytics-assets/consent.css?v=baa85eb672f2\"><script type=\"module\" src=\"/analytics-assets/consent.mjs?v=baa85eb672f2\" data-ga4-id=\"G-E2V0Q9SJ9V\" data-ga4-host=\"getecoback.com\" data-ga4-page=\"https://getecoback.com/en/\" data-ga4-title=\"Best Portable AC &amp; Cooling for Europe’s 2026 Heatwave | EcoBack\"></script>"
+      ],
+      "sha256": "b291d3ac5e2a34de2399e57767f0ce832e26760a075c4c7bba1c4b1950be5820",
+      "ga4_id": "G-E2V0Q9SJ9V"
+    }
+  ]
+}

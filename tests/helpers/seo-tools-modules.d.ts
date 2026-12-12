@@ -38,3 +38,32 @@ declare module "*/tools/seo/run-round7-seo-waf-cron.mjs" {
     options?: Record<string, any>
   ): Promise<Record<string, any>>;
 }
+
+declare module "*/tools/seo/publish-mcp-registry.mjs" {
+  export const OFFICIAL_MCP_SERVER_NAME: string;
+  export const OFFICIAL_MCP_REGISTRY_V01_URL: string;
+  export const OFFICIAL_MCP_REGISTRY_V0_URL: string;
+
+  export function validateOfficialServerJsonManifest(manifest: Record<string, any>): Record<string, any>;
+  export function computeMcpToolsSchemaHash(tools: ReadonlyArray<Record<string, any>>): string;
+  export function bumpPatchSemver(version: string): string;
+  export function resolveImmutableRegistryVersionDecision(input: Record<string, any>): Record<string, any>;
+  export function checkLiveProductionMcpEndpoint(options?: Record<string, any>): Promise<Record<string, any>>;
+  export function publishMcpRegistryRelease(options?: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/seo/auto-gsc-verify-and-submit.mjs" {
+  export const GSC_SCOPES: readonly string[];
+  export const PRIORITY_INSPECTION_PATHS: readonly string[];
+
+  export function resolveGscCredentials(options?: Record<string, any>): Promise<Record<string, any>>;
+  export function mintServiceAccountJwtAccessToken(options: Record<string, any>): Promise<Record<string, any>>;
+  export function upsertAdditiveCloudflareDnsTxt(options: Record<string, any>): Promise<Record<string, any>>;
+  export function validateSitemapXmlPurity(xmlText: string, sitemapUrl?: string): Record<string, any>;
+  export function runAutoGscVerifyAndSubmit(options?: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/seo/live-seo-geo-forensics.mjs" {
+  export function detectCloudflareManagedRobotsHijack(robotsBody: string): Record<string, any>;
+  export function runLiveSeoGeoForensics(options?: Record<string, any>): Promise<Record<string, any>>;
+}

@@ -1,6 +1,7 @@
 {
   "name": "@siteready/mcp-server",
   "version": "1.0.0",
+  "mcpName": "io.github.f-tiger/siteready-ai",
   "private": true,
   "type": "module",
   "bin": {

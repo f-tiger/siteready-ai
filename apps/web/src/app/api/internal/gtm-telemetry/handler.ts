@@ -1421,6 +1421,38 @@ async function maybeBuildCooWindow7dExtras(
     }
   }
 
+  const [gscLogRow, mcpConvRow, mcpReleaseRow] = await Promise.all([
+    env.DB_EU.prepare(
+      `SELECT COALESCE(MAX(indexed_urls_pass_count), 0) AS pass_cnt
+       FROM gsc_automation_logs
+       WHERE created_at >= ?`
+    )
+      .bind(cutoff7dIso)
+      .first<{ pass_cnt: number }>()
+      .catch(() => null),
+    env.DB_EU.prepare(
+      `SELECT COUNT(*) AS conv_cnt
+       FROM seo_geo_referrals
+       WHERE (landing_path LIKE '/api/mcp%' OR landing_path LIKE '/mcp%')
+         AND (converted_to_intent = 1 OR converted_to_paid = 1)
+         AND created_at >= ?`
+    )
+      .bind(cutoff7dIso)
+      .first<{ conv_cnt: number }>()
+      .catch(() => null),
+    env.DB_EU.prepare(
+      `SELECT version, registry_status, published_at
+       FROM mcp_registry_releases
+       ORDER BY published_at DESC
+       LIMIT 1`
+    )
+      .first<{ version: string; registry_status: string; published_at: string }>()
+      .catch(() => null),
+  ]);
+
+  const gscIndexedUrlsPassCount = Number(gscLogRow?.pass_cnt ?? 0);
+  const mcpReferralConversions7d = Number(mcpConvRow?.conv_cnt ?? 0);
+
   return {
     window: "7d",
     window_7d_since: cutoff7dIso,
@@ -1448,6 +1480,9 @@ async function maybeBuildCooWindow7dExtras(
     net_revenue_7d_usd: netRevenue7dUsd,
     net_revenue_24h_usd: netRevenue24hUsd,
     unpaid_warm_leads_count: unpaidWarmLeadsCount,
+    gsc_indexed_urls_pass_count: gscIndexedUrlsPassCount,
+    mcp_referral_conversions_7d: mcpReferralConversions7d,
+    mcp_registry_latest_release: mcpReleaseRow ?? null,
     ...(postCommitMicroConvRate !== undefined
       ? { post_commit_micro_conv_rate: postCommitMicroConvRate }
       : {}),
@@ -2212,6 +2247,157 @@ async function handleGtmTelemetryActionPost(
       },
       200
     );
+  }
+
+  if (action === "log_mcp_registry_release") {
+    const rel =
+      obj.release && typeof obj.release === "object"
+        ? (obj.release as Record<string, unknown>)
+        : obj;
+    const version = String(rel.version ?? "").trim().slice(0, 64);
+    const serverName =
+      String(rel.server_name ?? rel.serverName ?? "io.github.f-tiger/siteready-ai")
+        .trim()
+        .slice(0, 128);
+    const toolsHash = String(rel.tools_hash ?? rel.toolsHash ?? "0".repeat(64))
+      .trim()
+      .slice(0, 128);
+    const registryStatus = String(
+      rel.registry_status ?? rel.registryStatus ?? "PUBLISHED"
+    )
+      .trim()
+      .slice(0, 64);
+    const publishedAt =
+      typeof rel.published_at === "string" && rel.published_at.trim()
+        ? rel.published_at.trim()
+        : new Date().toISOString();
+
+    if (!version) {
+      return jsonNoCookie(
+        { error: "version is required for log_mcp_registry_release", code: "MISSING_VERSION" },
+        400
+      );
+    }
+
+    await env.DB_EU.prepare(
+      `INSERT OR REPLACE INTO mcp_registry_releases (
+         version,
+         server_name,
+         tools_hash,
+         registry_status,
+         published_at
+       ) VALUES (?, ?, ?, ?, ?)`
+    )
+      .bind(version, serverName, toolsHash, registryStatus, publishedAt)
+      .run();
+
+    return jsonNoCookie({ ok: true, action: "log_mcp_registry_release", version }, 200);
+  }
+
+  if (action === "log_gsc_automation") {
+    const rawLogs = Array.isArray(obj.logs) ? (obj.logs as unknown[]) : [];
+    const fallbackIso = new Date().toISOString();
+    let inserted = 0;
+
+    for (const item of rawLogs.slice(0, 30)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const logId =
+        typeof row.log_id === "string" && row.log_id.trim()
+          ? row.log_id.trim().slice(0, 128)
+          : `gsc_${crypto.randomUUID()}`;
+      const propertyId = String(row.property_id ?? "unknown_property").trim().slice(0, 256);
+      const sitemapUrl = String(row.sitemap_url ?? "").trim().slice(0, 512);
+      const ownershipVerified = Number(row.ownership_verified ?? 0) ? 1 : 0;
+      const submitStatus = String(row.submit_status ?? "OK").trim().slice(0, 128);
+      const indexedPassCount = Math.max(
+        0,
+        Math.round(Number(row.indexed_urls_pass_count ?? 0) || 0)
+      );
+      const inspectionSummaryJson =
+        typeof row.inspection_summary_json === "string"
+          ? row.inspection_summary_json
+          : JSON.stringify(row.inspection_summary_json ?? {});
+      const createdAt =
+        typeof row.created_at === "string" && row.created_at.trim()
+          ? row.created_at.trim()
+          : fallbackIso;
+
+      await env.DB_EU.prepare(
+        `INSERT OR REPLACE INTO gsc_automation_logs (
+           log_id,
+           property_id,
+           sitemap_url,
+           ownership_verified,
+           submit_status,
+           indexed_urls_pass_count,
+           inspection_summary_json,
+           created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          logId,
+          propertyId,
+          sitemapUrl,
+          ownershipVerified,
+          submitStatus,
+          indexedPassCount,
+          inspectionSummaryJson,
+          createdAt
+        )
+        .run();
+      inserted += 1;
+    }
+
+    return jsonNoCookie({ ok: true, action: "log_gsc_automation", inserted }, 200);
+  }
+
+  if (action === "log_seo_forensics") {
+    const runObj =
+      obj.run && typeof obj.run === "object" ? (obj.run as Record<string, unknown>) : obj;
+    const runId =
+      typeof runObj.run_id === "string" && runObj.run_id.trim()
+        ? runObj.run_id.trim().slice(0, 128)
+        : `forensic_${crypto.randomUUID()}`;
+    const robotsEdgeClean = Number(runObj.robots_edge_clean ?? 0) ? 1 : 0;
+    const mcpHtmlBridgeOk = Number(runObj.mcp_html_bridge_ok ?? 0) ? 1 : 0;
+    const sitemapUrlsCount = Math.max(
+      0,
+      Math.round(Number(runObj.sitemap_urls_count ?? 0) || 0)
+    );
+    const cfManagedRobotsHijack = Number(runObj.cf_managed_robots_hijack ?? 0) ? 1 : 0;
+    const findingsJson =
+      typeof runObj.findings_json === "string"
+        ? runObj.findings_json
+        : JSON.stringify(runObj.findings_json ?? {});
+    const createdAt =
+      typeof runObj.created_at === "string" && runObj.created_at.trim()
+        ? runObj.created_at.trim()
+        : new Date().toISOString();
+
+    await env.DB_EU.prepare(
+      `INSERT OR REPLACE INTO seo_forensic_runs (
+         run_id,
+         robots_edge_clean,
+         mcp_html_bridge_ok,
+         sitemap_urls_count,
+         cf_managed_robots_hijack,
+         findings_json,
+         created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        runId,
+        robotsEdgeClean,
+        mcpHtmlBridgeOk,
+        sitemapUrlsCount,
+        cfManagedRobotsHijack,
+        findingsJson,
+        createdAt
+      )
+      .run();
+
+    return jsonNoCookie({ ok: true, action: "log_seo_forensics", run_id: runId }, 200);
   }
 
   return jsonNoCookie(

@@ -13,7 +13,7 @@
  */
 
 export const MCP_SERVER_NAME = "io.github.f-tiger/siteready-ai";
-export const MCP_SERVER_VERSION = "1.0.0";
+export const MCP_SERVER_VERSION = "1.1.0";
 export const MCP_MEASUREMENT_STARTED_ON = "2026-12-08";
 export const DEFAULT_TELEMETRY_ENDPOINT = "https://baipiaoji.com/api/sr-mcp-telemetry";
 
@@ -24,6 +24,8 @@ export const MCP_TOOLS_ENUM = [
   "preview_llms_txt",
   "get_fix_pack_options",
   "search_verified_eu_energy_skus",
+  "verify_eu_battery_gs1_dpp",
+  "generate_german_bfsg_accessibility_statement",
   "unsupported_method",
 ] as const;
 

@@ -17,7 +17,7 @@ export default function robots(): MetadataRoute.Robots {
       },
       {
         userAgent: "*",
-        allow: "/",
+        allow: ["/api/mcp$", "/"],
         disallow: [...DISALLOWED_CRAWL_PATHS],
       },
     ],
