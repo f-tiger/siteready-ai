@@ -179,18 +179,106 @@ function resolveStickyHookParam(
   return null;
 }
 
+interface StorefrontLitigationAuditEdgeRow {
+  domain: string;
+  bfsg_sec14_annex3_missing_fields_json: string;
+  untagged_pdf_urls_json: string;
+  reflow_320px_overflow: number;
+  cookie_modal_focus_trap: number;
+  vde_4105_plug_play_risk_claims_json: string;
+  evidence_sha256: string;
+  audited_at: string;
+}
+
+interface ParsedLitigationEvidenceSummary {
+  missingBfsgClauses: string[];
+  untaggedPdfUrls: string[];
+  reflow320pxOverflow: boolean;
+  cookieModalFocusTrap: boolean;
+  vde4105RiskClaims: Array<{ summary?: string; matched_power?: string; matched_claim?: string }>;
+  evidenceSha256: string;
+  auditedAt: string;
+}
+
+function parseLitigationEvidenceSummary(
+  litigationRow: StorefrontLitigationAuditEdgeRow | null,
+  syncedSnapshotJson: string | null | undefined
+): ParsedLitigationEvidenceSummary | null {
+  const safeParseArray = <T,>(raw: unknown): T[] => {
+    if (Array.isArray(raw)) return raw as T[];
+    if (typeof raw === "string" && raw.trim()) {
+      try {
+        const p = JSON.parse(raw);
+        return Array.isArray(p) ? (p as T[]) : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  if (litigationRow && litigationRow.evidence_sha256) {
+    return {
+      missingBfsgClauses: safeParseArray<string>(
+        litigationRow.bfsg_sec14_annex3_missing_fields_json
+      ),
+      untaggedPdfUrls: safeParseArray<string>(litigationRow.untagged_pdf_urls_json),
+      reflow320pxOverflow: Boolean(litigationRow.reflow_320px_overflow),
+      cookieModalFocusTrap: Boolean(litigationRow.cookie_modal_focus_trap),
+      vde4105RiskClaims: safeParseArray(litigationRow.vde_4105_plug_play_risk_claims_json),
+      evidenceSha256: litigationRow.evidence_sha256,
+      auditedAt: litigationRow.audited_at,
+    };
+  }
+
+  if (typeof syncedSnapshotJson === "string" && syncedSnapshotJson.trim().length > 2) {
+    try {
+      const snap = JSON.parse(syncedSnapshotJson) as Record<string, unknown>;
+      const embedded = (snap.german_litigation_audit ?? snap.storefront_litigation_audit) as
+        | Record<string, unknown>
+        | undefined;
+      if (embedded && typeof embedded === "object" && typeof embedded.evidence_sha256 === "string") {
+        return {
+          missingBfsgClauses: safeParseArray<string>(
+            embedded.bfsg_sec14_annex3_missing_fields ??
+              embedded.bfsg_sec14_annex3_missing_fields_json
+          ),
+          untaggedPdfUrls: safeParseArray<string>(
+            embedded.untagged_pdf_urls ?? embedded.untagged_pdf_urls_json
+          ),
+          reflow320pxOverflow: Boolean(embedded.reflow_320px_overflow),
+          cookieModalFocusTrap: Boolean(embedded.cookie_modal_focus_trap),
+          vde4105RiskClaims: safeParseArray(
+            embedded.vde_4105_plug_play_risk_claims ??
+              embedded.vde_4105_plug_play_risk_claims_json
+          ),
+          evidenceSha256: embedded.evidence_sha256,
+          auditedAt:
+            typeof embedded.audited_at === "string" ? embedded.audited_at : new Date().toISOString(),
+        };
+      }
+    } catch {
+      // ignore malformed snapshot
+    }
+  }
+
+  return null;
+}
+
 async function loadScorecardEdgeContext(domain: string): Promise<{
   syncedGtmRow: SyncedGtmLeadAuditRow | null;
+  litigationRow: StorefrontLitigationAuditEdgeRow | null;
   ctaMicrocopyId: Cta79MicrocopyId;
   optedOut: boolean;
 }> {
   let syncedGtmRow: SyncedGtmLeadAuditRow | null = null;
+  let litigationRow: StorefrontLitigationAuditEdgeRow | null = null;
   let ctaMicrocopyId: Cta79MicrocopyId = DEFAULT_GTM_OPS_CONFIG.cta_79_microcopy_id;
   let optedOut = false;
 
   try {
     const env = await resolveDppEnv();
-    const [leadRow, optoutRow, cachedConfigJson] = await Promise.all([
+    const [leadRow, optoutRow, litRow, cachedConfigJson] = await Promise.all([
       env.DB_EU.prepare(
         "SELECT domain, brand_name, flagship_sku, sub_vertical, wcag_critical_count, audit_snapshot_json FROM gtm_leads WHERE domain = ?"
       )
@@ -203,10 +291,17 @@ async function loadScorecardEdgeContext(domain: string): Promise<{
         .bind(domain)
         .first<{ domain: string }>()
         .catch(() => null),
+      env.DB_EU.prepare(
+        "SELECT * FROM storefront_litigation_audits WHERE domain = ? LIMIT 1"
+      )
+        .bind(domain)
+        .first<StorefrontLitigationAuditEdgeRow>()
+        .catch(() => null),
       env.KV_LICENSES.get(GTM_OPS_CONFIG_KV_KEY).catch(() => null),
     ]);
 
     syncedGtmRow = leadRow ?? null;
+    litigationRow = litRow ?? null;
     optedOut = Boolean(optoutRow?.domain);
 
     if (cachedConfigJson) {
@@ -217,7 +312,7 @@ async function loadScorecardEdgeContext(domain: string): Promise<{
           (CTA_79_MICROCOPY_IDS as readonly string[]).includes(parsed.cta_79_microcopy_id)
         ) {
           ctaMicrocopyId = parsed.cta_79_microcopy_id as Cta79MicrocopyId;
-          return { syncedGtmRow, ctaMicrocopyId, optedOut };
+          return { syncedGtmRow, litigationRow, ctaMicrocopyId, optedOut };
         }
       } catch {
         // fall back to D1 snapshot
@@ -232,7 +327,7 @@ async function loadScorecardEdgeContext(domain: string): Promise<{
     // Graceful fallback when bindings are unavailable
   }
 
-  return { syncedGtmRow, ctaMicrocopyId, optedOut };
+  return { syncedGtmRow, litigationRow, ctaMicrocopyId, optedOut };
 }
 
 export default async function EuSmbAuditScorecardPage({
@@ -290,7 +385,11 @@ export default async function EuSmbAuditScorecardPage({
     loadScorecardEdgeContext(domain),
     searchParams ? searchParams.catch(() => undefined) : Promise.resolve(undefined),
   ]);
-  const { syncedGtmRow, ctaMicrocopyId, optedOut } = edgeCtx;
+  const { syncedGtmRow, litigationRow, ctaMicrocopyId, optedOut } = edgeCtx;
+  const litigationEvidence = parseLitigationEvidenceSummary(
+    litigationRow,
+    syncedGtmRow?.audit_snapshot_json
+  );
   const stickyHook = resolveStickyHookParam(resolvedQuery);
   const stickyHeroCopy = stickyHook ? STICKY_HOOK_HERO_COPY[stickyHook] : null;
 
@@ -533,6 +632,90 @@ export default async function EuSmbAuditScorecardPage({
               erkannt oder der Zielserver blockiert Bot-Abrufe; manuelle Tastatur- &amp;
               Screenreader-Prüfung im Checkout bleibt für BFSG-Konformität zwingend erforderlich.
             </p>
+          )}
+
+          {/* Round-9 German §3a UWG Litigation Pre-Check Card (§14 BFSG Anlage 3, PDF/UA & VDE-AR-N 4105:2026-03) */}
+          {litigationEvidence && (
+            <div
+              data-german-litigation-evidence="true"
+              className="rounded-xl border border-indigo-400/35 bg-slate-950/90 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-indigo-200">
+                  <ShieldAlert className="h-4 w-4 text-indigo-300 shrink-0" aria-hidden="true" />
+                  <span>
+                    Deutscher § 3a UWG / § 14 BFSG Anlage 3 / PDF-UA &amp; VDE-AR-N 4105:2026-03
+                    Technik-Befund
+                  </span>
+                </div>
+                <span className="rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-300">
+                  SHA-256: {litigationEvidence.evidenceSha256.slice(0, 16)}… ·{" "}
+                  {litigationEvidence.auditedAt.slice(0, 19).replace("T", " ")} UTC
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-1">
+                  <strong className="text-white block">
+                    § 14 BFSG &amp; Anlage 3 BFSGV Pflichtangaben
+                  </strong>
+                  {litigationEvidence.missingBfsgClauses.length > 0 ? (
+                    <p className="text-rose-200">
+                      Fehlende Klauseln ({litigationEvidence.missingBfsgClauses.length}):{" "}
+                      <code>{litigationEvidence.missingBfsgClauses.join(", ")}</code>
+                    </p>
+                  ) : (
+                    <p className="text-emerald-200">
+                      Technische Basisfelder (MLBF, Art. 246 EGBGB, Feedback, EN 301 549) erkannt.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-1">
+                  <strong className="text-white block">
+                    Produkt-PDFs (PDF/UA) &amp; 320px Reflow
+                  </strong>
+                  <p className="text-slate-200">
+                    Nicht-PDF/UA Handbücher:{" "}
+                    <strong
+                      className={
+                        litigationEvidence.untaggedPdfUrls.length > 0
+                          ? "text-amber-300"
+                          : "text-emerald-300"
+                      }
+                    >
+                      {litigationEvidence.untaggedPdfUrls.length}
+                    </strong>{" "}
+                    · 320px Overflow:{" "}
+                    <strong>{litigationEvidence.reflow320pxOverflow ? "Ja" : "Nein"}</strong> ·
+                    Cookie-Fokusfalle:{" "}
+                    <strong>{litigationEvidence.cookieModalFocusTrap ? "Ja" : "Nein"}</strong>
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 space-y-1">
+                  <strong className="text-white block">
+                    VDE-AR-N 4105:2026-03 Werbeaussagen
+                  </strong>
+                  {litigationEvidence.vde4105RiskClaims.length > 0 ? (
+                    <p className="text-amber-200">
+                      {litigationEvidence.vde4105RiskClaims.length} &gt;800W / &gt;960Wp „Plug &amp;
+                      Play“-Hinweis(e) ohne expliziten VDE-/Elektriker-Vermerk erkannt.
+                    </p>
+                  ) : (
+                    <p className="text-emerald-200">
+                      Keine unkommentierten &gt;800W „Plug &amp; Play“-Aussagen im Snapshot erkannt.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Transparenzhinweis: Automatisierte WCAG-/PDF-/VDE-Vorprüfungen prüfen technische
+                Basisregeln (~35 % der maschinell testbaren Kriterien) und vergeben keine pauschalen
+                „100 % zertifiziert“-Siegel oder Rechtsberatung.
+              </p>
+            </div>
           )}
 
           {/* Mandatory ~35% Automated Coverage & Non-Legal-Advice Disclaimer (GEMINI.md §6) */}

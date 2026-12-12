@@ -20,6 +20,10 @@ import {
   shouldServeMcpHtmlLanding,
   verifyEuBatteryGs1Dpp,
 } from "@/lib/seo/mcp-html-landing";
+import {
+  QUERY_AGENTIC_HARDWARE_CATALOG_TOOL,
+  executeQueryAgenticHardwareCatalogMcpTool,
+} from "@/lib/seo/agentic-catalog-compiler";
 import { getSiteOrigin, SUPPORT_EMAIL } from "@/lib/site-config";
 import {
   DEFAULT_TELEMETRY_ENDPOINT,
@@ -115,6 +119,7 @@ const CORE_MCP_TOOL_DEFINITIONS = [
 const MCP_TOOL_DEFINITIONS = [
   ...CORE_MCP_TOOL_DEFINITIONS,
   ...COMMERCIAL_MCP_TOOL_DEFINITIONS,
+  QUERY_AGENTIC_HARDWARE_CATALOG_TOOL,
 ] as const;
 
 function jsonRpcSuccess(id: unknown, result: unknown) {
@@ -405,6 +410,21 @@ export async function POST(req: Request) {
         buildBoundedMcpEvent({
           req,
           tool: "generate_german_bfsg_accessibility_statement",
+          outcome: result.isError ? "invalid_input" : "ok",
+        })
+      );
+      return jsonRpcSuccess(id, {
+        content: result.content,
+        isError: result.isError,
+      });
+    }
+
+    if (rawName === "query_agentic_hardware_catalog") {
+      const result = await executeQueryAgenticHardwareCatalogMcpTool(args);
+      await emitBoundedMcpTelemetry(
+        buildBoundedMcpEvent({
+          req,
+          tool: "query_agentic_hardware_catalog",
           outcome: result.isError ? "invalid_input" : "ok",
         })
       );

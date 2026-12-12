@@ -31,6 +31,7 @@ import {
   checkEnterpriseDenylistSync,
   qualifySmbTarget,
 } from "./qualify-smb-target.mjs";
+import { runGermanLitigationAudit } from "./german-litigation-checks.mjs";
 
 const AXE_VM_SCRIPT = new vm.Script(axe.source);
 
@@ -606,6 +607,7 @@ function assembleThreeCutReport({
   productHtml,
   llmsTxtStatus,
   artifactsUploaded,
+  litigationAudit = null,
   siteOrigin = "https://siteready.agiscorecard.com",
 }) {
   const dppExtraction = extractPublicBatterySkuPreview(productHtml, domain);
@@ -628,12 +630,28 @@ function assembleThreeCutReport({
       verticals: qualification.verticals,
       signals: qualification.signals,
     },
+    ...(litigationAudit ? { german_litigation_audit: litigationAudit } : {}),
     cut1_bfsg_eaa: {
       title: "Cut 1 — German BFSG / EU EAA Storefront, Cookie Modal & Checkout Audit",
       standard: "WCAG 2.2 AA (axe-core tags: wcag2a, wcag2aa, wcag21aa, wcag22aa)",
       tags: [...WCAG_22_AA_TAGS],
       disclaimer: WCAG_COVERAGE_DISCLAIMER,
       totalViolations,
+      ...(litigationAudit
+        ? {
+            germanLitigationSummary: {
+              evidence_sha256: litigationAudit.evidence_sha256,
+              audited_at: litigationAudit.audited_at,
+              bfsg_sec14_annex3_missing_fields:
+                litigationAudit.bfsg_sec14_annex3_missing_fields,
+              untagged_pdf_urls: litigationAudit.untagged_pdf_urls,
+              reflow_320px_overflow: litigationAudit.reflow_320px_overflow,
+              cookie_modal_focus_trap: litigationAudit.cookie_modal_focus_trap,
+              vde_4105_plug_play_risk_claims:
+                litigationAudit.vde_4105_plug_play_risk_claims,
+            },
+          }
+        : {}),
       views: {
         homepage: {
           violationCount: homepageViolations.length,
@@ -767,6 +785,14 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
       signals: [],
     };
 
+    const litigationAudit = await runGermanLitigationAudit({
+      domain: cleanDomain,
+      homepageHtml: options.prefetchedHtml,
+      productHtml: options.prefetchedHtml,
+      dryRun: true,
+      db: options.db,
+    }).catch(() => null);
+
     return assembleThreeCutReport({
       domain: cleanDomain,
       dryRun,
@@ -779,6 +805,7 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
       productHtml: options.prefetchedHtml,
       llmsTxtStatus: 404,
       artifactsUploaded: [],
+      litigationAudit: litigationAudit?.ok ? litigationAudit : null,
       siteOrigin: options.siteOrigin,
     });
   }
@@ -802,16 +829,46 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
     };
   }
 
+  const maybeSyncLitigationRow = async (litAudit) => {
+    if (!litAudit?.ok || !litAudit.row || dryRun || !options.syncTelemetry) return;
+    const token = String(options.gtmAdminToken || process.env.GTM_ADMIN_TOKEN || "").trim();
+    if (!token) return;
+    const prodBase = String(
+      options.siteOrigin || process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com"
+    ).replace(/\/+$/, "");
+    const fFn = options.fetchFn || globalThis.fetch;
+    await fFn(`${prodBase}/api/internal/gtm-telemetry`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "upsert_litigation_audits",
+        audits: [litAudit.row],
+      }),
+    }).catch(() => null);
+  };
+
   // STEP 2: Run 3-Cut diagnostic audit
   if (isFixture || (dryRun && options.fetchFn)) {
     if (isFixture) {
       const fixturePages = BUILTIN_SMB_FIXTURE;
       const baseOrigin = `https://${qualification.domain}`;
-      const [homepageViolations, cookieModalViolations, productViewViolations] = await Promise.all([
-        runJsdomAxeView(fixturePages.homepageHtml, `${baseOrigin}/`),
-        runJsdomAxeView(fixturePages.cookieModalHtml, `${baseOrigin}/#cookie-consent`),
-        runJsdomAxeView(fixturePages.productHtml, `${baseOrigin}/products/flagship-battery`),
-      ]);
+      const [homepageViolations, cookieModalViolations, productViewViolations, litigationAudit] =
+        await Promise.all([
+          runJsdomAxeView(fixturePages.homepageHtml, `${baseOrigin}/`),
+          runJsdomAxeView(fixturePages.cookieModalHtml, `${baseOrigin}/#cookie-consent`),
+          runJsdomAxeView(fixturePages.productHtml, `${baseOrigin}/products/flagship-battery`),
+          runGermanLitigationAudit({
+            domain: qualification.domain,
+            homepageHtml: fixturePages.homepageHtml,
+            cookieModalHtml: fixturePages.cookieModalHtml,
+            productHtml: fixturePages.productHtml,
+            dryRun: true,
+            db: options.db,
+          }).catch(() => null),
+        ]);
 
       return assembleThreeCutReport({
         domain: qualification.domain,
@@ -825,6 +882,7 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
         productHtml: fixturePages.productHtml,
         llmsTxtStatus: fixturePages.llmsTxtStatus,
         artifactsUploaded: [],
+        litigationAudit: litigationAudit?.ok ? litigationAudit : null,
         siteOrigin: options.siteOrigin,
       });
     }
@@ -832,7 +890,16 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
     const singleHtml =
       qualification.html || "<!doctype html><html lang=\"de\"><body><h1>Store</h1></body></html>";
     const baseOrigin = `https://${qualification.domain}`;
-    const homepageViolations = await runJsdomAxeView(singleHtml, `${baseOrigin}/`);
+    const [homepageViolations, litigationAudit] = await Promise.all([
+      runJsdomAxeView(singleHtml, `${baseOrigin}/`),
+      runGermanLitigationAudit({
+        domain: qualification.domain,
+        homepageHtml: singleHtml,
+        productHtml: singleHtml,
+        dryRun: true,
+        db: options.db,
+      }).catch(() => null),
+    ]);
 
     return assembleThreeCutReport({
       domain: qualification.domain,
@@ -846,6 +913,7 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
       productHtml: singleHtml,
       llmsTxtStatus: 404,
       artifactsUploaded: [],
+      litigationAudit: litigationAudit?.ok ? litigationAudit : null,
       siteOrigin: options.siteOrigin,
     });
   }
@@ -857,6 +925,17 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
     fetchFn: options.fetchFn,
     fallbackHtml: qualification.html,
   });
+
+  const litigationAudit = await runGermanLitigationAudit({
+    domain: qualification.domain,
+    homepageHtml: qualification.html || liveScan.productHtml,
+    productHtml: liveScan.productHtml,
+    dryRun,
+    fetchFn: options.fetchFn,
+    db: options.db,
+  }).catch(() => null);
+
+  await maybeSyncLitigationRow(litigationAudit);
 
   return assembleThreeCutReport({
     domain: qualification.domain,
@@ -870,6 +949,7 @@ async function runSingleDomainRadar(targetDomain, options = {}) {
     productHtml: liveScan.productHtml,
     llmsTxtStatus: liveScan.llmsTxtStatus,
     artifactsUploaded: liveScan.artifactsUploaded,
+    litigationAudit: litigationAudit?.ok ? litigationAudit : null,
     siteOrigin: options.siteOrigin,
   });
 }

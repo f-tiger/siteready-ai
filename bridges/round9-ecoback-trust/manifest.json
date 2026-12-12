@@ -1,0 +1,17 @@
+{
+  "schema_version": "round9-ecoback-trust.v1",
+  "generated_at": "2026-12-12T03:30:00Z",
+  "canonical_siteready_origin": "https://siteready.agiscorecard.com",
+  "canonical_siteready_eu_battery_url": "https://siteready.agiscorecard.com/eu-battery",
+  "default_german_household_tariff_eur_per_kwh": 0.34,
+  "trust_filter_label": "Nur VDE-4105 & EU-Batteriepass 2027 verifizierte Datenblätter",
+  "surfaces": [
+    {
+      "id": "getecoback_vde_and_dpp_trust_filter_tsx",
+      "upstream_path": "sites/getecoback/components/VdeAndDppTrustFilter.tsx",
+      "mirror_path": "VdeAndDppTrustFilter.tsx",
+      "mirror_mode": "full",
+      "sha256": "8c36166a60d5508e53da4c93b8eeaafd67e3bff7003a513d51284b42933db5da"
+    }
+  ]
+}

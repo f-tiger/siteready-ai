@@ -59,8 +59,8 @@ jobs:
               -H "Accept: application/json" \
               -H "X-Probe: 1" \
               -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' || true)"
-            if echo "${RESP}" | grep -q "verify_eu_battery_gs1_dpp"; then
-              echo "[mcp-registry-oidc-publish] Live Edge exposes commercial Round-8 MCP tools."
+            if echo "${RESP}" | grep -q "query_agentic_hardware_catalog"; then
+              echo "[mcp-registry-oidc-publish] Live Edge exposes Round-9 6-tool MCP catalog."
               break
             fi
             if [ "${attempt}" -lt 16 ]; then

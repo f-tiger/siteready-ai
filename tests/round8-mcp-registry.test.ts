@@ -647,7 +647,7 @@ describe("Round-8 Track R8-1: /api/mcp Backlink Equity Hub, Commercial GS1/BFSG 
       server: { version: string; tools: string[] };
     };
     expect(jsonGetBody.server.version).toBe("1.1.0");
-    expect(jsonGetBody.server.tools).toHaveLength(5);
+    expect(jsonGetBody.server.tools).toHaveLength(6);
 
     // 3. POST initialize -> spec-compliant JSON-RPC 2.0 handshake
     const initRes = await postMcp(
@@ -668,7 +668,7 @@ describe("Round-8 Track R8-1: /api/mcp Backlink Equity Hub, Commercial GS1/BFSG 
     };
     expect(initJson.result.serverInfo.version).toBe("1.1.0");
 
-    // 4. POST tools/list -> all 5 default + commercial tools
+    // 4. POST tools/list -> all 6 default + commercial + agentic catalog tools
     const listRes = await postMcp(
       new Request("https://siteready.agiscorecard.com/api/mcp", {
         method: "POST",
@@ -685,6 +685,7 @@ describe("Round-8 Track R8-1: /api/mcp Backlink Equity Hub, Commercial GS1/BFSG 
       "get_fix_pack_options",
       "verify_eu_battery_gs1_dpp",
       "generate_german_bfsg_accessibility_statement",
+      "query_agentic_hardware_catalog",
     ]);
 
     // 5. POST tools/call for verify_eu_battery_gs1_dpp & generate_german_bfsg_accessibility_statement

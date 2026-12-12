@@ -1421,7 +1421,7 @@ async function maybeBuildCooWindow7dExtras(
     }
   }
 
-  const [gscLogRow, mcpConvRow, mcpReleaseRow] = await Promise.all([
+  const [gscLogRow, mcpConvRow, mcpReleaseRow, litigationRowsRes] = await Promise.all([
     env.DB_EU.prepare(
       `SELECT COALESCE(MAX(indexed_urls_pass_count), 0) AS pass_cnt
        FROM gsc_automation_logs
@@ -1448,10 +1448,94 @@ async function maybeBuildCooWindow7dExtras(
     )
       .first<{ version: string; registry_status: string; published_at: string }>()
       .catch(() => null),
+    env.DB_EU.prepare(
+      `SELECT domain, bfsg_sec14_annex3_missing_fields_json, untagged_pdf_urls_json, vde_4105_plug_play_risk_claims_json
+       FROM storefront_litigation_audits`
+    )
+      .all<{
+        domain: string;
+        bfsg_sec14_annex3_missing_fields_json: string;
+        untagged_pdf_urls_json: string;
+        vde_4105_plug_play_risk_claims_json: string;
+      }>()
+      .catch(() => ({ results: [] })),
   ]);
 
   const gscIndexedUrlsPassCount = Number(gscLogRow?.pass_cnt ?? 0);
   const mcpReferralConversions7d = Number(mcpConvRow?.conv_cnt ?? 0);
+
+  let bfsgMissingTotal = 0;
+  let bfsgMissingConverted = 0;
+  let untaggedPdfTotal = 0;
+  let untaggedPdfConverted = 0;
+  let vdeRiskTotal = 0;
+  let vdeRiskConverted = 0;
+  const convertedDomains = new Set<string>();
+  for (const lead of smbLeads) {
+    const dom = lead.domain.trim().toLowerCase();
+    const domEvs = eventsByDomain.get(dom) ?? [];
+    if (
+      ["SAMPLE_DOWNLOADED", "PAID_79", "PAID_ANNUAL"].includes(lead.outreach_status) ||
+      domEvs.some((e) => MICRO_SET.has(e.event_type))
+    ) {
+      convertedDomains.add(dom);
+    }
+  }
+  const smbLitigationRows = (litigationRowsRes.results ?? []).filter(
+    (r) => !checkGtmNegativeIcp(r.domain).outOfScope
+  );
+  for (const row of smbLitigationRows) {
+    const dom = row.domain.trim().toLowerCase();
+    const isConv = convertedDomains.has(dom);
+    const hasBfsg = (() => {
+      try {
+        const arr = JSON.parse(row.bfsg_sec14_annex3_missing_fields_json);
+        return Array.isArray(arr) && arr.length > 0;
+      } catch {
+        return false;
+      }
+    })();
+    const hasPdf = (() => {
+      try {
+        const arr = JSON.parse(row.untagged_pdf_urls_json);
+        return Array.isArray(arr) && arr.length > 0;
+      } catch {
+        return false;
+      }
+    })();
+    const hasVde = (() => {
+      try {
+        const arr = JSON.parse(row.vde_4105_plug_play_risk_claims_json);
+        return Array.isArray(arr) && arr.length > 0;
+      } catch {
+        return false;
+      }
+    })();
+    if (hasBfsg) {
+      bfsgMissingTotal += 1;
+      if (isConv) bfsgMissingConverted += 1;
+    }
+    if (hasPdf) {
+      untaggedPdfTotal += 1;
+      if (isConv) untaggedPdfConverted += 1;
+    }
+    if (hasVde) {
+      vdeRiskTotal += 1;
+      if (isConv) vdeRiskConverted += 1;
+    }
+  }
+  const litigationTriggers7d = {
+    total_audited_domains: smbLitigationRows.length,
+    bfsg_sec14_missing_count: bfsgMissingTotal,
+    bfsg_sec14_conv_rate:
+      bfsgMissingTotal > 0 ? Number((bfsgMissingConverted / bfsgMissingTotal).toFixed(4)) : 0,
+    untagged_pdf_count: untaggedPdfTotal,
+    untagged_pdf_conv_rate:
+      untaggedPdfTotal > 0 ? Number((untaggedPdfConverted / untaggedPdfTotal).toFixed(4)) : 0,
+    vde_4105_risk_count: vdeRiskTotal,
+    vde_4105_conv_rate:
+      vdeRiskTotal > 0 ? Number((vdeRiskConverted / vdeRiskTotal).toFixed(4)) : 0,
+  };
 
   return {
     window: "7d",
@@ -1483,6 +1567,7 @@ async function maybeBuildCooWindow7dExtras(
     gsc_indexed_urls_pass_count: gscIndexedUrlsPassCount,
     mcp_referral_conversions_7d: mcpReferralConversions7d,
     mcp_registry_latest_release: mcpReleaseRow ?? null,
+    litigation_triggers_7d: litigationTriggers7d,
     ...(postCommitMicroConvRate !== undefined
       ? { post_commit_micro_conv_rate: postCommitMicroConvRate }
       : {}),
@@ -2398,6 +2483,81 @@ async function handleGtmTelemetryActionPost(
       .run();
 
     return jsonNoCookie({ ok: true, action: "log_seo_forensics", run_id: runId }, 200);
+  }
+
+  if (action === "upsert_litigation_audits") {
+    const rawAudits = Array.isArray(obj.audits)
+      ? (obj.audits as unknown[])
+      : obj.audit && typeof obj.audit === "object"
+        ? [obj.audit]
+        : [];
+    const fallbackIso = new Date().toISOString();
+    let upserted = 0;
+
+    for (const item of rawAudits.slice(0, 100)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const domain = normalizeDomainSlug(String(row.domain ?? ""));
+      if (!domain || checkGtmNegativeIcp(domain).outOfScope) continue;
+
+      const bfsgJson =
+        typeof row.bfsg_sec14_annex3_missing_fields_json === "string"
+          ? row.bfsg_sec14_annex3_missing_fields_json
+          : JSON.stringify(row.bfsg_sec14_annex3_missing_fields ?? []);
+      const pdfJson =
+        typeof row.untagged_pdf_urls_json === "string"
+          ? row.untagged_pdf_urls_json
+          : JSON.stringify(row.untagged_pdf_urls ?? []);
+      const reflowFlag = Number(row.reflow_320px_overflow ?? 0) ? 1 : 0;
+      const cookieTrapFlag = Number(row.cookie_modal_focus_trap ?? 0) ? 1 : 0;
+      const vdeJson =
+        typeof row.vde_4105_plug_play_risk_claims_json === "string"
+          ? row.vde_4105_plug_play_risk_claims_json
+          : JSON.stringify(row.vde_4105_plug_play_risk_claims ?? []);
+      const evidenceSha256 =
+        typeof row.evidence_sha256 === "string" && row.evidence_sha256.trim()
+          ? row.evidence_sha256.trim().slice(0, 128)
+          : "0".repeat(64);
+      const auditedAt =
+        typeof row.audited_at === "string" && row.audited_at.trim()
+          ? row.audited_at.trim()
+          : fallbackIso;
+
+      await env.DB_EU.prepare(
+        `INSERT INTO storefront_litigation_audits (
+           domain,
+           bfsg_sec14_annex3_missing_fields_json,
+           untagged_pdf_urls_json,
+           reflow_320px_overflow,
+           cookie_modal_focus_trap,
+           vde_4105_plug_play_risk_claims_json,
+           evidence_sha256,
+           audited_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(domain) DO UPDATE SET
+           bfsg_sec14_annex3_missing_fields_json = excluded.bfsg_sec14_annex3_missing_fields_json,
+           untagged_pdf_urls_json = excluded.untagged_pdf_urls_json,
+           reflow_320px_overflow = excluded.reflow_320px_overflow,
+           cookie_modal_focus_trap = excluded.cookie_modal_focus_trap,
+           vde_4105_plug_play_risk_claims_json = excluded.vde_4105_plug_play_risk_claims_json,
+           evidence_sha256 = excluded.evidence_sha256,
+           audited_at = excluded.audited_at`
+      )
+        .bind(
+          domain,
+          bfsgJson,
+          pdfJson,
+          reflowFlag,
+          cookieTrapFlag,
+          vdeJson,
+          evidenceSha256,
+          auditedAt
+        )
+        .run();
+      upserted += 1;
+    }
+
+    return jsonNoCookie({ ok: true, action: "upsert_litigation_audits", upserted }, 200);
   }
 
   return jsonNoCookie(

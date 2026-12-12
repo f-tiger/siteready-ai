@@ -67,3 +67,17 @@ declare module "*/tools/seo/live-seo-geo-forensics.mjs" {
   export function detectCloudflareManagedRobotsHijack(robotsBody: string): Record<string, any>;
   export function runLiveSeoGeoForensics(options?: Record<string, any>): Promise<Record<string, any>>;
 }
+
+declare module "*/tools/siteready-lead-radar/german-litigation-checks.mjs" {
+  export const BFSG_SEC14_ANNEX3_MANDATORY_CLAUSES: readonly string[];
+
+  export function checkBfsgSec14Annex3Statement(input: Record<string, any> | string): Record<string, any>;
+  export function inspectPdfBufferForPdfUaMarkers(
+    pdfBytes: Uint8Array | Buffer | string,
+    pdfUrl?: string
+  ): Record<string, any>;
+  export function checkUntaggedProductPdfs(input: Record<string, any>): Promise<Record<string, any>>;
+  export function check320pxReflowAndCookieModal(input: Record<string, any>): Promise<Record<string, any>>;
+  export function checkVde4105BalconyStorageAdClaims(input: Record<string, any>): Record<string, any>;
+  export function runGermanLitigationAudit(input: Record<string, any>): Promise<Record<string, any>>;
+}

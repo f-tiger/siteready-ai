@@ -391,6 +391,15 @@ export interface CooBrainEvaluationInput {
       conversions_7d?: number;
     }>;
   } | null;
+  litigationTriggers7d?: {
+    total_audited_domains?: number;
+    bfsg_sec14_missing_count?: number;
+    bfsg_sec14_conv_rate?: number;
+    untagged_pdf_count?: number;
+    untagged_pdf_conv_rate?: number;
+    vde_4105_risk_count?: number;
+    vde_4105_conv_rate?: number;
+  } | null;
   env?: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
   llmTimeoutMs?: number;
@@ -1219,13 +1228,27 @@ function scoreHooksDeterministically(
   seasonality: CooSeasonalityContext,
   bottleneckStage: CooBottleneckStage,
   seoGeo7d?: CooBrainEvaluationInput["seoGeo7d"],
-  mode?: "daily" | "sunday"
+  mode?: "daily" | "sunday",
+  litigationTriggers7d?: CooBrainEvaluationInput["litigationTriggers7d"]
 ): ActiveHookWeights {
   const hookScores: Record<CooHookKey, number> = {
     cny_print: seasonality.isAfterJan18PrintCutoff ? 12 : 45,
     bfsg_risk: seasonality.isAfterJan18PrintCutoff ? 52 : 32,
     ecoback_de: seasonality.isAfterJan18PrintCutoff ? 36 : 23,
   };
+
+  if (mode === "sunday" && litigationTriggers7d) {
+    const bfsgConv = nonNeg(litigationTriggers7d.bfsg_sec14_conv_rate);
+    const pdfConv = nonNeg(litigationTriggers7d.untagged_pdf_conv_rate);
+    const vdeConv = nonNeg(litigationTriggers7d.vde_4105_conv_rate);
+    if (bfsgConv > 0 || pdfConv > 0) {
+      hookScores.bfsg_risk += Math.min(18, (bfsgConv + pdfConv) * 20);
+    }
+    if (vdeConv > 0) {
+      hookScores.ecoback_de += Math.min(16, vdeConv * 24);
+      hookScores.bfsg_risk += Math.min(10, vdeConv * 12);
+    }
+  }
 
   if (mode === "sunday" && seoGeo7d) {
     const aiPaid = nonNeg(seoGeo7d.ai_paid_conversions);
@@ -1874,7 +1897,8 @@ export async function runCooAutonomousBrain(
     seasonality,
     detDiagnosis.bottleneckStage,
     input.seoGeo7d,
-    input.mode
+    input.mode,
+    input.litigationTriggers7d
   );
   const detCta = selectOptimalCtaMicrocopy(
     detHooks,

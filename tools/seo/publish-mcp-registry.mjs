@@ -97,6 +97,23 @@ const CANONICAL_REMOTE_MCP_TOOLS = Object.freeze([
       "audit_date_utc",
     ],
   },
+  {
+    name: "query_agentic_hardware_catalog",
+    required: [],
+    properties: [
+      "sub_vertical",
+      "category",
+      "min_kwh",
+      "max_kwh",
+      "max_price_eur",
+      "chemistry",
+      "require_vde_4105",
+      "require_verified_dpp",
+      "tenant_or_domain",
+      "brand_or_domain",
+      "query",
+    ],
+  },
 ]);
 
 function containsNegativeIcpToken(text) {

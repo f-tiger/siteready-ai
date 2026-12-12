@@ -26,6 +26,7 @@ export const MCP_TOOLS_ENUM = [
   "search_verified_eu_energy_skus",
   "verify_eu_battery_gs1_dpp",
   "generate_german_bfsg_accessibility_statement",
+  "query_agentic_hardware_catalog",
   "unsupported_method",
 ] as const;
 

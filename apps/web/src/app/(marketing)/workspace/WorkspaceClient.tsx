@@ -9,6 +9,11 @@ import {
   listBlockingFieldsForPublish,
 } from "@/lib/dpp/schema";
 import {
+  EU_DPP_REGISTRY_PRECHECK_FILENAME,
+  buildNov2026RegistryPrecheck,
+  serializeNov2026RegistryPrecheckJson,
+} from "@/lib/dpp/nov2026-registry-pack";
+import {
   TRILINGUAL_DPP_FIELD_CATALOG,
   type TrilingualRegulatoryFieldSpec,
   createInitialWorkspaceDraftPayload,
@@ -65,6 +70,7 @@ export function WorkspaceClient({ initialPayload }: WorkspaceClientProps) {
   );
   const [licenseKey, setLicenseKey] = useState("");
   const [serialOrBatch, setSerialOrBatch] = useState("SN-2026-0001");
+  const [operatorEori, setOperatorEori] = useState("DE123456789012345");
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -256,6 +262,70 @@ export function WorkspaceClient({ initialPayload }: WorkspaceClientProps) {
     setStatusBanner(
       `Passport GTIN ${payload.gtin14} transitioned to PUBLISHED after full engineer sign-off and Economic Operator ToS acceptance.`
     );
+  };
+
+  const agenticCatalogSlug = useMemo(() => {
+    const raw = (payload.tenant_id || payload.brand_name || "demo-tenant").trim().toLowerCase();
+    return raw.replace(/[^a-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "") || "demo-tenant";
+  }, [payload.tenant_id, payload.brand_name]);
+
+  const agenticCatalogFeedHref = `/api/public/agent-catalog/${encodeURIComponent(agenticCatalogSlug)}`;
+
+  const handleDownloadNov2026RegistryPrecheck = async () => {
+    setBusyAction("registry-precheck");
+    try {
+      const isOperatorAttested =
+        canPublish &&
+        payload.operator_confirmed &&
+        payload.economic_operator_tos_accepted &&
+        operatorEori.trim().length >= 5;
+
+      const precheck = await buildNov2026RegistryPrecheck({
+        model_id: payload.model_id,
+        gtin: payload.gtin14,
+        granularity: payload.regulatory_mode === "ITEM_DPP" ? "ITEM" : "BATCH",
+        serial_number: payload.regulatory_mode === "ITEM_DPP" ? serialOrBatch : null,
+        batch_number: payload.regulatory_mode === "BATCH_QR" ? serialOrBatch : null,
+        brand_name: payload.brand_name,
+        economic_operator: {
+          legal_name: payload.eu_operator_name,
+          eori_number: operatorEori.trim() || null,
+          eu_impressum_url: payload.eu_operator_impressum_url,
+          role: "IMPORTER",
+        },
+        backup_and_portability: {
+          backup_arrangement_declared: Boolean(payload.economic_operator_tos_accepted),
+          self_custody_escape_hatch_ready: true,
+        },
+        attestation: isOperatorAttested
+          ? {
+              confirmed_ce_doc_match: true,
+              attested_by_email_hash: "operator-workspace-signoff-sha256",
+            }
+          : null,
+      });
+
+      const jsonText = serializeNov2026RegistryPrecheckJson(precheck);
+      const blob = new Blob([jsonText], { type: "application/json;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = EU_DPP_REGISTRY_PRECHECK_FILENAME;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+
+      setStatusBanner(
+        `Exported ${EU_DPP_REGISTRY_PRECHECK_FILENAME} (${precheck.evidentiary_integrity.state} · Root SHA-256: ${precheck.evidentiary_integrity.tamper_hash_root.slice(0, 16)}…).`
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error ? err.message : "Failed to generate EU-DPP-Registry-Precheck.json."
+      );
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   return (
@@ -666,6 +736,44 @@ export function WorkspaceClient({ initialPayload }: WorkspaceClientProps) {
             >
               Publish EU Battery Passport
             </button>
+          </div>
+
+          <div className="mt-5 rounded-xl border border-indigo-500/35 bg-indigo-950/25 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label htmlFor="operator-eori-input" className="text-xs font-semibold text-indigo-200">
+                EU Operator EORI:
+              </label>
+              <input
+                id="operator-eori-input"
+                type="text"
+                value={operatorEori}
+                onChange={(e) => setOperatorEori(e.target.value.toUpperCase())}
+                placeholder="DE123456789012345"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-mono text-white"
+              />
+              <button
+                type="button"
+                data-testid="export-nov2026-registry-precheck-button"
+                disabled={busyAction === "registry-precheck"}
+                onClick={handleDownloadNov2026RegistryPrecheck}
+                className="inline-flex min-h-[36px] min-w-[24px] items-center rounded-lg border border-indigo-400/50 bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                Export EU-DPP-Registry-Precheck.json (Nov 2026 EC Spec)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-300 font-semibold">Embeddable Agentic Catalog Feed:</span>
+              <a
+                href={agenticCatalogFeedHref}
+                data-testid="agentic-catalog-feed-link"
+                target="_blank"
+                rel="noopener"
+                className="rounded-lg border border-emerald-400/40 bg-emerald-950/40 px-3 py-1.5 font-mono text-emerald-200 hover:border-emerald-300 underline-offset-4 hover:underline"
+              >
+                {agenticCatalogFeedHref}
+              </a>
+            </div>
           </div>
         </section>
       </main>
