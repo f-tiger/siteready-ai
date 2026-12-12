@@ -113,6 +113,10 @@ export interface DppCloudflareEnv {
   COO_REGRESSION_DROP_RATIO?: string;
   COO_WEEKLY_REV_TARGET_USD?: string;
   GTM_LIVE_DISPATCH_ENABLED?: string;
+  CLOUDFLARE_API_TOKEN?: string;
+  CLOUDFLARE_ZONE_ID_SITEREADY?: string;
+  CLOUDFLARE_ZONE_ID_ECOBACK?: string;
+  INDEXNOW_KEY?: string;
   NODE_ENV?: string;
   [key: string]: unknown;
 }

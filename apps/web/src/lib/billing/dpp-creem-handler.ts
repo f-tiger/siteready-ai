@@ -27,6 +27,10 @@ import {
   attributeGtmLeadPayment,
   checkGtmNegativeIcp,
 } from "@/lib/gtm/human-intent-guard";
+import {
+  attributeGeoReferralConversion,
+  isKnownBotOrCrawlerUserAgent,
+} from "@/lib/seo/ai-referrer-tracker";
 import { normalizeDomainSlug } from "@/lib/site-config";
 
 /**
@@ -274,6 +278,9 @@ export const DppCheckoutRequestSchema = z.object({
   lockMode: z.enum(["standard", "pre_cny"]).optional(),
   model_sku: z.string().trim().max(120).optional(),
   modelSku: z.string().trim().max(120).optional(),
+  geo_ref_id: z.string().trim().max(128).optional(),
+  landing_path: z.string().trim().max(512).optional(),
+  user_agent: z.string().trim().max(512).optional(),
 });
 
 export type DppCheckoutRequestInput = z.infer<typeof DppCheckoutRequestSchema>;
@@ -574,6 +581,15 @@ export async function createDppCreemCheckoutSession(
       metadata.model_sku = reservedSlot.modelSku;
     }
   }
+  if (input.geo_ref_id) {
+    metadata.geo_ref_id = input.geo_ref_id;
+  }
+  if (input.landing_path) {
+    metadata.landing_path = input.landing_path;
+  }
+  if (input.user_agent) {
+    metadata.user_agent = input.user_agent;
+  }
 
   const creemEnv = toCreemEnv(env);
   const appOrigin = resolveAppOrigin(env);
@@ -789,6 +805,9 @@ async function sendDppGa4PurchaseEvent(params: {
 }): Promise<boolean> {
   const apiSecret = params.env.GA4_API_SECRET?.trim();
   if (!apiSecret) return false;
+  if (isKnownBotOrCrawlerUserAgent(params.event.object?.metadata?.user_agent)) {
+    return false;
+  }
 
   const measurementId = params.env.GA4_MEASUREMENT_ID?.trim() || "G-FZXLMBB5QB";
   const url = `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(
@@ -1330,6 +1349,18 @@ async function attributeWebhookPaymentToGtmLead(params: {
   tenantCustomHostname: string | null | undefined;
   nowIso: string;
 }): Promise<void> {
+  // Attribute verified Creem $79 / $420 / $499 / $1,420 / $1,499 revenue back to Round-7 SEO/GEO referrals
+  try {
+    await attributeGeoReferralConversion(params.env.DB_EU, {
+      refId: params.metadata.geo_ref_id ?? params.metadata.ref_id ?? null,
+      landingPath: params.metadata.landing_path ?? null,
+      stage: "PAID",
+      nowIso: params.nowIso,
+    });
+  } catch {
+    // Non-fatal if `seo_geo_referrals` table is absent in an isolated Round 1-6 test DB
+  }
+
   const paidTier = params.sku === "LOCK_79" ? "PAID_79" : "PAID_ANNUAL";
   const rawCandidates = [
     params.metadata.lead_domain,

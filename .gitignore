@@ -12,3 +12,5 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 skipped-enterprise.log
+tools/seo/backups/
+

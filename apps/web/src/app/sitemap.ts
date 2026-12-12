@@ -1,5 +1,11 @@
 import type { MetadataRoute } from "next";
 import benchmarkSnapshot from "@/data/benchmark-snapshot.json";
+import { checkGtmNegativeIcp } from "@/lib/gtm/human-intent-guard";
+import {
+  buildReciprocalHreflangAlternates,
+  listAllSeedGuides,
+  listMicroToolDefinitions,
+} from "@/lib/seo/seed-clusters";
 import { getSiteOrigin } from "@/lib/site-config";
 
 export default function sitemap(): MetadataRoute.Sitemap {
@@ -8,6 +14,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   const coreRoutes: MetadataRoute.Sitemap = [
     { url: `${origin}/`, lastModified: now, changeFrequency: "daily", priority: 1.0 },
+    {
+      url: `${origin}/eu-battery`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.95,
+    },
     {
       url: `${origin}/llms-txt-generator`,
       lastModified: now,
@@ -39,6 +51,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.8,
     },
     {
+      url: `${origin}/llms-full.txt`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.85,
+    },
+    {
       url: `${origin}/pricing`,
       lastModified: now,
       changeFrequency: "weekly",
@@ -58,12 +76,35 @@ export default function sitemap(): MetadataRoute.Sitemap {
     },
   ];
 
-  const scorecardRoutes: MetadataRoute.Sitemap = benchmarkSnapshot.entries.map((entry) => ({
-    url: `${origin}/check/${encodeURIComponent(entry.domain)}`,
-    lastModified: new Date(entry.auditedAt || benchmarkSnapshot.generatedAt || now),
-    changeFrequency: "daily",
-    priority: 0.8,
+  const microToolRoutes: MetadataRoute.Sitemap = listMicroToolDefinitions().map((tool) => ({
+    url: `${origin}${tool.path}`,
+    lastModified: new Date(tool.updatedAt || now),
+    changeFrequency: "weekly",
+    priority: 0.9,
   }));
 
-  return [...coreRoutes, ...scorecardRoutes];
+  const guideRoutes: MetadataRoute.Sitemap = listAllSeedGuides().map((guide) => {
+    const alternates = buildReciprocalHreflangAlternates(guide.slug, guide.locale, origin);
+    return {
+      url: alternates.canonical,
+      lastModified: new Date(guide.updatedAt || now),
+      changeFrequency: "weekly",
+      priority: 0.88,
+      alternates: {
+        languages: alternates.languages,
+      },
+    };
+  });
+
+  const scorecardRoutes: MetadataRoute.Sitemap = benchmarkSnapshot.entries
+    .filter((entry) => !checkGtmNegativeIcp(entry.domain).outOfScope)
+    .map((entry) => ({
+      url: `${origin}/check/${encodeURIComponent(entry.domain)}`,
+      lastModified: new Date(entry.auditedAt || benchmarkSnapshot.generatedAt || now),
+      changeFrequency: "daily",
+      priority: 0.8,
+    }));
+
+  return [...coreRoutes, ...microToolRoutes, ...guideRoutes, ...scorecardRoutes];
 }
+

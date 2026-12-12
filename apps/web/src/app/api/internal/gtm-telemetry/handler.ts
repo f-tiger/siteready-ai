@@ -32,6 +32,8 @@ import {
   undoCooConfigMutation,
   validateAutonomousMutationProposal,
 } from "@/lib/gtm/ops-mutation-bounds";
+import { summarize7dSeoGeoAttribution } from "@/lib/seo/ai-referrer-tracker";
+import { seedProgrammaticSeoPagesInDb } from "@/lib/seo/seed-clusters";
 import { normalizeDomainSlug } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -1017,6 +1019,9 @@ export async function handleGtmTelemetryGet(
         })),
       ...(queryDomain !== undefined ? { lead: singleLead } : {}),
       ...queueExtras,
+      seo_geo_attribution_7d: await summarize7dSeoGeoAttribution(env.DB_EU, {
+        nowIso: generatedAt,
+      }).catch(() => null),
       ...(await maybeBuildCooWindow7dExtras(url, env, nowMs, generatedAt)),
     },
     200
@@ -2117,6 +2122,93 @@ async function handleGtmTelemetryActionPost(
         ok: true,
         action: "mark_community_surfaced",
         updated,
+      },
+      200
+    );
+  }
+
+  if (action === "log_waf_sync") {
+    const rawLogs = Array.isArray(obj.logs) ? (obj.logs as unknown[]) : [];
+    const nowIso = new Date().toISOString();
+    let inserted = 0;
+
+    for (const item of rawLogs.slice(0, 20)) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const syncId =
+        typeof row.sync_id === "string" && row.sync_id.trim()
+          ? row.sync_id.trim().slice(0, 128)
+          : `waf_${crypto.randomUUID()}`;
+      const zoneName =
+        typeof row.zone_name === "string" && row.zone_name.trim()
+          ? row.zone_name.trim().slice(0, 128)
+          : "unknown_zone";
+      const rulesetId =
+        typeof row.ruleset_id === "string" && row.ruleset_id.trim()
+          ? row.ruleset_id.trim().slice(0, 128)
+          : null;
+      const preservedRuleCount = Math.max(
+        0,
+        Math.round(Number(row.preserved_rule_count ?? 0) || 0)
+      );
+      const cidrCount = Math.max(0, Math.round(Number(row.cidr_count ?? 0) || 0));
+      const probeStatus =
+        typeof row.probe_status === "string" && row.probe_status.trim()
+          ? row.probe_status.trim().slice(0, 128)
+          : "OK";
+      const backupSha256 =
+        typeof row.backup_sha256 === "string" && row.backup_sha256.trim()
+          ? row.backup_sha256.trim().slice(0, 128)
+          : "0".repeat(64);
+      const createdAt =
+        typeof row.created_at === "string" && row.created_at.trim()
+          ? row.created_at.trim()
+          : nowIso;
+
+      await env.DB_EU.prepare(
+        `INSERT OR REPLACE INTO edge_waf_sync_logs (
+           sync_id,
+           zone_name,
+           ruleset_id,
+           preserved_rule_count,
+           cidr_count,
+           probe_status,
+           backup_sha256,
+           created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          syncId,
+          zoneName,
+          rulesetId,
+          preservedRuleCount,
+          cidrCount,
+          probeStatus,
+          backupSha256,
+          createdAt
+        )
+        .run();
+      inserted += 1;
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "log_waf_sync",
+        inserted,
+      },
+      200
+    );
+  }
+
+  if (action === "seed_programmatic_seo") {
+    const nowIso = new Date().toISOString();
+    const seeded = await seedProgrammaticSeoPagesInDb(env.DB_EU, nowIso);
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "seed_programmatic_seo",
+        ...seeded,
       },
       200
     );

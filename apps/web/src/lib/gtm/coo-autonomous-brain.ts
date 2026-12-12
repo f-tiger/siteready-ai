@@ -375,6 +375,20 @@ export interface CooBrainEvaluationInput {
   cohorts24h?: ReadonlyArray<CooCohortTelemetryRow>;
   hookPerformance7d?: ReadonlyArray<CooHookTelemetryRow>;
   warmDomains?: ReadonlyArray<CooWarmDomainTelemetryRow>;
+  seoGeo7d?: {
+    ai_total_referrals?: number;
+    search_total_referrals?: number;
+    ai_intent_conversions?: number;
+    search_intent_conversions?: number;
+    ai_paid_conversions?: number;
+    search_paid_conversions?: number;
+    top_clusters?: ReadonlyArray<{
+      cluster: string;
+      organic_views_7d?: number;
+      ai_referred_views_7d?: number;
+      conversions_7d?: number;
+    }>;
+  } | null;
   env?: Record<string, string | undefined>;
   fetchFn?: typeof fetch;
   llmTimeoutMs?: number;
@@ -1201,13 +1215,49 @@ function scoreHooksDeterministically(
   bundle: SanitizedTelemetryBundle,
   currentConfig: CooConfigSnapshot,
   seasonality: CooSeasonalityContext,
-  bottleneckStage: CooBottleneckStage
+  bottleneckStage: CooBottleneckStage,
+  seoGeo7d?: CooBrainEvaluationInput["seoGeo7d"],
+  mode?: "daily" | "sunday"
 ): ActiveHookWeights {
   const hookScores: Record<CooHookKey, number> = {
     cny_print: seasonality.isAfterJan18PrintCutoff ? 12 : 45,
     bfsg_risk: seasonality.isAfterJan18PrintCutoff ? 52 : 32,
     ecoback_de: seasonality.isAfterJan18PrintCutoff ? 36 : 23,
   };
+
+  if (mode === "sunday" && seoGeo7d) {
+    const aiPaid = nonNeg(seoGeo7d.ai_paid_conversions);
+    const searchPaid = nonNeg(seoGeo7d.search_paid_conversions);
+    if (aiPaid + searchPaid > 0) {
+      hookScores.bfsg_risk += searchPaid * 6 + aiPaid * 4;
+      hookScores.ecoback_de += aiPaid * 6 + searchPaid * 4;
+    }
+    for (const c of seoGeo7d.top_clusters ?? []) {
+      const clusterScore =
+        nonNeg(c.conversions_7d) * 14 +
+        nonNeg(c.ai_referred_views_7d) * 0.6 +
+        nonNeg(c.organic_views_7d) * 0.3;
+      if (clusterScore <= 0) continue;
+      if (c.cluster === "BFSG_STOREFRONT_GUIDE") {
+        hookScores.bfsg_risk += clusterScore;
+      } else if (
+        c.cluster === "VENDOR_COMPARISON_MATRIX" ||
+        c.cluster === "BATTERY_CATEGORY_PLAYBOOK"
+      ) {
+        hookScores.ecoback_de += clusterScore * 0.6;
+        if (!seasonality.isAfterJan18PrintCutoff) {
+          hookScores.cny_print += clusterScore * 0.4;
+        } else {
+          hookScores.bfsg_risk += clusterScore * 0.4;
+        }
+      } else if (c.cluster === "FREE_COMPLIANCE_MICROTOOL") {
+        if (!seasonality.isAfterJan18PrintCutoff) {
+          hookScores.cny_print += clusterScore * 0.55;
+        }
+        hookScores.bfsg_risk += clusterScore * 0.45;
+      }
+    }
+  }
 
   if (bundle.smbHooks7d.length > 0) {
     for (const row of bundle.smbHooks7d) {
@@ -1814,7 +1864,9 @@ export async function runCooAutonomousBrain(
     bundle,
     currentConfig,
     seasonality,
-    detDiagnosis.bottleneckStage
+    detDiagnosis.bottleneckStage,
+    input.seoGeo7d,
+    input.mode
   );
   const detCta = selectOptimalCtaMicrocopy(
     detHooks,

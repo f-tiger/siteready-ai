@@ -7,8 +7,17 @@ import {
   normalizeRequestHost,
   verifyTenantHostForGtin,
 } from "@/lib/dpp/tenant-host";
+import {
+  recordHumanGeoReferralHit,
+  shouldBlockGa4AndHumanDwellForRequest,
+} from "@/lib/seo/ai-referrer-tracker";
+import { resolveRobotsTagForPath } from "@/lib/seo/crawler-policy";
+import { buildGuideMarkdownResponse } from "@/lib/seo/seed-clusters";
 
 const GS1_ROUTE_RE = /^\/01\/([^/]+)(?:\/(21|10)\/([^/]+))?\/?$/;
+const GUIDE_ROUTE_RE = /^\/eu-battery\/guides\/([^/]+)\/([^/]+)\/?$/;
+const INDEXNOW_KEY_TXT_RE = /^\/([a-zA-Z0-9-]{8,128})\.txt$/;
+const STATIC_ROOT_TXT_NAMES = new Set(["robots", "llms", "llms-full"]);
 
 function prefersJsonLd(acceptHeader: string | null): boolean {
   if (!acceptHeader) return false;
@@ -21,9 +30,23 @@ function prefersJsonLd(acceptHeader: string | null): boolean {
   return ldIdx < htmlIdx;
 }
 
+function prefersMarkdown(acceptHeader: string | null): boolean {
+  if (!acceptHeader) return false;
+  const lower = acceptHeader.toLowerCase();
+  const mdIdx = lower.indexOf("text/markdown");
+  const xMdIdx = lower.indexOf("text/x-markdown");
+  const effectiveMdIdx =
+    mdIdx === -1 ? xMdIdx : xMdIdx === -1 ? mdIdx : Math.min(mdIdx, xMdIdx);
+  if (effectiveMdIdx === -1) return false;
+  const htmlIdx = lower.indexOf("text/html");
+  if (htmlIdx === -1) return true;
+  return effectiveMdIdx < htmlIdx;
+}
+
 function applyDppHeadersToNextResponse(
   res: NextResponse,
-  hasSensitiveToken: boolean
+  hasSensitiveToken: boolean,
+  robotsDirective: string | null
 ): NextResponse {
   const cacheControl = hasSensitiveToken
     ? "private, no-store"
@@ -34,6 +57,9 @@ function applyDppHeadersToNextResponse(
   dppHeaders.forEach((value, key) => {
     res.headers.set(key, value);
   });
+  if (robotsDirective) {
+    res.headers.set("X-Robots-Tag", robotsDirective);
+  }
   res.headers.delete("set-cookie");
   return res;
 }
@@ -62,44 +88,140 @@ export async function middleware(req: NextRequest): Promise<Response> {
     });
   }
 
-  // Attach `X-Robots-Tag: noindex` HTTP header on `/scorecard/eu-audit/[domain]` when opted out
-  if (pathname.startsWith("/scorecard/eu-audit/")) {
-    const rawSeg = pathname.slice("/scorecard/eu-audit/".length).split("/")[0] ?? "";
+  // Rewrite root IndexNow key file `/<32-hex>.txt` -> `/[indexnow_key].txt?key=<32-hex>`
+  const indexNowMatch = INDEXNOW_KEY_TXT_RE.exec(pathname);
+  if (
+    indexNowMatch &&
+    !STATIC_ROOT_TXT_NAMES.has(indexNowMatch[1].toLowerCase())
+  ) {
+    const rewriteUrl = req.nextUrl.clone();
+    rewriteUrl.pathname = "/[indexnow_key].txt";
+    rewriteUrl.searchParams.set("key", indexNowMatch[1]);
+    return NextResponse.rewrite(rewriteUrl);
+  }
+
+  // Bot/Crawler shield evaluation (short-circuits human dwell / GA4 / D1 referral writes on bots)
+  const userAgent = req.headers.get("user-agent");
+  const isCrawlerOrBlockedAnalytics = shouldBlockGa4AndHumanDwellForRequest({
+    userAgent,
+    secPurpose: req.headers.get("sec-purpose"),
+    purpose: req.headers.get("purpose"),
+    dnt: req.headers.get("dnt"),
+    secGpc: req.headers.get("sec-gpc"),
+  });
+
+  // Content negotiation on `/eu-battery/guides/[locale]/[slug]`: `Accept: text/markdown` or `?format=md`
+  const guideMatch = GUIDE_ROUTE_RE.exec(pathname);
+  if (
+    guideMatch &&
+    (searchParams.get("format")?.toLowerCase() === "md" ||
+      prefersMarkdown(req.headers.get("accept")))
+  ) {
+    return buildGuideMarkdownResponse(
+      decodeURIComponent(guideMatch[1]),
+      decodeURIComponent(guideMatch[2]),
+      req.nextUrl.origin
+    );
+  }
+
+  // Enforce `X-Robots-Tag: noindex, nofollow` on non-showcase `/scorecard/eu-audit/[domain]` and opted-out domains
+  if (pathname === "/scorecard/eu-audit" || pathname.startsWith("/scorecard/eu-audit/")) {
+    const rawSeg = pathname.startsWith("/scorecard/eu-audit/")
+      ? (pathname.slice("/scorecard/eu-audit/".length).split("/")[0] ?? "")
+      : "";
     let candidateDomain = "";
     try {
       candidateDomain = decodeURIComponent(rawSeg).trim().toLowerCase().replace(/\.+$/, "");
     } catch {
       candidateDomain = "";
     }
-    const nextRes = NextResponse.next();
+    let isOptedOut = false;
+    let isVerifiedSitemapShowcase = false;
     if (candidateDomain) {
       try {
         const env = await resolveDppEnv();
-        const optRow = await env.DB_EU.prepare(
-          "SELECT domain FROM gtm_public_optouts WHERE domain = ? LIMIT 1"
-        )
-          .bind(candidateDomain)
-          .first<{ domain: string }>()
-          .catch(() => null);
-        if (optRow?.domain) {
-          nextRes.headers.set("X-Robots-Tag", "noindex");
-        }
+        const [optRow, leadRow] = await Promise.all([
+          env.DB_EU.prepare(
+            "SELECT domain FROM gtm_public_optouts WHERE domain = ? LIMIT 1"
+          )
+            .bind(candidateDomain)
+            .first<{ domain: string }>()
+            .catch(() => null),
+          env.DB_EU.prepare(
+            "SELECT audit_live_verified FROM gtm_leads WHERE domain = ? AND audit_live_verified = 1 LIMIT 1"
+          )
+            .bind(candidateDomain)
+            .first<{ audit_live_verified: number }>()
+            .catch(() => null),
+        ]);
+        isOptedOut = Boolean(optRow?.domain);
+        isVerifiedSitemapShowcase = Number(leadRow?.audit_live_verified ?? 0) === 1;
       } catch {
         // Non-blocking if DB_EU binding is absent
       }
     }
+    const isShowcaseScorecard =
+      (searchParams.get("showcase") === "1" || isVerifiedSitemapShowcase) && !isOptedOut;
+    const robotsTag = isOptedOut
+      ? "noindex"
+      : resolveRobotsTagForPath(pathname, {
+          isShowcaseScorecard,
+          isOptedOut: false,
+        });
+    const reqHeaders = new Headers(req.headers);
+    if (isCrawlerOrBlockedAnalytics) {
+      reqHeaders.set("x-siteready-crawler-shield", "1");
+    }
+    const nextRes = NextResponse.next({ request: { headers: reqHeaders } });
+    if (robotsTag) {
+      nextRes.headers.set("X-Robots-Tag", robotsTag);
+    }
     return nextRes;
   }
 
-  // Leave all existing SiteReady marketing, core API, and fleet-account routes untouched
+  // Non-GS1 public marketing, guide, micro-tool, core API, and fleet-account routes
   if (!isGs1Path) {
-    return NextResponse.next();
+    const referer = req.headers.get("referer");
+    const utmSource = searchParams.get("utm_source");
+    const isTrackablePublicGet =
+      req.method === "GET" &&
+      !pathname.startsWith("/api/") &&
+      !pathname.startsWith("/auth/") &&
+      (Boolean(referer) || Boolean(utmSource));
+
+    if (isTrackablePublicGet && !isCrawlerOrBlockedAnalytics) {
+      try {
+        const env = await resolveDppEnv();
+        await recordHumanGeoReferralHit(env.DB_EU, {
+          landingPath: `${pathname}${req.nextUrl.search}`,
+          referer,
+          utmSource,
+          userAgent,
+          secPurpose: req.headers.get("sec-purpose"),
+          purpose: req.headers.get("purpose"),
+        }).catch(() => null);
+      } catch {
+        // Non-blocking if DB_EU binding is absent in unit tests
+      }
+    }
+
+    const reqHeaders = new Headers(req.headers);
+    if (isCrawlerOrBlockedAnalytics) {
+      reqHeaders.set("x-siteready-crawler-shield", "1");
+    }
+    const nextRes = NextResponse.next({ request: { headers: reqHeaders } });
+    const robotsTag = resolveRobotsTagForPath(pathname);
+    if (robotsTag) {
+      nextRes.headers.set("X-Robots-Tag", robotsTag);
+    }
+    return nextRes;
   }
 
   const match = GS1_ROUTE_RE.exec(pathname);
   const gtinSegment = match?.[1];
   const aiSegment = match?.[2];
   const idSegment = match?.[3];
+  const gs1RobotsTag = resolveRobotsTagForPath(pathname);
 
   // Enforce BYOC custom CNAME tenant isolation at the Edge middleware boundary
   if (!isDefaultHost && gtinSegment) {
@@ -137,7 +259,7 @@ export async function middleware(req: NextRequest): Promise<Response> {
     const rewritten = NextResponse.rewrite(rewriteUrl, {
       request: { headers: requestHeaders },
     });
-    return applyDppHeadersToNextResponse(rewritten, hasSensitiveToken);
+    return applyDppHeadersToNextResponse(rewritten, hasSensitiveToken, gs1RobotsTag);
   }
 
   const requestHeaders = new Headers(req.headers);
@@ -145,7 +267,7 @@ export async function middleware(req: NextRequest): Promise<Response> {
   const res = NextResponse.next({
     request: { headers: requestHeaders },
   });
-  return applyDppHeadersToNextResponse(res, hasSensitiveToken);
+  return applyDppHeadersToNextResponse(res, hasSensitiveToken, gs1RobotsTag);
 }
 
 export const config = {

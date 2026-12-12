@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import { isKnownBotOrCrawlerUserAgent } from "@/lib/seo/ai-referrer-tracker";
 
 export const FLEET_GA4_ID = "G-FZXLMBB5QB";
 export const FLEET_GA4_CHOICE_KEY = "fleet_ga4_choice_v1";
@@ -43,7 +44,13 @@ export function shouldEnableFleetGa4(params: {
   if (params.webdriver === true) return false;
   if (params.doNotTrack === "1") return false;
   if (params.globalPrivacyControl === true) return false;
-  if (params.userAgent && BOT_OR_PROBE_UA_RE.test(params.userAgent)) return false;
+  if (
+    params.userAgent &&
+    (BOT_OR_PROBE_UA_RE.test(params.userAgent) ||
+      isKnownBotOrCrawlerUserAgent(params.userAgent))
+  ) {
+    return false;
+  }
 
   try {
     const q = new URLSearchParams(params.search);

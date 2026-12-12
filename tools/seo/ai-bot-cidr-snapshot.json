@@ -1,0 +1,88 @@
+{
+  "version": "2026.12.1",
+  "updated_at": "2026-12-11T00:00:00.000Z",
+  "sources": [
+    "https://openai.com/searchbot.json",
+    "https://openai.com/chatgpt-user.json",
+    "https://www.perplexity.ai/perplexitybot.json",
+    "https://claude.com/crawling/bots.json"
+  ],
+  "providers": {
+    "openai": {
+      "agents": ["OAI-SearchBot", "ChatGPT-User"],
+      "ipv4_prefixes": [
+        "20.171.206.0/24",
+        "23.98.142.176/28",
+        "40.84.180.0/22",
+        "40.84.221.208/28",
+        "52.230.152.0/24",
+        "172.182.204.0/24"
+      ],
+      "ipv6_prefixes": [
+        "2603:1030:7::/48",
+        "2603:1030:208::/48"
+      ]
+    },
+    "perplexity": {
+      "agents": ["PerplexityBot", "Perplexity-User"],
+      "ipv4_prefixes": [
+        "3.224.62.48/28",
+        "18.97.9.96/27",
+        "44.208.221.192/28",
+        "107.20.236.16/28"
+      ],
+      "ipv6_prefixes": [
+        "2600:1f18:2480::/48"
+      ]
+    },
+    "anthropic": {
+      "agents": ["Claude-SearchBot", "Claude-User", "ClaudeBot"],
+      "ipv4_prefixes": [
+        "34.162.46.96/28",
+        "34.162.102.80/28",
+        "160.79.104.0/23"
+      ],
+      "ipv6_prefixes": [
+        "2607:6bc0::/48"
+      ]
+    }
+  },
+  "prefixes": [
+    { "ipv4Prefix": "3.224.62.48/28", "provider": "perplexity" },
+    { "ipv4Prefix": "18.97.9.96/27", "provider": "perplexity" },
+    { "ipv4Prefix": "20.171.206.0/24", "provider": "openai" },
+    { "ipv4Prefix": "23.98.142.176/28", "provider": "openai" },
+    { "ipv4Prefix": "34.162.46.96/28", "provider": "anthropic" },
+    { "ipv4Prefix": "34.162.102.80/28", "provider": "anthropic" },
+    { "ipv4Prefix": "40.84.180.0/22", "provider": "openai" },
+    { "ipv4Prefix": "40.84.221.208/28", "provider": "openai" },
+    { "ipv4Prefix": "44.208.221.192/28", "provider": "perplexity" },
+    { "ipv4Prefix": "52.230.152.0/24", "provider": "openai" },
+    { "ipv4Prefix": "107.20.236.16/28", "provider": "perplexity" },
+    { "ipv4Prefix": "160.79.104.0/23", "provider": "anthropic" },
+    { "ipv4Prefix": "172.182.204.0/24", "provider": "openai" },
+    { "ipv6Prefix": "2600:1f18:2480::/48", "provider": "perplexity" },
+    { "ipv6Prefix": "2603:1030:7::/48", "provider": "openai" },
+    { "ipv6Prefix": "2603:1030:208::/48", "provider": "openai" },
+    { "ipv6Prefix": "2607:6bc0::/48", "provider": "anthropic" }
+  ],
+  "cidrs": [
+    "3.224.62.48/28",
+    "18.97.9.96/27",
+    "20.171.206.0/24",
+    "23.98.142.176/28",
+    "34.162.46.96/28",
+    "34.162.102.80/28",
+    "40.84.180.0/22",
+    "40.84.221.208/28",
+    "44.208.221.192/28",
+    "52.230.152.0/24",
+    "107.20.236.16/28",
+    "160.79.104.0/23",
+    "172.182.204.0/24",
+    "2600:1f18:2480::/48",
+    "2603:1030:7::/48",
+    "2603:1030:208::/48",
+    "2607:6bc0::/48"
+  ]
+}

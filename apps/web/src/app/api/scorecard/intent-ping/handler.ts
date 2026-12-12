@@ -17,6 +17,10 @@ import {
   isGtmIntentEventType,
   targetLeadStatusForIntentEvent,
 } from "@/lib/gtm/human-intent-guard";
+import {
+  attributeGeoReferralConversion,
+  isKnownBotOrCrawlerUserAgent,
+} from "@/lib/seo/ai-referrer-tracker";
 import { DEFAULT_SITE_ORIGIN, normalizeDomainSlug } from "@/lib/site-config";
 
 export const dynamic = "force-dynamic";
@@ -227,7 +231,8 @@ export async function handleIntentPingPost(
 
   const eventType = payload.event_type;
 
-  // 2. Anti-Sandbox & Bot Guard -> HTTP 202 { accepted: false, droppedReason } so scanners never retry
+  // 2. Hard Crawler & Anti-Sandbox Bot Guard -> HTTP 202 { accepted: false, droppedReason }
+  const uaHeader = req.headers.get("user-agent");
   const guardResult = evaluateHumanIntentGuard({
     headers: req.headers,
     event_type: eventType,
@@ -243,6 +248,19 @@ export async function handleIntentPingPost(
       {
         accepted: false,
         droppedReason: guardResult.droppedReason,
+      },
+      202
+    );
+  }
+
+  if (
+    isKnownBotOrCrawlerUserAgent(uaHeader) ||
+    req.headers.get("x-siteready-crawler-shield") === "1"
+  ) {
+    return jsonNoCookie(
+      {
+        accepted: false,
+        droppedReason: "bot_scanner_blocked:crawler_shield",
       },
       202
     );
@@ -277,6 +295,22 @@ export async function handleIntentPingPost(
   )
     .bind(eventId, domain, eventType, countryCode, city, sessionHash, nowIso)
     .run();
+
+  // Roll up verified human intent back to Round-7 SEO/GEO referral session (non-fatal if table absent)
+  await attributeGeoReferralConversion(env.DB_EU, {
+    refId:
+      typeof payload.geo_ref_id === "string"
+        ? payload.geo_ref_id
+        : typeof payload.ref_id === "string"
+          ? payload.ref_id
+          : null,
+    landingPath:
+      typeof payload.landing_path === "string" && payload.landing_path.trim()
+        ? payload.landing_path.trim()
+        : `/scorecard/eu-audit/${domain}`,
+    stage: "INTENT",
+    nowIso,
+  }).catch(() => null);
 
   // 4. Advance gtm_leads.outreach_status strictly monotonically (never downgrading higher states)
   const leadRow = await env.DB_EU.prepare(

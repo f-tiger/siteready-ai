@@ -1,4 +1,9 @@
 import type { MetadataRoute } from "next";
+import {
+  ALLOWED_SEARCH_AND_AI_AGENTS,
+  DISALLOWED_CRAWL_PATHS,
+  PUBLIC_ALLOWED_GEO_PATHS,
+} from "@/lib/seo/crawler-policy";
 import { getSiteOrigin } from "@/lib/site-config";
 
 export default function robots(): MetadataRoute.Robots {
@@ -6,18 +11,14 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {
-        userAgent: [
-          "*",
-          "GPTBot",
-          "OAI-SearchBot",
-          "ChatGPT-User",
-          "ClaudeBot",
-          "PerplexityBot",
-          "Google-Extended",
-          "Applebot-Extended",
-        ],
+        userAgent: [...ALLOWED_SEARCH_AND_AI_AGENTS],
+        allow: [...PUBLIC_ALLOWED_GEO_PATHS],
+        disallow: [...DISALLOWED_CRAWL_PATHS],
+      },
+      {
+        userAgent: "*",
         allow: "/",
-        disallow: ["/api/unlock", "/api/checkout", "/api/webhooks/", "/unlock", "/report"],
+        disallow: [...DISALLOWED_CRAWL_PATHS],
       },
     ],
     sitemap: `${origin}/sitemap.xml`,
