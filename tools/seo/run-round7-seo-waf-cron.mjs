@@ -36,12 +36,23 @@ export const PROBE_USER_AGENT = "FleetAnalyticsProbe/1.0 SiteReadyAI-Round7SeoWa
 export const DEFAULT_PROGRAMMATIC_PATHS = Object.freeze([
   "/llms.txt",
   "/llms-full.txt",
-  "/eu-battery/guides/de/eu-batterieverordnung-2027-dpp",
-  "/eu-battery/guides/en/eu-battery-regulation-2027-dpp-playbook",
-  "/eu-battery/guides/zh/eu-battery-dpp-2027-exporter-guide",
-  "/eu-battery/guides/de/bfsg-barrierefreiheit-online-shop-2026",
-  "/eu-battery/tools/gs1-gtin14-check-digit-validator",
-  "/eu-battery/tools/cmyk-k100-qr-print-preflight",
+  "/eu-battery/guides/en/lmt-ebike-battery-passport-2027",
+  "/eu-battery/guides/de/lmt-ebike-battery-passport-2027",
+  "/eu-battery/guides/zh/lmt-ebike-battery-passport-2027",
+  "/eu-battery/guides/en/balcony-storage-over-2kwh-dpp-checklist",
+  "/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist",
+  "/eu-battery/guides/zh/balcony-storage-over-2kwh-dpp-checklist",
+  "/eu-battery/guides/en/portable-power-under-2kwh-art13-qr-guide",
+  "/eu-battery/guides/de/portable-power-under-2kwh-art13-qr-guide",
+  "/eu-battery/guides/zh/portable-power-under-2kwh-art13-qr-guide",
+  "/eu-battery/guides/en/shopify-woocommerce-bfsg-warning-letter-defense",
+  "/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense",
+  "/eu-battery/guides/zh/shopify-woocommerce-bfsg-warning-letter-defense",
+  "/eu-battery/guides/en/eu-battery-dpp-cost-comparison-matrix",
+  "/eu-battery/guides/de/eu-battery-dpp-cost-comparison-matrix",
+  "/eu-battery/guides/zh/eu-battery-dpp-cost-comparison-matrix",
+  "/eu-battery/tools/gs1-battery-qr-checker",
+  "/eu-battery/tools/bfsg-statement-generator",
 ]);
 
 const NEGATIVE_ICP_TOKEN_RE =
@@ -581,6 +592,17 @@ export async function runRound7SeoWafCron(options = {}) {
             logs: wafLogRows,
           }),
         });
+        await fetchFn(`${prodBaseUrl}/api/internal/gtm-telemetry`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${gtmAdminToken}`,
+            "content-type": "application/json",
+            "user-agent": PROBE_USER_AGENT,
+          },
+          body: JSON.stringify({
+            action: "seed_programmatic_seo",
+          }),
+        }).catch(() => null);
         telemetryPersistence = {
           persisted: Boolean(telRes.ok),
           target: "remote_gtm_telemetry",
