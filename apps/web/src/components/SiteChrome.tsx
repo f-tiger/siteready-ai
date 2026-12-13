@@ -128,6 +128,12 @@ export function SiteFooter() {
             <Link href="/eu-battery" className="hover:text-slate-200 transition">
               EU Battery DPP
             </Link>
+            <Link href="/eu-battery-passport-qr-generator" className="hover:text-slate-200 transition">
+              Battery QR Generator
+            </Link>
+            <Link href="/bfsg-accessibility-checker" className="hover:text-slate-200 transition">
+              BFSG Checker
+            </Link>
             <Link href="/benchmarks" className="hover:text-slate-200 transition">
               Live Benchmarks
             </Link>

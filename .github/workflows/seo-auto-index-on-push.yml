@@ -1,0 +1,63 @@
+name: Continuous Post-Deploy SEO & GEO Fleet Auto-Indexing
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/web/src/app/**"
+      - "apps/web/src/lib/seo/**"
+      - "apps/web/src/lib/site-llms-txt.ts"
+      - "apps/web/src/data/benchmark-snapshot.json"
+      - "tools/seo/post-deploy-fleet-index-sync.mjs"
+      - ".github/workflows/seo-auto-index-on-push.yml"
+  schedule:
+    # Daily 03:25 UTC — keep siteready.agiscorecard.com, agiscorecard.com & getecoback.com fresh in IndexNow & GSC
+    - cron: "25 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run deterministic offline dry-run"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seo-auto-index-on-push
+  cancel-in-progress: false
+
+jobs:
+  auto-index-fleet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Wait for Cloudflare Workers Builds propagation on push
+        if: ${{ github.event_name == 'push' && inputs.dry_run != true }}
+        run: sleep 55
+
+      - name: Run 3-Domain SEO/GEO Crawler Health Check + IndexNow + GSC Sitemap Sync
+        env:
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          GSC_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GSC_SERVICE_ACCOUNT_JSON_BASE64 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ZONE_ID_SITEREADY: ${{ secrets.CLOUDFLARE_ZONE_ID_SITEREADY || vars.CLOUDFLARE_ZONE_ID_SITEREADY }}
+          CLOUDFLARE_ZONE_ID_ECOBACK: ${{ secrets.CLOUDFLARE_ZONE_ID_ECOBACK || vars.CLOUDFLARE_ZONE_ID_ECOBACK }}
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY || vars.INDEXNOW_KEY || 'e8a4f92c1b7d4e6a9c3f0b2d5e7a8c1f' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "${INPUT_DRY_RUN}" = "true" ]; then
+            node tools/seo/post-deploy-fleet-index-sync.mjs --dry-run
+          else
+            node tools/seo/post-deploy-fleet-index-sync.mjs
+          fi

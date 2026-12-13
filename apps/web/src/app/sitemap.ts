@@ -27,6 +27,18 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.95,
     },
     {
+      url: `${origin}/eu-battery-passport-qr-generator`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.96,
+    },
+    {
+      url: `${origin}/bfsg-accessibility-checker`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.96,
+    },
+    {
       url: `${origin}/de/lieferanten-batteriepass-check`,
       lastModified: now,
       changeFrequency: "weekly",

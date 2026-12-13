@@ -39,8 +39,11 @@ export const DISALLOWED_CRAWL_PATHS = [
 
 export const PUBLIC_ALLOWED_GEO_PATHS = [
   "/api/mcp$",
+  "/.well-known/mcp.json",
   "/",
   "/ai-agent-readiness-checker",
+  "/eu-battery-passport-qr-generator",
+  "/bfsg-accessibility-checker",
   "/llms.txt",
   "/llms-full.txt",
   "/eu-battery",

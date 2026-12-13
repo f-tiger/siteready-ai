@@ -152,9 +152,15 @@ export async function middleware(req: NextRequest): Promise<Response> {
   const isGs1Path = pathname === "/01" || pathname.startsWith("/01/");
   const isPreGtinShortlinkPath = pathname === "/p" || pathname.startsWith("/p/");
 
+  const isFleetIndexNowKeyHost =
+    (normalizedHost === "agiscorecard.com" || normalizedHost === "getecoback.com") &&
+    INDEXNOW_KEY_TXT_RE.test(pathname) &&
+    !STATIC_ROOT_TXT_NAMES.has(pathname.slice(1, -4).toLowerCase());
+
   // Custom BYOC CNAME (`Host: id.customer.de`) may only serve GS1 `/01/*`, Pre-GTIN `/p/*`, and `/api/dpp/*`
   if (
     !isDefaultHost &&
+    !isFleetIndexNowKeyHost &&
     !isGs1Path &&
     !isPreGtinShortlinkPath &&
     !pathname.startsWith("/api/dpp/")

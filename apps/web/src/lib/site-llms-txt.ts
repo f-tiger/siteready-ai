@@ -47,6 +47,16 @@ export function buildSiteReadyLlmsTxt(origin = getSiteOrigin()): string {
           note: "Run deterministic HTML accessibility checks covering ~35% of machine-testable WCAG 2.2 AA criteria",
         },
         {
+          label: "German BFSG and EU Accessibility Act Storefront Checker",
+          path: "/bfsg-accessibility-checker",
+          note: "Audit Shopify, WooCommerce, and EU D2C storefronts for WCAG 2.2 AA baseline rules and Section 14 BFSG statements",
+        },
+        {
+          label: "EU Battery Passport GS1 Digital Link QR Code Generator",
+          path: "/eu-battery-passport-qr-generator",
+          note: "Compile Regulation EU 2023/1542 CMYK K100 QR vectors, cookie-free /01/GTIN views, and BYOC Worker Escape Hatch bundles",
+        },
+        {
           label: "Live Web AI-Readiness & Accessibility Benchmarks",
           path: "/benchmarks",
           note: "Ground-truth public audit scorecards across major developer and web documentation properties",
