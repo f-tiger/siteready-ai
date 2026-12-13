@@ -2,29 +2,29 @@ name: Autonomous GTM Engine Loop (06:30 Discovery / 09:00-18:00 Dispatch / 22:00
 
 on:
   schedule:
-    # 06:30 UTC+8 (22:30 UTC previous day) — SMB seed discovery, UWG § 7 partition, CN_HK queue build & IndexNow
-    - cron: "30 22 * * *"
-    # 09:00–18:00 UTC+8 (01:00–10:00 UTC) — Hourly self-throttling warm-up jitter dispatcher
-    - cron: "0 1-10 * * *"
-    # 22:00 UTC+8 (14:00 UTC) — Evening IC stop-loss governance & cohort self-pruning (weight -> 20)
-    - cron: "0 14 * * *"
+    # 06:37 UTC+8 (22:37 UTC previous day, off :30 peak) — SMB seed discovery, UWG § 7 partition, CN_HK queue build & IndexNow
+    - cron: "37 22 * * *"
+    # 10:17, 14:17, 18:17, 22:17 UTC+8 (02:17, 06:17, 10:17, 14:17 UTC, off :00 peak) — Staggered warm-up & catch-up dispatcher
+    - cron: "17 2,6,10,14 * * *"
+    # 22:23 UTC+8 (14:23 UTC, off :00 peak) — Evening IC stop-loss governance & cohort self-pruning (weight -> 20)
+    - cron: "23 14 * * *"
   workflow_dispatch:
     inputs:
       slot:
         description: "Operational slot to run (discovery | dispatch | governance | all)"
         required: false
         type: choice
-        default: "discovery"
+        default: "dispatch"
         options:
           - "discovery"
           - "dispatch"
           - "governance"
           - "all"
       prime_initial_seeds:
-        description: "Prime curated German/EU SMB seeds (discover -> harvest -> 3-Cut audit -> DB_EU sync -> staggered CN_HK queue)"
+        description: "Prime curated German/EU SMB seeds on discovery/all (discover -> harvest -> 3-Cut audit -> DB_EU sync -> staggered CN_HK queue)"
         required: false
         type: boolean
-        default: true
+        default: false
       prime_limit:
         description: "Max SMB storefronts to discover & harvest on manual priming (default: 165)"
         required: false
@@ -125,7 +125,9 @@ jobs:
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
-          GTM_ENFORCE_WORKING_WINDOW: "true"
+          # Queue items already carry staggered 09:00-18:00 UTC+8 scheduled_for timestamps;
+          # default to false so GitHub Actions schedule delays (5-15h) catch up due quota instead of deadlocking at 0 sends.
+          GTM_ENFORCE_WORKING_WINDOW: ${{ vars.GTM_ENFORCE_WORKING_WINDOW || 'false' }}
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
           OUTREACH_FROM_EMAIL: ${{ secrets.OUTREACH_FROM_EMAIL || vars.OUTREACH_FROM_EMAIL || 'SiteReady EU Compliance <audit@mail.siteready-eu.com>' }}
           OUTREACH_SENDER_DOMAIN: ${{ secrets.OUTREACH_SENDER_DOMAIN || vars.OUTREACH_SENDER_DOMAIN || 'mail.siteready-eu.com' }}
@@ -145,17 +147,17 @@ jobs:
           SLOT="discovery"
           if [ "${EVENT_NAME}" = "schedule" ]; then
             case "${EVENT_SCHEDULE}" in
-              "30 22 * * *")
+              "37 22 * * *"|"30 22 * * *")
                 SLOT="discovery"
                 ;;
-              "0 1-10 * * *")
+              "17 2,6,10,14 * * *"|"0 1-10 * * *")
                 SLOT="dispatch"
                 ;;
-              "0 14 * * *")
+              "23 14 * * *"|"0 14 * * *")
                 SLOT="governance"
                 ;;
               *)
-                SLOT="discovery"
+                SLOT="dispatch"
                 ;;
             esac
           elif [ -n "${INPUT_SLOT}" ]; then
@@ -171,7 +173,7 @@ jobs:
               echo "[autonomous-gtm-loop] GTM_LIVE_DISPATCH_ENABLED=false on dispatch slot -> running --dry-run"
               DRY_FLAG="--dry-run"
             else
-              echo "[autonomous-gtm-loop] Live execution active for slot=${SLOT} (day-1 warm-up cap <=10/day enforced)"
+              echo "[autonomous-gtm-loop] Live execution active for slot=${SLOT} (warm-up daily quota ramp enforced)"
               DRY_FLAG=""
             fi
           else
@@ -187,7 +189,7 @@ jobs:
           fi
 
           PRIME_LIMIT="${INPUT_PRIME_LIMIT:-165}"
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PRIME_SEEDS}" = "true" ] && [ -z "${DRY_FLAG}" ]; then
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PRIME_SEEDS}" = "true" ] && [ -z "${DRY_FLAG}" ] && { [ "${SLOT}" = "discovery" ] || [ "${SLOT}" = "all" ]; }; then
             echo "[autonomous-gtm-loop] Priming up to ${PRIME_LIMIT} live German/EU SMB storefronts into DB_EU..."
             node tools/gtm/discover-de-seeds.mjs \
               --limit "${PRIME_LIMIT}" \
@@ -204,6 +206,15 @@ jobs:
               --slot "${SLOT}" \
               ${DRY_FLAG} \
               --out "/tmp/autonomous-gtm-artifacts/${SLOT}-report.json"
+          fi
+
+          # Idempotent catch-up dispatch on scheduled discovery/governance runs:
+          # if GitHub Actions dropped or delayed the dedicated dispatch cron, drain any due scheduled_for <= nowIso items up to remaining daily quota.
+          if [ "${EVENT_NAME}" = "schedule" ] && [ "${SLOT}" != "dispatch" ] && [ "${SLOT}" != "all" ] && [ -z "${DRY_FLAG}" ] && [ "${GTM_LIVE_DISPATCH_ENABLED}" != "false" ]; then
+            echo "[autonomous-gtm-loop] Running idempotent catch-up dispatch check after scheduled ${SLOT} slot..."
+            node tools/gtm/run-autonomous-cycle.mjs \
+              --slot dispatch \
+              --out "/tmp/autonomous-gtm-artifacts/catchup-dispatch-report.json"
           fi
 
       - name: Upload Autonomous GTM Cycle Report
