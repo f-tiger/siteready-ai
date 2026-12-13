@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
+  isBpjAutoProductId,
+  resolveBpjTier,
+} from "@/app/api/internal/bpj-creem-verify/handler";
+import {
   type DppCreemWebhookEvent,
   handleDppCreemWebhook,
   isDppCreemProductId,
@@ -139,6 +143,53 @@ export async function handleCreemWebhookPost(
     );
   }
 
+  // Delegate BaiPiaoJi autonomous $29/$79 vendor placements so they auto-publish on baipiaoji.com
+  // without polluting SiteReady GA4 or SiteReady funnel telemetry.
+  const bpjBridgeSecret =
+    cfEnv?.BPJ_AUTO_FULFILL_SECRET?.trim() ||
+    process.env.BPJ_AUTO_FULFILL_SECRET?.trim() ||
+    "";
+  const fetchFn = deps?.fetchFn ?? globalThis.fetch;
+
+  if (isBpjAutoProductId(productId)) {
+    let forwarded = false;
+    if (bpjBridgeSecret && typeof fetchFn === "function") {
+      try {
+        const fwdRes = await fetchFn("https://baipiaoji.com/api/vendor-auto-fulfill", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bpjBridgeSecret}`,
+            "content-type": "application/json",
+            "user-agent": "FleetAnalyticsProbe/1.0 SiteReady-CreemForwarder/1.0",
+          },
+          body: JSON.stringify({
+            action:
+              event.eventType === "refund.created" || event.eventType === "dispute.created"
+                ? "revoke"
+                : "fulfill",
+            event_id: event.id,
+            event_type: event.eventType,
+            product_id: productId,
+            tier: resolveBpjTier(productId),
+            object: event.object ?? {},
+          }),
+        });
+        forwarded = fwdRes.ok;
+      } catch {
+        forwarded = false;
+      }
+    }
+    return NextResponse.json(
+      {
+        received: true,
+        eventId: event.id,
+        routedTo: "baipiaoji_auto_fulfill",
+        forwarded,
+      },
+      { status: 200 }
+    );
+  }
+
   const tier = resolveTierFromProductId(productId) ?? event.object?.metadata?.tier ?? null;
 
   switch (event.eventType) {
@@ -264,6 +315,23 @@ export async function handleCreemWebhookPost(
           tier,
         })
       );
+      // Refund/dispute payloads may omit `product` at top level; forward non-blocking revoke check to BPJ.
+      if (bpjBridgeSecret && typeof fetchFn === "function") {
+        await fetchFn("https://baipiaoji.com/api/vendor-auto-fulfill", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${bpjBridgeSecret}`,
+            "content-type": "application/json",
+            "user-agent": "FleetAnalyticsProbe/1.0 SiteReady-CreemForwarder/1.0",
+          },
+          body: JSON.stringify({
+            action: "revoke",
+            event_id: event.id,
+            event_type: event.eventType,
+            object: event.object ?? {},
+          }),
+        }).catch(() => null);
+      }
       break;
     }
     default: {
