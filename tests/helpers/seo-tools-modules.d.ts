@@ -94,11 +94,17 @@ declare module "*/tools/gtm/auto-dispatcher.mjs" {
   export function assertSafeOutreachFromEmail(fromEmail: unknown): Record<string, any>;
   export function sanitizeHttpErrorBody(rawText: unknown, maxLen?: number): string;
   export function detectCloudflareWafChallenge(res: unknown, bodyText?: string): boolean;
+  export function buildPenaltyFirstVisualEmail(input: Record<string, any>): {
+    subject: string;
+    html: string;
+    text: string;
+  };
   export function formatResendEmailPayload(input: Record<string, any>): {
     from: string;
     to: string[];
     subject: string;
     text: string;
+    html?: string;
     headers?: Record<string, string>;
   };
   export function computeDailyWarmupQuota(input?: Record<string, any>): number;

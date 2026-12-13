@@ -40,6 +40,16 @@ on:
         required: false
         type: boolean
         default: false
+      requeue_historical_initial:
+        description: "Re-queue historical SENT INITIAL_CNY_AUDIT CN_HK leads for upgraded template resend"
+        required: false
+        type: boolean
+        default: false
+      override_daily_quota:
+        description: "Optional one-time daily quota override for manual dispatch (1..50, blank uses normal ramp)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -124,6 +134,8 @@ jobs:
           INPUT_PRIME_SEEDS: ${{ inputs.prime_initial_seeds }}
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_REQUEUE_HISTORICAL: ${{ inputs.requeue_historical_initial }}
+          GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
           # Queue items already carry staggered 09:00-18:00 UTC+8 scheduled_for timestamps;
           # default to false so GitHub Actions schedule delays (5-15h) catch up due quota instead of deadlocking at 0 sends.
@@ -179,6 +191,26 @@ jobs:
           else
             echo "[autonomous-gtm-loop] GTM_ADMIN_TOKEN unset -> falling back safely to --dry-run"
             DRY_FLAG="--dry-run"
+          fi
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_REQUEUE_HISTORICAL}" = "true" ] && [ -z "${DRY_FLAG}" ]; then
+            echo "[autonomous-gtm-loop] Re-queueing eligible historical SENT INITIAL_CNY_AUDIT CN_HK leads..."
+            node --input-type=module -e '
+              const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
+              const token = (process.env.GTM_ADMIN_TOKEN || "").trim();
+              const res = await fetch(`${origin}/api/internal/gtm-telemetry`, {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                  "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutoDispatcher/1.0"
+                },
+                body: JSON.stringify({ action: "requeue_sent_initial" })
+              });
+              const body = await res.json().catch(() => ({}));
+              console.log(JSON.stringify({ status: res.status, ...body }, null, 2));
+              if (!res.ok) process.exit(1);
+            '
           fi
 
           if [ -z "${DRY_FLAG}" ] && { [ "${SLOT}" = "discovery" ] || [ "${SLOT}" = "all" ]; }; then

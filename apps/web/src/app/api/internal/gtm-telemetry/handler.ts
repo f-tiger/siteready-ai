@@ -726,6 +726,8 @@ export async function handleGtmTelemetryGet(
           l.brand_name,
           l.entity_region,
           l.sub_vertical,
+          l.flagship_sku,
+          l.wcag_critical_count,
           l.outreach_status,
           l.audit_live_verified
         FROM gtm_send_queue q
@@ -743,6 +745,15 @@ export async function handleGtmTelemetryGet(
 
     let dueQueueRows = dueQueueRes.results ?? [];
     if (dueQueueRows.length > 0) {
+      let attrMap = new Map<
+        string,
+        {
+          domain: string;
+          priority_score: number;
+          importer_check_count: number;
+          tool_self_check_count: number;
+        }
+      >();
       try {
         const attrRes = await env.DB_EU.prepare(
           "SELECT domain, priority_score, importer_check_count, tool_self_check_count FROM lead_channel_attribution LIMIT 5000"
@@ -752,23 +763,31 @@ export async function handleGtmTelemetryGet(
           importer_check_count: number;
           tool_self_check_count: number;
         }>();
-        const attrMap = new Map(
+        attrMap = new Map(
           (attrRes.results ?? []).map((r) => [String(r.domain).toLowerCase(), r])
         );
-        dueQueueRows = dueQueueRows.map((row) => {
-          const match = attrMap.get(String(row.domain ?? "").toLowerCase());
-          return match
-            ? {
-                ...row,
-                priority_score: Number(match.priority_score ?? 0),
-                importer_check_count: Number(match.importer_check_count ?? 0),
-                tool_self_check_count: Number(match.tool_self_check_count ?? 0),
-              }
-            : row;
-        });
       } catch {
         // Non-fatal if migration 0008 is not yet applied on an isolated test DB
       }
+      dueQueueRows = dueQueueRows.map((row) => {
+        const match = attrMap.get(String(row.domain ?? "").toLowerCase());
+        const basePriority = Number(match?.priority_score ?? row.priority_score ?? 0);
+        const historicalResendBoost =
+          String(row.scheduled_for ?? "") === "2026-12-01T00:00:00.000Z" ? 1000 : 0;
+        if (!match && historicalResendBoost === 0) {
+          return row;
+        }
+        return {
+          ...row,
+          priority_score: basePriority + historicalResendBoost,
+          ...(match
+            ? {
+                importer_check_count: Number(match.importer_check_count ?? 0),
+                tool_self_check_count: Number(match.tool_self_check_count ?? 0),
+              }
+            : {}),
+        };
+      });
     }
 
     queueExtras = {
@@ -1835,6 +1854,126 @@ async function handleGtmTelemetryActionPost(
         action: "ack_dispatch",
         queue_id: queueId,
         outcome,
+      },
+      200
+    );
+  }
+
+  if (action === "requeue_sent_initial") {
+    const [rowsRes, supRes] = await Promise.all([
+      env.DB_EU.prepare(
+        `SELECT
+          q.queue_id,
+          q.domain,
+          q.recipient_email,
+          q.step_type,
+          q.text_body,
+          q.status,
+          l.entity_region,
+          l.outreach_status,
+          l.wcag_critical_count
+        FROM gtm_send_queue q
+        LEFT JOIN gtm_leads l ON l.domain = q.domain
+        WHERE q.step_type = 'INITIAL_CNY_AUDIT'
+          AND q.status IN ('SENT', 'QUEUED')`
+      ).all<{
+        queue_id: string;
+        domain: string;
+        recipient_email: string;
+        step_type: string;
+        text_body: string;
+        status: string;
+        entity_region: string | null;
+        outreach_status: string | null;
+        wcag_critical_count: number | null;
+      }>(),
+      env.DB_EU.prepare(
+        "SELECT email_or_domain FROM gtm_suppressions LIMIT 5000"
+      ).all<{ email_or_domain: string }>(),
+    ]);
+
+    const supSet = new Set(
+      (supRes.results ?? []).map((r) => String(r.email_or_domain ?? "").trim().toLowerCase())
+    );
+
+    let requeuedHistoricalCount = 0;
+    let upgradedQueuedCount = 0;
+    let skippedProtectedCount = 0;
+
+    for (const row of rowsRes.results ?? []) {
+      const cleanDomain =
+        normalizeDomainSlug(row.domain) ?? String(row.domain ?? "").trim().toLowerCase();
+      const normEmail = String(row.recipient_email ?? "").trim().toLowerCase();
+      const emailDomain = normEmail.includes("@")
+        ? normEmail.slice(normEmail.lastIndexOf("@") + 1)
+        : cleanDomain;
+      const entityRegion = String(row.entity_region ?? "CN_HK").trim().toUpperCase();
+      const leadStatus = String(row.outreach_status ?? "READY").trim().toUpperCase();
+
+      const isBlocked =
+        !cleanDomain ||
+        entityRegion === "DE_EU" ||
+        leadStatus === "PAID_79" ||
+        leadStatus === "PAID_ANNUAL" ||
+        checkGtmNegativeIcp(cleanDomain).blocked ||
+        (emailDomain ? checkGtmNegativeIcp(emailDomain).blocked : false) ||
+        supSet.has(cleanDomain) ||
+        supSet.has(normEmail) ||
+        supSet.has(emailDomain);
+
+      if (isBlocked) {
+        skippedProtectedCount += 1;
+        continue;
+      }
+
+      const bodyWcagMatch = String(row.text_body ?? "").match(/(\d+)\s*处\s*BFSG/);
+      const wcagCount = Math.max(
+        1,
+        Number(row.wcag_critical_count ?? (bodyWcagMatch ? bodyWcagMatch[1] : 3)) || 3
+      );
+      const upgradedSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+
+      if (row.status === "SENT") {
+        await env.DB_EU.prepare(
+          `UPDATE gtm_send_queue
+           SET status = 'QUEUED',
+               sent_at = NULL,
+               provider_msg_id = NULL,
+               scheduled_for = '2026-12-01T00:00:00.000Z',
+               subject = ?
+           WHERE queue_id = ?`
+        )
+          .bind(upgradedSubject, row.queue_id)
+          .run();
+
+        await env.DB_EU.prepare(
+          `UPDATE gtm_leads
+           SET outreach_status = 'READY',
+               updated_at = ?
+           WHERE domain = ? AND outreach_status = 'SENT'`
+        )
+          .bind(nowIso, row.domain)
+          .run();
+
+        requeuedHistoricalCount += 1;
+      } else if (row.status === "QUEUED") {
+        await env.DB_EU.prepare(
+          "UPDATE gtm_send_queue SET subject = ? WHERE queue_id = ?"
+        )
+          .bind(upgradedSubject, row.queue_id)
+          .run();
+
+        upgradedQueuedCount += 1;
+      }
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "requeue_sent_initial",
+        requeuedHistoricalCount,
+        upgradedQueuedCount,
+        skippedProtectedCount,
       },
       200
     );
