@@ -40,6 +40,7 @@ export const DISALLOWED_CRAWL_PATHS = [
 export const PUBLIC_ALLOWED_GEO_PATHS = [
   "/api/mcp$",
   "/",
+  "/ai-agent-readiness-checker",
   "/llms.txt",
   "/llms-full.txt",
   "/eu-battery",

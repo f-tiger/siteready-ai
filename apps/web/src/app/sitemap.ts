@@ -15,6 +15,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const coreRoutes: MetadataRoute.Sitemap = [
     { url: `${origin}/`, lastModified: now, changeFrequency: "daily", priority: 1.0 },
     {
+      url: `${origin}/ai-agent-readiness-checker`,
+      lastModified: now,
+      changeFrequency: "weekly",
+      priority: 0.97,
+    },
+    {
       url: `${origin}/eu-battery`,
       lastModified: now,
       changeFrequency: "weekly",

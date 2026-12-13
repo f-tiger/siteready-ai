@@ -35,6 +35,9 @@ export function SiteHeader({ privatePage = false }: { privatePage?: boolean } = 
         </Link>
 
         <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-4 sm:gap-5 text-sm">
+          <Link href="/ai-agent-readiness-checker" className="text-slate-300 hover:text-white transition">
+            AI Readiness
+          </Link>
           <Link href="/llms-txt-generator" className="text-slate-300 hover:text-white transition">
             llms.txt Generator
           </Link>
@@ -101,22 +104,29 @@ export function SiteFooter() {
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-slate-200 font-medium">
               <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
-              <span>SiteReady AI</span>
+              <span>SiteReady AI (by AGI Scorecard)</span>
             </div>
             <p className="text-xs text-slate-500">
-              Deterministic readiness &amp; compliance audits for AI agents and WCAG 2.2 accessibility.
+              Deterministic readiness &amp; compliance audits for AI agents, llms.txt v2.1, WCAG 2.2
+              accessibility, and EU Battery DPP.
             </p>
             <p className="text-xs text-slate-500">
-              &copy; {year} SiteReady AI. All rights reserved.
+              &copy; {year} SiteReady AI · Official AGI Scorecard Sub-Platform. All rights reserved.
             </p>
           </div>
 
           <nav aria-label="Footer Navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+            <Link href="/ai-agent-readiness-checker" className="hover:text-slate-200 transition">
+              AI-Agent Readiness Checker
+            </Link>
             <Link href="/llms-txt-generator" className="hover:text-slate-200 transition">
               llms.txt Generator
             </Link>
             <Link href="/wcag-checker" className="hover:text-slate-200 transition">
               WCAG 2.2 Checker
+            </Link>
+            <Link href="/eu-battery" className="hover:text-slate-200 transition">
+              EU Battery DPP
             </Link>
             <Link href="/benchmarks" className="hover:text-slate-200 transition">
               Live Benchmarks

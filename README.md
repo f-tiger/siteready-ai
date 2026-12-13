@@ -1,13 +1,13 @@
-# SiteReady AI — Stateless `llms.txt` (Nov 2026 v2.1) & WCAG 2.2 AA DOM Auditor
+# SiteReady AI (by AGI Scorecard) — Website AI-Agent Readiness, `llms.txt` v2.1, WCAG 2.2 AA & EU Battery DPP Checker
 
 [![SiteReady AI Live Audit](https://siteready.agiscorecard.com/api/badge?url=https%3A%2F%2Fsiteready.agiscorecard.com)](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com)
 [![CI](https://github.com/f-tiger/siteready-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/f-tiger/siteready-ai/actions/workflows/ci.yml)
 [![Autonomous Benchmarks](https://github.com/f-tiger/siteready-ai/actions/workflows/autonomous-growth.yml/badge.svg)](https://siteready.agiscorecard.com/benchmarks)
 [![Glama MCP](https://glama.ai/mcp/servers/f-tiger/siteready-ai/badges/score.svg)](https://glama.ai/mcp/servers/f-tiger/siteready-ai)
 
-**Live App:** [https://siteready.agiscorecard.com](https://siteready.agiscorecard.com) · **Live Benchmarks:** [/benchmarks](https://siteready.agiscorecard.com/benchmarks) · **Official `llms.txt`:** [/llms.txt](https://siteready.agiscorecard.com/llms.txt) · **Machine Pricing:** [/pricing.md](https://siteready.agiscorecard.com/pricing.md) · **MCP Docs:** [/mcp](https://siteready.agiscorecard.com/mcp)
+**Live App:** [https://siteready.agiscorecard.com](https://siteready.agiscorecard.com) · **AI-Agent Readiness Checker:** [/ai-agent-readiness-checker](https://siteready.agiscorecard.com/ai-agent-readiness-checker) · **EU Battery Passport DPP:** [/eu-battery](https://siteready.agiscorecard.com/eu-battery) · **Live Benchmarks:** [/benchmarks](https://siteready.agiscorecard.com/benchmarks) · **Official `llms.txt`:** [/llms.txt](https://siteready.agiscorecard.com/llms.txt) · **MCP Docs:** [/mcp](https://siteready.agiscorecard.com/mcp)
 
-SiteReady AI is a **100% stateless TypeScript monorepo** running on **Cloudflare Workers** with **zero databases**. Point it at any public HTTP(S) URL to generate an injection-sanitized **Nov 2026 `llmstxt.org` v2.1** `llms.txt` document, run **6 deterministic WCAG 2.2 AA HTML DOM checks**, and export an actionable **Cursor / Claude Code / Windsurf Fix-Pack**.
+**SiteReady AI** (official [AGI Scorecard](https://agiscorecard.com) web readiness platform) runs on **Cloudflare Workers** to check whether ChatGPT, Perplexity, Claude, and coding agents can reliably crawl and cite any public URL — generating injection-sanitized **Nov 2026 `llmstxt.org` v2.1** `llms.txt` documents, running **6 deterministic WCAG 2.2 AA HTML DOM checks**, exporting **Cursor / Claude Code / Windsurf Fix-Packs**, and compiling **EU Battery Passport (GS1 Digital Link DPP)** compliance artifacts.
 
 ## 10-Second Agent Skill & Remote MCP Setup
 

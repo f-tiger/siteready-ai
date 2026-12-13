@@ -13,10 +13,10 @@ import { getSiteOrigin } from "./site-config";
  */
 export function buildSiteReadyLlmsTxt(origin = getSiteOrigin()): string {
   const title = sanitizeMarkdownText(
-    "SiteReady AI — Stateless llms.txt v2.1 Generator & WCAG 2.2 AA DOM Auditor"
+    "SiteReady AI by AGI Scorecard — Website AI-Agent Readiness, llms.txt v2.1 & WCAG 2.2 AA Checker"
   );
   const summary = sanitizeMarkdownText(
-    "100% stateless web utility and MCP server that generates Nov 2026 llmstxt.org v2.1 compliant llms.txt files and runs deterministic automated WCAG 2.2 AA DOM checks (~35% automated rule coverage; not legal advice) with zero database persistence."
+    "Official AGI Scorecard stateless web readiness engine and MCP server that checks AI-agent discoverability, generates Nov 2026 llmstxt.org v2.1 compliant llms.txt files, and runs deterministic automated WCAG 2.2 AA DOM checks (~35% automated rule coverage; not legal advice)."
   );
 
   const sections: Array<{
@@ -27,9 +27,14 @@ export function buildSiteReadyLlmsTxt(origin = getSiteOrigin()): string {
       heading: "Product",
       items: [
         {
-          label: "Free AI-Readiness & Accessibility Scanner",
+          label: "SiteReady AI Home & Instant URL Scanner",
           path: "/",
           note: "Scan any public HTTP/HTTPS URL for a free llms.txt v2.1 preview and 6 automated WCAG 2.2 AA DOM checks",
+        },
+        {
+          label: "Website AI-Agent Readiness Checker & Scorecard",
+          path: "/ai-agent-readiness-checker",
+          note: "Check whether ChatGPT, Perplexity, Claude, and MCP coding agents can crawl, parse, and cite your site",
         },
         {
           label: "Nov 2026 llms.txt v2.1 Generator",

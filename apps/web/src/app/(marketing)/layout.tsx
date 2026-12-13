@@ -6,22 +6,31 @@ const siteOrigin = getSiteOrigin();
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteOrigin),
+  applicationName: "SiteReady AI",
   title: {
-    default: "SiteReady AI — Stateless llms.txt v2.1 Generator & WCAG 2.2 AA Auditor",
+    default:
+      "SiteReady AI (by AGI Scorecard) — AI-Agent Readiness, llms.txt v2.1 & WCAG 2.2 AA Checker",
     template: "%s | SiteReady AI",
   },
   description:
-    "Instant, 100% stateless llms.txt (Nov 2026 llmstxt.org v2.1) generator and automated WCAG 2.2 AA DOM accessibility checker on Cloudflare Workers with zero database persistence.",
+    "SiteReady AI (official AGI Scorecard tool): check your site's AI-agent readiness, generate Nov 2026 llmstxt.org v2.1 llms.txt files, run deterministic WCAG 2.2 AA DOM checks (~35% automated coverage; not legal advice), and verify EU Battery Passport GS1 QR compliance.",
   keywords: [
+    "SiteReady",
+    "SiteReady AI",
+    "SiteReady AGI Scorecard",
+    "AI agent readiness checker",
+    "check site AI readiness",
+    "website AI readiness score",
+    "site ready for AI agents",
     "llms.txt generator",
     "llmstxt.org v2.1",
     "llms.txt validator",
     "WCAG 2.2 AA checker",
     "automated accessibility audit",
-    "AI readiness audit",
     "GEO optimization",
     "MCP server accessibility",
-    "SiteReady AI",
+    "EU Battery Passport QR generator",
+    "BFSG Barrierefreiheitserklärung Generator",
   ],
   alternates: {
     canonical: siteOrigin,
@@ -32,24 +41,26 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: siteOrigin,
-    siteName: "SiteReady AI",
-    title: "SiteReady AI — Stateless llms.txt v2.1 & WCAG 2.2 AA DOM Auditor",
+    siteName: "SiteReady AI (by AGI Scorecard)",
+    title:
+      "SiteReady AI (by AGI Scorecard) — AI-Agent Readiness, llms.txt v2.1 & WCAG 2.2 AA Checker",
     description:
-      "Generate sanitized Nov 2026 v2.1 llms.txt files and run deterministic WCAG 2.2 AA DOM checks in seconds. Zero databases, SSRF-guarded, MCP-ready.",
+      "Check whether ChatGPT, Perplexity, Claude & coding agents can read your site. Instant stateless llms.txt v2.1 generator, WCAG 2.2 AA DOM auditor, and remote MCP server.",
     images: [
       {
         url: "/og-card.jpg",
         width: 1200,
         height: 675,
-        alt: "SiteReady AI — Stateless llms.txt v2.1 & WCAG 2.2 AA DOM Auditor",
+        alt: "SiteReady AI (by AGI Scorecard) — AI-Agent Readiness, llms.txt v2.1 & WCAG 2.2 AA Auditor",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "SiteReady AI — Stateless llms.txt v2.1 & WCAG 2.2 AA DOM Auditor",
+    title:
+      "SiteReady AI (by AGI Scorecard) — Check Your Site's AI-Agent & WCAG 2.2 Readiness",
     description:
-      "Free stateless llms.txt v2.1 preview + 6 deterministic WCAG 2.2 AA DOM checks. Unlock full Fix-Pack + Cursor/Claude Code auto-fix prompt.",
+      "Free stateless AI-agent readiness scan: Nov 2026 llms.txt v2.1 preview + 6 deterministic WCAG 2.2 AA DOM checks + Cursor/Claude Code Fix-Pack.",
     images: ["/og-card.jpg"],
   },
 };

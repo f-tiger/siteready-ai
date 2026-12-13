@@ -18,6 +18,10 @@ import { PRICING_PLANS } from "@/lib/pricing";
 import { getSiteOrigin } from "@/lib/site-config";
 
 export const metadata: Metadata = {
+  title:
+    "SiteReady AI (by AGI Scorecard) — Check Your Site's AI-Agent, llms.txt v2.1 & WCAG 2.2 Readiness",
+  description:
+    "Official SiteReady AI scanner on siteready.agiscorecard.com: check whether ChatGPT, Perplexity, Claude & coding agents can parse your site, generate Nov 2026 v2.1 llms.txt, and audit WCAG 2.2 AA DOM compliance.",
   alternates: {
     canonical: getSiteOrigin(),
   },
@@ -31,13 +35,49 @@ export default function HomePage() {
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "WebApplication",
+        "@type": "Organization",
+        "@id": "https://agiscorecard.com/#organization",
+        name: "AGI Scorecard",
+        url: "https://agiscorecard.com",
+        sameAs: [
+          "https://agiscorecard.com/ai-tools",
+          "https://github.com/f-tiger/siteready-ai",
+        ],
+      },
+      {
+        "@type": "WebSite",
+        "@id": `${siteOrigin}/#website`,
         name: "SiteReady AI",
+        alternateName: [
+          "SiteReady",
+          "SiteReady AI by AGI Scorecard",
+          "SiteReady AGI Scorecard",
+          "AGI Scorecard SiteReady",
+        ],
+        url: siteOrigin,
+        publisher: {
+          "@id": "https://agiscorecard.com/#organization",
+        },
+        inLanguage: "en",
+      },
+      {
+        "@type": "WebApplication",
+        "@id": `${siteOrigin}/#webapp`,
+        name: "SiteReady AI",
+        alternateName: "SiteReady AI — Website AI-Agent Readiness & WCAG 2.2 AA Scorecard",
         url: siteOrigin,
         applicationCategory: "DeveloperApplication",
         operatingSystem: "All",
+        isPartOf: {
+          "@id": "https://agiscorecard.com/#organization",
+        },
+        sameAs: [
+          "https://github.com/f-tiger/siteready-ai",
+          "https://glama.ai/mcp/servers/f-tiger/siteready-ai",
+          "https://agiscorecard.com/ai-tools",
+        ],
         description:
-          "100% stateless llms.txt (Nov 2026 llmstxt.org v2.1) generator and automated WCAG 2.2 AA DOM auditor (~35% automated rule coverage; not legal advice).",
+          "Official AGI Scorecard website AI-agent readiness checker, 100% stateless llms.txt (Nov 2026 llmstxt.org v2.1) generator, automated WCAG 2.2 AA DOM auditor (~35% automated rule coverage; not legal advice), and EU Battery Passport GS1 DPP compiler.",
         offers: PRICING_PLANS.map((plan) => ({
           "@type": "Offer",
           name: plan.name,
@@ -49,7 +89,16 @@ export default function HomePage() {
       },
       {
         "@type": "FAQPage",
+        "@id": `${siteOrigin}/#faq`,
         mainEntity: [
+          {
+            "@type": "Question",
+            name: "What is SiteReady AI by AGI Scorecard (siteready.agiscorecard.com)?",
+            acceptedAnswer: {
+              "@type": "Answer",
+              text: "SiteReady AI (siteready.agiscorecard.com) is AGI Scorecard's official stateless website AI-agent readiness and compliance engine. It checks whether AI search and coding agents (ChatGPT, Perplexity, Claude, Cursor) can reliably index your domain, compiles Nov 2026 llmstxt.org v2.1 llms.txt manifests, audits deterministic WCAG 2.2 AA / German BFSG DOM rules, and exposes a keyless Streamable-HTTP MCP server (io.github.f-tiger/siteready-ai).",
+            },
+          },
           {
             "@type": "Question",
             name: "What makes a Nov 2026 llmstxt.org v2.1 llms.txt file compliant?",
@@ -71,7 +120,7 @@ export default function HomePage() {
             name: "Does SiteReady AI store my HTML or website data in a database?",
             acceptedAnswer: {
               "@type": "Answer",
-              text: "No. SiteReady AI is 100% stateless with zero databases. Every scan executes transiently in memory through an SSRF-guarded fetcher (6s timeout, 1.5MB HTML cap) and paid report unlocks use cryptographically signed HttpOnly cookies.",
+              text: "No. Core AI-readiness and WCAG 2.2 AA DOM scans execute 100% statelessly in memory on Cloudflare Workers through an SSRF-guarded fetcher (6s timeout, 1.5MB HTML cap) with zero database storage of your scanned HTML.",
             },
           },
         ],
@@ -92,15 +141,16 @@ export default function HomePage() {
         <section className="text-center space-y-4 max-w-3xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-medium">
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Nov 2026 llmstxt.org v2.1 + WCAG 2.2 AA Automated DOM Audit
+            SiteReady AI by AGI Scorecard · llms.txt v2.1 + WCAG 2.2 AA + MCP Readiness
           </div>
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-white">
-            Make your site ready for AI agents and accessibility checks
+            SiteReady AI — Check Your Site&apos;s AI-Agent, llms.txt &amp; WCAG 2.2 Readiness
           </h1>
           <p className="text-slate-400 text-base sm:text-lg">
-            Enter any public URL to generate a sanitized{" "}
-            <code className="text-indigo-300">llms.txt</code> preview, run 6 deterministic WCAG 2.2
-            AA DOM checks, and get a ready-to-paste Cursor / Claude Code fix pack in seconds.
+            Verify whether ChatGPT, Perplexity, Claude, and coding agents can parse your public URL:
+            generate a sanitized Nov 2026 <code className="text-indigo-300">llms.txt</code> v2.1
+            preview, run 6 deterministic WCAG 2.2 AA DOM checks, and export a Cursor / Claude Code
+            fix pack in seconds.
           </p>
         </section>
 
@@ -216,7 +266,19 @@ export default function HomePage() {
         <PostScanBuilderToolkitGate />
 
         {/* Developer Ecosystem & SEO Hub */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-5" aria-label="Developer Tools">
+        <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5" aria-label="Developer Tools">
+          <Link
+            href="/ai-agent-readiness-checker"
+            className="p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 transition space-y-2"
+          >
+            <Sparkles className="h-6 w-6 text-sky-400" aria-hidden="true" />
+            <h2 className="text-base font-semibold text-white">AI-Agent Readiness Checker</h2>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Test whether ChatGPT, Perplexity, Claude, and MCP coding agents can discover and cite
+              your site without crawler blocks.
+            </p>
+          </Link>
+
           <Link
             href="/llms-txt-generator"
             className="p-6 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 transition space-y-2"
@@ -248,8 +310,8 @@ export default function HomePage() {
             <Terminal className="h-6 w-6 text-amber-400" aria-hidden="true" />
             <h2 className="text-base font-semibold text-white">MCP Server for Cursor &amp; Claude</h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Run <code>audit_site</code> and <code>generate_llms_txt</code> directly inside your AI
-              coding IDE via Model Context Protocol.
+              Run <code>audit_site_readiness</code> and <code>preview_llms_txt</code> inside your AI
+              coding IDE via Official MCP Registry <code>io.github.f-tiger/siteready-ai</code>.
             </p>
           </Link>
         </section>
