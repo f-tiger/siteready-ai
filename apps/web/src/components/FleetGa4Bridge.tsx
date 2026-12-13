@@ -6,6 +6,7 @@ import { isKnownBotOrCrawlerUserAgent } from "@/lib/seo/ai-referrer-tracker";
 import {
   COOKIELESS_CONSENT_DEFAULTS,
   buildSiteReadyGa4Dimensions,
+  installCookielessGtagQueue,
   resolveActiveGa4StreamForHost,
   resolveSiteReadyGaId,
 } from "@/lib/telemetry/siteready-analytics";
@@ -136,16 +137,11 @@ export function FleetGa4Bridge() {
     }
 
     win[`ga-disable-${FLEET_GA4_ID}`] = false;
-    win.dataLayer = win.dataLayer || [];
-    if (typeof win.gtag !== "function") {
-      win.gtag = function gtag(...args: unknown[]) {
-        win.dataLayer?.push(args);
-      };
-    }
+    const gtag = installCookielessGtagQueue(win);
 
     if (!win.__srConsentInitialized) {
-      win.gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
-      win.gtag("js", new Date());
+      gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
+      gtag("js", new Date());
       win.__srConsentInitialized = true;
     }
 
@@ -166,7 +162,7 @@ export function FleetGa4Bridge() {
       hostname: window.location.hostname,
     });
 
-    win.gtag("config", FLEET_GA4_ID, {
+    gtag("config", FLEET_GA4_ID, {
       anonymize_ip: true,
       client_storage: "none",
       allow_google_signals: false,

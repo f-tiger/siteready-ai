@@ -602,6 +602,28 @@ export function buildCookielessGa4ConfigParams(params: {
   };
 }
 
+/**
+ * Installs `window.dataLayer` and `window.gtag` pushing an authentic `[object Arguments]`
+ * tuple (`arguments`) rather than a plain JS `Array` (`...args`).
+ *
+ * CRITICAL: Google's `gtag.js` runtime strictly checks `Object.prototype.toString.call(item) === "[object Arguments]"`
+ * when draining `window.dataLayer` commands (`consent`, `js`, `config`, `event`) and silently
+ * drops plain JavaScript Arrays compiled from TypeScript rest parameters (`...args`).
+ */
+export function installCookielessGtagQueue(win: {
+  dataLayer?: unknown[];
+  gtag?: (...args: unknown[]) => void;
+}): (...args: unknown[]) => void {
+  win.dataLayer = win.dataLayer || [];
+  if (typeof win.gtag !== "function") {
+    win.gtag = function gtag() {
+      // eslint-disable-next-line prefer-rest-params
+      win.dataLayer?.push(arguments);
+    };
+  }
+  return win.gtag;
+}
+
 export interface ClientFunnelEmitOptions {
   event: Exclude<SiteReadyFunnelEventName, "sr_purchase_paid">;
   auditedDomain?: string | null;
@@ -618,6 +640,115 @@ const clientFunnelDedupeSet = new Set<string>();
 
 export function __resetSiteReadyFunnelDedupeForTests(): void {
   clientFunnelDedupeSet.clear();
+}
+
+/**
+ * Emits a first-party cookieless `page_view` beacon to `/api/telemetry/beacon` so Cloudflare Edge
+ * can filter bots/scanners and relay verified human pageviews via GA4 Measurement Protocol
+ * (`G-PJXS6PG6EG`). This makes cookieless EU TDDDG § 25 visits (`analytics_storage: "denied"`)
+ * immediately visible in GA4 Realtime and Standard Reports without setting `_ga` cookies and
+ * even when browsers/adblockers block `googletagmanager.com`.
+ */
+export function emitSiteReadyPageViewBeacon(params?: {
+  pathname?: string | null;
+  pageTitle?: string | null;
+}): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return false;
+  }
+
+  const pathname = params?.pathname || window.location.pathname || "/";
+  const search = window.location.search || "";
+  const referer = document.referrer || "";
+  const hostname = window.location.hostname || "siteready.agiscorecard.com";
+  if (isLegacyAgiScorecardHost(hostname) || isExcludedAnalyticsPath(pathname)) {
+    return false;
+  }
+
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & { globalPrivacyControl?: boolean })
+      : undefined;
+
+  const allowed = shouldEnableSiteReadyAnalytics({
+    pathname,
+    search,
+    webdriver: nav?.webdriver,
+    doNotTrack: nav?.doNotTrack ?? null,
+    globalPrivacyControl: Boolean(nav?.globalPrivacyControl),
+    userAgent: nav?.userAgent,
+  });
+  if (!allowed) {
+    return false;
+  }
+
+  const dedupeToken = `sr_mp_pageview:${pathname}:${search}`;
+  if (clientFunnelDedupeSet.has(dedupeToken)) {
+    return false;
+  }
+  clientFunnelDedupeSet.add(dedupeToken);
+
+  const auditedDomain = extractAuditedDomainFromRoute(pathname, search);
+  const dims = buildSiteReadyGa4Dimensions({
+    pathname,
+    search,
+    referer,
+    hostname,
+    auditedDomain,
+  });
+
+  let utmSource: string | null = null;
+  let utmMedium: string | null = null;
+  let utmCampaign: string | null = null;
+  let utmContent: string | null = null;
+  try {
+    const q = new URLSearchParams(search);
+    utmSource = q.get("utm_source")?.trim().slice(0, 64) || null;
+    utmMedium = q.get("utm_medium")?.trim().slice(0, 64) || null;
+    utmCampaign = q.get("utm_campaign")?.trim().slice(0, 96) || null;
+    utmContent = q.get("utm_content")?.trim().slice(0, 64) || null;
+  } catch {
+    // ignore
+  }
+
+  const beaconBody = JSON.stringify({
+    event_name: "page_view",
+    pathname,
+    search,
+    page_title: (params?.pageTitle ?? document.title ?? "").trim().slice(0, 180) || null,
+    referer: referer ? referer.slice(0, 256) : null,
+    audited_domain: auditedDomain,
+    cohort_bucket: dims.cohort_bucket,
+    channel_origin: dims.channel_origin,
+    icp_gate: dims.icp_gate,
+    utm_source: utmSource,
+    utm_medium: utmMedium,
+    utm_campaign: utmCampaign,
+    utm_content: utmContent,
+    webdriver: Boolean(nav?.webdriver),
+    viewport_width: window.innerWidth || 0,
+  });
+
+  try {
+    let sentViaBeacon = false;
+    if (nav && typeof nav.sendBeacon === "function") {
+      const blob = new Blob([beaconBody], { type: "application/json" });
+      sentViaBeacon = nav.sendBeacon("/api/telemetry/beacon", blob);
+    }
+    if (!sentViaBeacon && typeof fetch === "function") {
+      void fetch("/api/telemetry/beacon", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: beaconBody,
+        keepalive: true,
+        credentials: "omit",
+      }).catch(() => undefined);
+    }
+  } catch {
+    return false;
+  }
+
+  return true;
 }
 
 /**

@@ -20,6 +20,7 @@ import {
   __resetSiteReadyFunnelDedupeForTests,
   buildCookielessGa4ConfigParams,
   buildSiteReadyGa4Dimensions,
+  installCookielessGtagQueue,
   resolveActiveGa4StreamForHost,
   resolveSiteReadyGaId,
   shouldEnableSiteReadyAnalytics,
@@ -596,5 +597,93 @@ describe("SiteReady Isolated Cookieless GA4 + First-Party Edge Denoised Funnel +
       else process.env.GITHUB_STEP_SUMMARY = prevSummary;
       fs.rmSync(tmpSummaryFile, { force: true });
     }
+  });
+
+  it("5. pushes [object Arguments] to window.dataLayer and relays human page_view via Edge GA4 MP without cookies or D1 bloat", async () => {
+    // (a) gtag.js ignores plain JS Arrays in dataLayer; assert authentic `[object Arguments]`
+    const fakeWin: { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void } = {};
+    const gtag = installCookielessGtagQueue(fakeWin);
+    gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
+    gtag("config", "G-PJXS6PG6EG", { client_storage: "none" });
+    expect(fakeWin.dataLayer).toHaveLength(2);
+    expect(Object.prototype.toString.call(fakeWin.dataLayer?.[0])).toBe("[object Arguments]");
+    expect(Array.isArray(fakeWin.dataLayer?.[0])).toBe(false);
+
+    // (b) Edge beacon relays verified human `page_view` to GA4 MP with session_id + engagement_time_msec
+    const mpEnv = {
+      ...env,
+      NEXT_PUBLIC_SITEREADY_GA_ID: "G-PJXS6PG6EG",
+      GA4_MP_API_SECRET: "test_mp_secret_fixture_only",
+    };
+    const mpCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      mpCalls.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      });
+      return new Response(null, { status: 204 });
+    };
+
+    const humanPvRes = await handleTelemetryBeaconPost(
+      new Request("https://siteready.agiscorecard.com/api/telemetry/beacon", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent":
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1",
+          "CF-IPCountry": "DE",
+        },
+        body: JSON.stringify({
+          event_name: "page_view",
+          pathname: "/",
+          page_title: "SiteReady AI — Website AI Agent Readiness & EU Compliance Checker",
+          referer: "https://chatgpt.com/c/siteready",
+        }),
+      }),
+      { env: mpEnv, nowIso: "2026-12-13T10:00:00.000Z", fetchFn: mockFetch }
+    );
+    expect(humanPvRes.status).toBe(202);
+    expect(humanPvRes.headers.get("set-cookie")).toBeNull();
+    const pvJson = (await humanPvRes.json()) as {
+      accepted: boolean;
+      ga4_mp_relayed: boolean;
+      traffic_class: string;
+      channel_origin: string;
+    };
+    expect(pvJson.accepted).toBe(true);
+    expect(pvJson.ga4_mp_relayed).toBe(true);
+    expect(pvJson.traffic_class).toBe("human_icp_buyer");
+    expect(pvJson.channel_origin).toBe("GEO_AI");
+    expect(mpCalls).toHaveLength(1);
+    expect(mpCalls[0].url).toContain(
+      "https://www.google-analytics.com/mp/collect?measurement_id=G-PJXS6PG6EG&api_secret=test_mp_secret_fixture_only"
+    );
+    const ev0 = (mpCalls[0].body.events as Array<{ name: string; params: Record<string, unknown> }>)[0];
+    expect(ev0.name).toBe("page_view");
+    expect(ev0.params.app_surface).toBe("siteready");
+    expect(ev0.params.channel_origin).toBe("GEO_AI");
+    expect(ev0.params.icp_gate).toBe("QUALIFIED");
+    expect(typeof ev0.params.session_id).toBe("number");
+    expect(ev0.params.engagement_time_msec).toBe(100);
+
+    // (c) Email scanner / crawler `page_view` MUST NOT be relayed to GA4 MP
+    const botPvRes = await handleTelemetryBeaconPost(
+      new Request("https://siteready.agiscorecard.com/api/telemetry/beacon", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+        },
+        body: JSON.stringify({
+          event_name: "page_view",
+          pathname: "/",
+        }),
+      }),
+      { env: mpEnv, nowIso: "2026-12-13T10:00:05.000Z", fetchFn: mockFetch }
+    );
+    const botJson = (await botPvRes.json()) as { ga4_mp_relayed: boolean; traffic_class: string };
+    expect(botJson.ga4_mp_relayed).toBe(false);
+    expect(botJson.traffic_class).toBe("email_scanner_prefetch");
+    expect(mpCalls).toHaveLength(1);
   });
 });

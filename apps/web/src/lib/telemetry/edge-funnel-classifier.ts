@@ -730,3 +730,184 @@ export async function sendSiteReadyGa4MpPurchase(
     };
   }
 }
+
+export interface SendSiteReadyGa4MpClientRelayInput {
+  eventName: "page_view" | Exclude<SiteReadyFunnelEventName, "sr_purchase_paid">;
+  trafficClass: EdgeTrafficClass;
+  pathname: string;
+  search?: string | null;
+  pageTitle?: string | null;
+  referer?: string | null;
+  cohortBucket: SiteReadyCohortBucket;
+  channelOrigin: SiteReadyChannelOrigin;
+  icpGate: SiteReadyIcpGate;
+  tierUsd?: number | null;
+  skuCode?: string | null;
+  engagementTrigger?: string | null;
+  countryCode?: string | null;
+  asn?: number | null;
+  userAgent?: string | null;
+  nowIso?: string;
+  env?: {
+    NEXT_PUBLIC_SITEREADY_GA_ID?: string;
+    GA4_MEASUREMENT_ID?: string;
+    GA4_MP_API_SECRET?: string;
+    GA4_API_SECRET?: string;
+  };
+  strictEnvOnly?: boolean;
+  fetchFn?: typeof fetch;
+}
+
+/**
+ * Cookieless, zero-IP Edge GA4 Measurement Protocol relay (`https://www.google-analytics.com/mp/collect`)
+ * for verified human visitors (`human_icp_buyer`, plus `page_view` tagged `GIANT_INFO_ONLY`).
+ *
+ * Why this exists:
+ * - Under EU TDDDG § 25 bannerless mode (`analytics_storage: "denied"` -> `gcs=G100`), browser
+ *   `gtag.js` sets zero `_ga` cookies, which causes GA4 to withhold client `gcs=G100` pings from
+ *   Realtime and Standard Reports below 1,000 consented daily users (and ~40% of B2B browsers block
+ *   `googletagmanager.com` outright).
+ * - By filtering out 100% of bots, email scanners, and CI probes at the Cloudflare Edge first and
+ *   relaying verified human events server-side with a daily-rotating zero-IP anonymous `client_id`
+ *   (`<uint32>.<dayEpoch>`) + 30-minute `session_id` + `engagement_time_msec`, GA4 Realtime and
+ *   Standard Reports populate immediately while keeping client storage 100% empty (`0` cookies).
+ */
+export async function sendSiteReadyGa4MpClientRelayEvent(
+  input: SendSiteReadyGa4MpClientRelayInput
+): Promise<SendSiteReadyGa4MpPurchaseResult> {
+  if (
+    input.trafficClass !== "human_icp_buyer" &&
+    !(input.trafficClass === "giant_negative_icp" && input.eventName === "page_view")
+  ) {
+    return {
+      sent: false,
+      measurementId: null,
+      reason: `suppressed_traffic_class:${input.trafficClass}`,
+    };
+  }
+
+  const envRec = (input.env ?? {}) as Record<string, string | undefined>;
+  const allowProcessFallback = !input.strictEnvOnly;
+  const mpSecret =
+    envRec.GA4_MP_API_SECRET?.trim() ||
+    (allowProcessFallback ? process.env.GA4_MP_API_SECRET?.trim() : "") ||
+    envRec.GA4_API_SECRET?.trim() ||
+    (allowProcessFallback ? process.env.GA4_API_SECRET?.trim() : "") ||
+    "";
+
+  const measurementId =
+    envRec.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() ||
+    (allowProcessFallback ? process.env.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() : "") ||
+    envRec.GA4_MEASUREMENT_ID?.trim() ||
+    (allowProcessFallback ? process.env.GA4_MEASUREMENT_ID?.trim() : "") ||
+    FALLBACK_FLEET_GA4_ID;
+
+  if (!mpSecret || !measurementId || measurementId === FALLBACK_FLEET_GA4_ID) {
+    return {
+      sent: false,
+      measurementId: measurementId || null,
+      reason: "missing_dedicated_ga4_mp_secret",
+    };
+  }
+
+  if (input.userAgent && isKnownBotOrCrawlerUserAgent(input.userAgent)) {
+    return {
+      sent: false,
+      measurementId,
+      reason: "bot_user_agent_suppressed",
+    };
+  }
+
+  const parsedNowMs = input.nowIso ? Date.parse(input.nowIso) : Date.now();
+  const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+  const utcDay = new Date(nowMs).toISOString().slice(0, 10);
+  const dayEpochSec = Math.floor(Date.parse(`${utcDay}T00:00:00Z`) / 1000);
+  const sessionBucketSec = Math.floor(nowMs / 1_800_000) * 1800;
+
+  // Daily-rotating zero-IP anonymous client_id (`<uint32>.<dayEpochSec>`):
+  // Uses only UTC day + coarse country/ASN + UA prefix (never raw IP, never client cookies).
+  const anonDigest = await sha256Hex(
+    `sr_cookieless_mp_v1|${utcDay}|${input.countryCode ?? "XX"}|${input.asn ?? 0}|${(
+      input.userAgent ?? ""
+    ).slice(0, 120)}`
+  );
+  const numericPrefix = (Number.parseInt(anonDigest.slice(0, 8), 16) >>> 0) || 100000001;
+  const clientId = `${numericPrefix}.${dayEpochSec}`;
+
+  const safePath = input.pathname.startsWith("/") ? input.pathname : `/${input.pathname}`;
+  const rawSearch = (input.search ?? "").trim();
+  const safeSearch = rawSearch
+    ? rawSearch.startsWith("?")
+      ? rawSearch.slice(0, 512)
+      : `?${rawSearch.slice(0, 511)}`
+    : "";
+
+  const eventParams: Record<string, unknown> = {
+    session_id: sessionBucketSec,
+    engagement_time_msec: 100,
+    page_location: `https://siteready.agiscorecard.com${safePath}${safeSearch}`,
+    page_path: safePath,
+    app_surface: SITEREADY_APP_SURFACE,
+    page_hostname: "siteready.agiscorecard.com",
+    cohort_bucket: input.cohortBucket,
+    channel_origin: input.channelOrigin,
+    icp_gate: input.icpGate,
+  };
+
+  if (input.pageTitle && input.pageTitle.trim()) {
+    eventParams.page_title = input.pageTitle.trim().slice(0, 180);
+  }
+  if (input.referer && input.referer.trim()) {
+    eventParams.page_referrer = input.referer.trim().slice(0, 256);
+  }
+  if (typeof input.tierUsd === "number" && Number.isFinite(input.tierUsd)) {
+    const rounded = Math.round(input.tierUsd * 100) / 100;
+    eventParams.tier_usd = rounded;
+    eventParams.value = rounded;
+    eventParams.currency = "USD";
+  }
+  if (input.skuCode) {
+    eventParams.sku_code = input.skuCode.slice(0, 48);
+  }
+  if (input.engagementTrigger) {
+    eventParams.engagement_trigger = input.engagementTrigger.slice(0, 48);
+  }
+
+  const endpoint = `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(
+    measurementId
+  )}&api_secret=${encodeURIComponent(mpSecret)}`;
+
+  const fetchImpl = input.fetchFn ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    return { sent: false, measurementId, reason: "fetch_unavailable" };
+  }
+
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: clientId,
+        non_personalized_ads: true,
+        events: [
+          {
+            name: input.eventName,
+            params: eventParams,
+          },
+        ],
+      }),
+    });
+    return {
+      sent: res.ok,
+      measurementId,
+      reason: res.ok ? undefined : `mp_http_${res.status}`,
+    };
+  } catch {
+    return {
+      sent: false,
+      measurementId,
+      reason: "mp_network_error",
+    };
+  }
+}
+

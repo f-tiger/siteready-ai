@@ -1,16 +1,20 @@
 import { z } from "zod";
 import { type DppCloudflareEnv, resolveDppEnv } from "@/lib/dpp/runtime";
 import {
+  classifyEdgeFunnelTraffic,
   extractCloudflareAsnAndCountry,
   recordEdgeFunnelEvent,
+  sendSiteReadyGa4MpClientRelayEvent,
 } from "@/lib/telemetry/edge-funnel-classifier";
 import {
   SITEREADY_CHANNEL_ORIGINS,
   SITEREADY_COHORT_BUCKETS,
   SITEREADY_ICP_GATES,
+  buildSiteReadyGa4Dimensions,
 } from "@/lib/telemetry/siteready-analytics";
 
 const ClientBeaconEvents = [
+  "page_view",
   "sr_audit_viewed",
   "sr_audit_engaged",
   "sr_pricing_cta_clicked",
@@ -21,6 +25,7 @@ const BeaconPayloadSchema = z.object({
   event_name: z.enum(ClientBeaconEvents),
   pathname: z.string().trim().max(512).optional(),
   search: z.string().trim().max(1024).optional(),
+  page_title: z.string().trim().max(240).nullable().optional(),
   referer: z.string().trim().max(512).nullable().optional(),
   audited_domain: z.string().trim().max(253).nullable().optional(),
   cohort_bucket: z.enum(SITEREADY_COHORT_BUCKETS).optional(),
@@ -56,6 +61,7 @@ export async function handleTelemetryBeaconPost(
   deps?: {
     env?: Partial<DppCloudflareEnv>;
     nowIso?: string;
+    fetchFn?: typeof fetch;
   }
 ): Promise<Response> {
   // Respect explicit DNT / Sec-GPC privacy signals
@@ -79,16 +85,78 @@ export async function handleTelemetryBeaconPost(
 
   const data = parsed.data;
   const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
+  const safePathname = data.pathname ?? "/";
+  const safeSearch = data.search ?? "";
+  const safeReferer = data.referer ?? req.headers.get("referer");
 
   try {
     const env = await resolveDppEnv(deps?.env);
+    const strictEnvOnly = Boolean(deps?.env);
+
+    // `page_view` runs through the 5-class Edge bot/scanner filter and relays verified human
+    // pageviews to GA4 Measurement Protocol without writing general navigation rows into D1.
+    if (data.event_name === "page_view") {
+      const classified = classifyEdgeFunnelTraffic({
+        method: req.method,
+        headers: req.headers,
+        pathname: safePathname,
+        search: safeSearch,
+        auditedDomain: data.audited_domain ?? undefined,
+        asn,
+        asOrganization,
+        webdriver: data.webdriver,
+        pointerMoves: data.pointer_moves,
+        scrollPct: data.scroll_pct,
+        explicitClick: data.explicit_click,
+      });
+      const dims = buildSiteReadyGa4Dimensions({
+        pathname: safePathname,
+        search: safeSearch,
+        referer: safeReferer,
+        auditedDomain: data.audited_domain ?? undefined,
+        explicitCohort: data.cohort_bucket,
+      });
+
+      const mpRelay = await sendSiteReadyGa4MpClientRelayEvent({
+        eventName: "page_view",
+        trafficClass: classified.trafficClass,
+        pathname: safePathname,
+        search: safeSearch,
+        pageTitle: data.page_title,
+        referer: safeReferer,
+        cohortBucket: data.cohort_bucket ?? dims.cohort_bucket,
+        channelOrigin: data.channel_origin ?? dims.channel_origin,
+        icpGate: classified.icpGate,
+        countryCode,
+        asn,
+        userAgent: req.headers.get("user-agent"),
+        nowIso: deps?.nowIso,
+        env,
+        strictEnvOnly,
+        fetchFn: deps?.fetchFn,
+      });
+
+      return jsonNoCookie(
+        {
+          accepted: mpRelay.sent,
+          ga4_mp_relayed: mpRelay.sent,
+          traffic_class: classified.trafficClass,
+          scanner_reason: classified.scannerReason,
+          cohort_bucket: data.cohort_bucket ?? dims.cohort_bucket,
+          channel_origin: data.channel_origin ?? dims.channel_origin,
+          icp_gate: classified.icpGate,
+        },
+        202
+      );
+    }
+
     const outcome = await recordEdgeFunnelEvent(env.DB_EU, {
       eventName: data.event_name,
       method: req.method,
       headers: req.headers,
-      pathname: data.pathname ?? "/",
-      search: data.search ?? "",
-      referer: data.referer ?? req.headers.get("referer"),
+      pathname: safePathname,
+      search: safeSearch,
+      referer: safeReferer,
       auditedDomain: data.audited_domain ?? undefined,
       cohortBucket: data.cohort_bucket,
       channelOrigin: data.channel_origin,
@@ -109,9 +177,32 @@ export async function handleTelemetryBeaconPost(
       nowIso: deps?.nowIso,
     });
 
+    const mpRelay = await sendSiteReadyGa4MpClientRelayEvent({
+      eventName: data.event_name,
+      trafficClass: outcome.trafficClass,
+      pathname: safePathname,
+      search: safeSearch,
+      pageTitle: data.page_title,
+      referer: safeReferer,
+      cohortBucket: outcome.cohortBucket,
+      channelOrigin: outcome.channelOrigin,
+      icpGate: outcome.icpGate,
+      tierUsd: data.tier_usd,
+      skuCode: data.sku_code,
+      engagementTrigger: data.engagement_trigger,
+      countryCode,
+      asn,
+      userAgent: req.headers.get("user-agent"),
+      nowIso: deps?.nowIso,
+      env,
+      strictEnvOnly,
+      fetchFn: deps?.fetchFn,
+    });
+
     return jsonNoCookie(
       {
         accepted: outcome.recorded,
+        ga4_mp_relayed: mpRelay.sent,
         traffic_class: outcome.trafficClass,
         scanner_reason: outcome.scannerReason,
         cohort_bucket: outcome.cohortBucket,

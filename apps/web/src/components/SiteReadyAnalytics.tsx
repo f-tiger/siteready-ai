@@ -5,8 +5,9 @@ import { usePathname } from "next/navigation";
 import {
   COOKIELESS_CONSENT_DEFAULTS,
   buildCookielessGa4ConfigParams,
-  buildSiteReadyGa4Dimensions,
   emitSiteReadyClientFunnelEvent,
+  emitSiteReadyPageViewBeacon,
+  installCookielessGtagQueue,
   isLegacyAgiScorecardHost,
   resolveSiteReadyGaId,
   shouldEnableSiteReadyAnalytics,
@@ -28,8 +29,9 @@ const AUDIT_SURFACE_PATH_RE =
  *    `client_storage: "none"`). Never reads or writes `document.cookie`, `localStorage`,
  *    `sessionStorage`, or `indexedDB`.
  * 3. Automatically skips `?internal=1`, `navigator.webdriver === true`, DNT/GPC, and bots/probes.
- * 4. Emits first-party `sr_audit_viewed` and 10-second engaged `sr_audit_engaged` beacons on
- *    audit & EU Battery compliance surfaces.
+ * 4. Emits first-party `page_view` (relayed server-side via GA4 MP so cookieless Realtime &
+ *    Standard Reports populate immediately without `_ga` cookies), plus `sr_audit_viewed` and
+ *    10-second engaged `sr_audit_engaged` beacons on audit & EU Battery compliance surfaces.
  */
 export function SiteReadyAnalytics() {
   const pathname = usePathname();
@@ -75,16 +77,11 @@ export function SiteReadyAnalytics() {
     }
 
     win[`ga-disable-${measurementId}`] = false;
-    win.dataLayer = win.dataLayer || [];
-    if (typeof win.gtag !== "function") {
-      win.gtag = function gtag(...args: unknown[]) {
-        win.dataLayer?.push(args);
-      };
-    }
+    const gtag = installCookielessGtagQueue(win);
 
     if (!win.__srConsentInitialized) {
-      win.gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
-      win.gtag("js", new Date());
+      gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
+      gtag("js", new Date());
       win.__srConsentInitialized = true;
     }
 
@@ -106,23 +103,12 @@ export function SiteReadyAnalytics() {
         referer,
         origin,
         hostname,
-        sendPageView: false,
+        sendPageView: true,
       });
-      win.gtag("config", measurementId, configParams);
-
-      const dims = buildSiteReadyGa4Dimensions({
-        pathname,
-        search,
-        referer,
-        hostname,
-      });
-      win.gtag("event", "page_view", {
-        send_to: measurementId,
-        page_location: `${origin}${pathname || "/"}`,
-        page_path: pathname || "/",
-        ...dims,
-      });
+      gtag("config", measurementId, configParams);
     }
+
+    emitSiteReadyPageViewBeacon({ pathname });
   }, [pathname]);
 
   // First-party cookieless `sr_audit_viewed` + 10s active interaction `sr_audit_engaged` on audit surfaces
