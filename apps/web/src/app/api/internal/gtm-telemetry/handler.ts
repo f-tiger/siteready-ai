@@ -1915,8 +1915,8 @@ async function handleGtmTelemetryActionPost(
         entityRegion === "DE_EU" ||
         leadStatus === "PAID_79" ||
         leadStatus === "PAID_ANNUAL" ||
-        checkGtmNegativeIcp(cleanDomain).blocked ||
-        (emailDomain ? checkGtmNegativeIcp(emailDomain).blocked : false) ||
+        checkGtmNegativeIcp(cleanDomain).outOfScope ||
+        (emailDomain ? checkGtmNegativeIcp(emailDomain).outOfScope : false) ||
         supSet.has(cleanDomain) ||
         supSet.has(normEmail) ||
         supSet.has(emailDomain);
