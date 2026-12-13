@@ -57,8 +57,8 @@ export const FLEET_SEO_TARGETS = Object.freeze([
 
 const CRAWLER_PROBES = Object.freeze([
   {
-    id: "googlebot_seo",
-    ua: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    id: "google_inspection_seo",
+    ua: "Mozilla/5.0 (compatible; Google-InspectionTool/1.0)",
   },
   {
     id: "google_safety",
@@ -153,7 +153,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
         const xml = await smRes.text();
         if (i === 0 && target.enforceCorePurityOnFirstSitemap) {
           const purity = validateSitemapXmlPurity(xml, smUrl);
-          purityValid = Boolean(purity.valid);
+          purityValid = Boolean(purity.pure ?? purity.valid);
         }
         for (const loc of extractLocUrlsFromXml(xml)) {
           if (!seenUrls.has(loc)) {
@@ -258,7 +258,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
       "| --- | ---: | --- | --- | --- |",
       ...domainReports.map((d) => {
         const cs = d.crawlerStatuses;
-        const botSummary = `GB:${cs.googlebot_seo} / Safe:${cs.google_safety} / Gemini:${cs.gemini_url_context_geo} / OAI:${cs.openai_searchbot_geo}`;
+        const botSummary = `GSC:${cs.google_inspection_seo} / Safe:${cs.google_safety} / Gemini:${cs.gemini_url_context_geo} / OAI:${cs.openai_searchbot_geo}`;
         return `| \`${d.host}\` | ${d.sitemapUrlCount} | ${botSummary} | ${d.keyHosted ? "200 OK" : "404"} | **${d.indexNowResult}** |`;
       }),
       "",
