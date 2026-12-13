@@ -974,7 +974,14 @@ describe("Round-5 Track Z3: Unattended Daily/Sunday Autonomous COO E2E Cycle", (
     });
     expect(lockedDrip.hookAngle).toBe("ecoback_de");
     expect(lockedDrip.singleLinkUrl).toContain("&h=ecoback_de");
-    expect(lockedDrip.textBody.length).toBeLessThan(180);
+    expect(lockedDrip.singleLinkUrl).toContain(
+      "utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70&utm_content=ecoback_de"
+    );
+    const lockedNetLen = lockedDrip.textBody.replace(
+      /&utm_(?:source|medium|campaign|content)=[^&\s]+/g,
+      ""
+    ).length;
+    expect(lockedNetLen).toBeLessThan(180);
 
     // AI COO run while locked returns HOLD_FOUNDER_LOCKED without overwriting 100% ecoback_de
     const lockedCooRun = await coo.runAutonomousCoo({

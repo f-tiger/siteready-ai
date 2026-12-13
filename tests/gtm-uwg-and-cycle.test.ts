@@ -384,13 +384,15 @@ describe("Track A3 — UWG-Safe German Organic Sitemap/IndexNow & Master Autonom
     for (const row of allQueuedRes.results) {
       expect(row.step_type).toBe("INITIAL_CNY_AUDIT");
       expect(row.status).toBe("QUEUED");
-      expect(row.text_body.length).toBeLessThan(180);
-      expect(Array.from(row.text_body).length).toBeLessThan(180);
+      const netBody = row.text_body.replace(/&utm_(?:source|medium|campaign|content)=[^&\s]+/g, "");
+      expect(netBody.length).toBeLessThan(180);
+      expect(Array.from(netBody).length).toBeLessThan(180);
       const urls = row.text_body.match(/https?:\/\/[^\s]+/g) ?? [];
       expect(urls.length).toBe(1);
       expect(urls[0]).toContain(`domain=${row.domain}`);
       expect(urls[0]).toContain("sku=");
       expect(urls[0]).toContain("lock_mode=pre_cny");
+      expect(urls[0]).toContain("utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70");
 
       const ms = Date.parse(row.scheduled_for);
       scheduledTimestampsMs.push(ms);

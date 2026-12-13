@@ -434,13 +434,38 @@ export function buildInitialCnyAuditQueueItem(
     resolvedHook = selectWeightedHookDeterministicForCycle(effectiveWeights, domain);
   }
 
-  const hookSuffix = resolvedHook ? `&h=${encodeURIComponent(resolvedHook)}` : "";
+  const cohortBucket =
+    lead.cohort_track === "PURE_DIGITAL_30" || lead.cohort_bucket === "digital_30"
+      ? "digital_30"
+      : "battery_70";
   const wcagCount = Math.max(1, Number(lead.wcag_critical_count ?? 3));
   let skuSlug = compactSkuSlug(lead.flagship_sku || "DPP-SKU1", 10);
-  let singleUrl = `${buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 10)}${hookSuffix}`;
-  if (singleUrl.length > 136) {
+  let singleUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 10, {
+    hookAngle: resolvedHook,
+    cohortBucket,
+    hookId: resolvedHook || "cny_print",
+    medium: "email",
+  });
+  const stripUtm = (s) =>
+    String(s).replace(/https?:\/\/[^\s<>"')]+/gi, (u) => {
+      try {
+        const p = new URL(u);
+        for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) {
+          p.searchParams.delete(k);
+        }
+        return p.toString();
+      } catch {
+        return u;
+      }
+    });
+  if (stripUtm(singleUrl).length > 136) {
     skuSlug = compactSkuSlug(lead.flagship_sku || "SKU1", 4);
-    singleUrl = `${buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 4)}${hookSuffix}`;
+    singleUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, skuSlug, 4, {
+      hookAngle: resolvedHook,
+      cohortBucket,
+      hookId: resolvedHook || "cny_print",
+      medium: "email",
+    });
   }
 
   let candidatePrefixes;
@@ -475,14 +500,15 @@ export function buildInitialCnyAuditQueueItem(
   let textBody = "";
   for (const prefix of candidatePrefixes) {
     const candidate = `${prefix}${singleUrl}`;
-    if (candidate.length < 180 && Array.from(candidate).length < 180) {
+    const netCandidate = stripUtm(candidate);
+    if (netCandidate.length < 180 && Array.from(netCandidate).length < 180) {
       textBody = candidate;
       break;
     }
   }
 
   if (!textBody) {
-    throw new Error(`INITIAL_CNY_AUDIT body exceeded 180 chars for domain "${domain}".`);
+    throw new Error(`INITIAL_CNY_AUDIT body exceeded 180 net chars for domain "${domain}".`);
   }
 
   const urls = extractUrlsFromText(textBody);

@@ -387,21 +387,89 @@ function filterUnpaidWarmDomains(rawWarmList = [], prodBaseUrl = DEFAULT_PROD_BA
   return filtered.slice(0, 10);
 }
 
+export function buildSixLineNetFunnelFromSummary(funnelSummary, fallbackTelemetry = {}) {
+  if (
+    funnelSummary &&
+    funnelSummary.six_line_report &&
+    Array.isArray(funnelSummary.six_line_report.lines) &&
+    funnelSummary.six_line_report.lines.length === 6
+  ) {
+    return {
+      lines: funnelSummary.six_line_report.lines,
+      text: funnelSummary.six_line_report.text,
+      markdown:
+        funnelSummary.six_line_report.markdown ||
+        [
+          `### ${funnelSummary.six_line_report.lines[0]}`,
+          ...funnelSummary.six_line_report.lines.slice(1).map((l) => `- ${l}`),
+        ].join("\n"),
+    };
+  }
+
+  const cohortsArr = Array.isArray(fallbackTelemetry.cumulative)
+    ? fallbackTelemetry.cumulative
+    : Array.isArray(fallbackTelemetry.cohorts)
+      ? fallbackTelemetry.cohorts
+      : [];
+  let sent = 0;
+  let dwell = 0;
+  let sample = 0;
+  let checkout79 = 0;
+  let paid79 = 0;
+  let paidAnnual = 0;
+  for (const row of cohortsArr) {
+    sent += Number(row?.sent_leads ?? 0);
+    dwell += Number(row?.human_dwell_20s ?? 0);
+    sample += Number(row?.sample_cmyk_download ?? 0);
+    checkout79 += Number(row?.checkout_79_click ?? 0);
+    paid79 += Number(row?.paid_79 ?? 0);
+    paidAnnual += Number(row?.paid_annual ?? 0);
+  }
+  const paidOrders = paid79 + paidAnnual;
+  const paidUsd = paid79 * 79 + paidAnnual * 499;
+  const lines = [
+    "【SiteReady 7日净漏斗（已剔除沙箱/机房/巨头）】",
+    `1) 外发触达 -> 网关预扫(到信信号): ${sent} -> 0 (已拦巨头:0 / 探针:0)`,
+    `2) 真人审阅 -> 深度互动: ${dwell} -> ${sample}`,
+    `3) 定价点击($79/$499/$1499): 共 ${checkout79} ($79:${checkout79} / $499:0 / $1499:0) -> 结账拉起 ${checkout79}`,
+    `4) Creem 实收 USD: $${paidUsd} (${paidOrders} 单)`,
+    `5) 四维拆分: 70%电池v4(阅${dwell}/$${paidUsd}) | 30%纯数字店(阅0/$0) | PlanC经销商(阅0/$0) | GEO-AI(阅0/$0)`,
+  ];
+  return {
+    lines,
+    text: lines.join("\n"),
+    markdown: [`### ${lines[0]}`, ...lines.slice(1).map((l) => `- ${l}`)].join("\n"),
+  };
+}
+
 async function fetchTelemetryJson({ prodBaseUrl, gtmAdminToken, fetchFn, dryRun, telemetryData }) {
   if (telemetryData && typeof telemetryData === "object") {
-    return { telemetry: telemetryData, source: "injected_fixture" };
+    return {
+      telemetry: telemetryData,
+      netFunnel7d: telemetryData.edge_net_funnel_7d ?? null,
+      source: "injected_fixture",
+    };
   }
 
   const base = String(prodBaseUrl || DEFAULT_PROD_BASE_URL).replace(/\/+$/, "");
   const endpoint = `${base}/api/internal/gtm-telemetry`;
+  const funnelEndpoint = `${base}/api/internal/telemetry/funnel?days=7`;
 
   if (dryRun && !gtmAdminToken && !fetchFn) {
-    return { telemetry: DRY_RUN_TELEMETRY_FIXTURE, source: "builtin_dry_run_fixture" };
+    return {
+      telemetry: DRY_RUN_TELEMETRY_FIXTURE,
+      netFunnel7d: null,
+      source: "builtin_dry_run_fixture",
+    };
   }
 
   if (!gtmAdminToken) {
     if (dryRun) {
-      return { telemetry: DRY_RUN_TELEMETRY_FIXTURE, source: "builtin_dry_run_fixture" };
+      return {
+        telemetry: DRY_RUN_TELEMETRY_FIXTURE,
+        netFunnel7d: null,
+        source: "builtin_dry_run_fixture",
+      };
     }
     const err = new Error(
       "GTM_ADMIN_TOKEN is required to fetch /api/internal/gtm-telemetry outside --dry-run."
@@ -414,15 +482,23 @@ async function fetchTelemetryJson({ prodBaseUrl, gtmAdminToken, fetchFn, dryRun,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const res = await effectiveFetch(endpoint, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${gtmAdminToken}`,
-        Accept: "application/json",
-        "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmGovernance/1.0",
-      },
-      signal: controller.signal,
-    });
+    const reqHeaders = {
+      Authorization: `Bearer ${gtmAdminToken}`,
+      Accept: "application/json",
+      "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmGovernance/1.0",
+    };
+    const [res, funnelRes] = await Promise.all([
+      effectiveFetch(endpoint, {
+        method: "GET",
+        headers: reqHeaders,
+        signal: controller.signal,
+      }),
+      effectiveFetch(funnelEndpoint, {
+        method: "GET",
+        headers: reqHeaders,
+        signal: controller.signal,
+      }).catch(() => null),
+    ]);
 
     if (!res.ok) {
       const err = new Error(`Telemetry API ${endpoint} returned HTTP ${res.status}.`);
@@ -431,7 +507,11 @@ async function fetchTelemetryJson({ prodBaseUrl, gtmAdminToken, fetchFn, dryRun,
     }
 
     const payload = await res.json();
-    return { telemetry: payload, source: endpoint };
+    const funnelPayload =
+      funnelRes && funnelRes.ok
+        ? await funnelRes.json().catch(() => null)
+        : payload?.edge_net_funnel_7d ?? null;
+    return { telemetry: payload, netFunnel7d: funnelPayload, source: endpoint };
   } finally {
     clearTimeout(timer);
   }
@@ -441,6 +521,9 @@ export function formatMorningCroDigestText(report) {
   const lines = [
     `[SiteReady GTM · 07:00 Morning CRO Digest]${report.dryRun ? " (DRY-RUN)" : ""}`,
   ];
+  if (report.netFunnelSixLines?.text) {
+    lines.push("", report.netFunnelSixLines.text, "");
+  }
   if (report.dispatchReadiness) {
     const dr = report.dispatchReadiness;
     lines.push(
@@ -517,6 +600,9 @@ export function formatEveningIcDigestText(report) {
     `Thresholds: sends>=${report.thresholds.stopLossSends} (0 dwell) | views>=${report.thresholds.stopLossViews} (0 sample/checkout)`,
     "",
   ];
+  if (report.netFunnelSixLines?.text) {
+    lines.push(report.netFunnelSixLines.text, "");
+  }
 
   for (const cohort of report.cohortEvaluations) {
     const m = cohort.metrics;
@@ -639,13 +725,14 @@ export async function runDailyFunnelDigest(options = {}) {
   ).replace(/\/+$/, "");
   const gtmAdminToken = options.gtmAdminToken ?? process.env.GTM_ADMIN_TOKEN ?? "";
 
-  const { telemetry, source: telemetrySource } = await fetchTelemetryJson({
+  const { telemetry, netFunnel7d, source: telemetrySource } = await fetchTelemetryJson({
     prodBaseUrl,
     gtmAdminToken,
     fetchFn: options.telemetryFetchFn ?? options.fetchFn,
     dryRun,
     telemetryData: options.telemetryData,
   });
+  const netFunnelSixLines = buildSixLineNetFunnelFromSummary(netFunnel7d, telemetry);
 
   const rawWarmDomains =
     telemetry.top_unpaid_warm_domains ?? telemetry.unpaid_warm_leads ?? [];
@@ -768,6 +855,8 @@ export async function runDailyFunnelDigest(options = {}) {
     topCommunityThreads,
     unpaidWarmLeads,
     top20OutreachQueue,
+    netFunnel7d: netFunnel7d ?? null,
+    netFunnelSixLines,
     digestText: "",
     telegram: { sent: false, reason: dryRun ? "dry_run_mode" : "not_attempted" },
   };
@@ -776,6 +865,15 @@ export async function runDailyFunnelDigest(options = {}) {
     slot === "morning-cro"
       ? formatMorningCroDigestText(report)
       : formatEveningIcDigestText(report);
+
+  const stepSummaryPath = String(process.env.GITHUB_STEP_SUMMARY ?? "").trim();
+  if (stepSummaryPath && netFunnelSixLines?.markdown) {
+    try {
+      fs.appendFileSync(stepSummaryPath, `\n${netFunnelSixLines.markdown}\n`, "utf8");
+    } catch {
+      // Non-fatal if GITHUB_STEP_SUMMARY is unwritable
+    }
+  }
 
   if (!dryRun || options.sendTelegram === true) {
     report.telegram = await sendFounderTelegramDigest({

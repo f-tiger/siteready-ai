@@ -330,6 +330,58 @@ function resolveVerticalWeight(subVertical, autonomyState) {
   return 100;
 }
 
+export function stripStandardUtmFromText(text) {
+  return String(text ?? "").replace(URL_GLOBAL_RE, (matchedUrl) => {
+    try {
+      const parsed = new URL(matchedUrl);
+      for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) {
+        parsed.searchParams.delete(k);
+      }
+      return parsed.toString();
+    } catch {
+      return matchedUrl;
+    }
+  });
+}
+
+export function ensureStandardOutreachUtmInText(text, options = {}) {
+  const cohortBucket =
+    options.cohortBucket === "digital_30" || options.cohortTrack === "PURE_DIGITAL_30"
+      ? "digital_30"
+      : "battery_70";
+  const defaultHook =
+    options.stepType === "WARM_NUDGE_DELAYED"
+      ? "warm_nudge"
+      : options.stepType === "TRANSIT_UPGRADE_D3"
+        ? "transit_d3"
+        : options.stepType === "TRANSIT_UPGRADE_D14"
+          ? "transit_d14"
+          : options.stepType === "TRANSIT_UPGRADE_D25"
+            ? "transit_d25"
+            : "cny_print";
+  const hookId =
+    String(options.hookId || defaultHook)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_") || "cny_print";
+
+  return String(text ?? "").replace(URL_GLOBAL_RE, (matchedUrl) => {
+    try {
+      const parsed = new URL(matchedUrl);
+      const inferredHook = parsed.searchParams.get("h") || hookId;
+      const inferredCohort =
+        parsed.searchParams.get("cohort") === "pure_digital" ? "digital_30" : cohortBucket;
+      parsed.searchParams.set("utm_source", "siteready_outreach");
+      parsed.searchParams.set("utm_medium", "email");
+      parsed.searchParams.set("utm_campaign", `eu_v4_${inferredCohort}`);
+      parsed.searchParams.set("utm_content", String(inferredHook).toLowerCase());
+      return parsed.toString();
+    } catch {
+      return matchedUrl;
+    }
+  });
+}
+
 function validatePlaintextBodySafety(job) {
   const body = String(job.text_body ?? "");
   if (!body.trim()) {
@@ -342,11 +394,18 @@ function validatePlaintextBodySafety(job) {
   if (urls.length !== 1) {
     return { ok: false, reason: `invalid_url_count:${urls.length}` };
   }
-  const codePointLen = Array.from(body).length;
-  if (job.step_type === "INITIAL_CNY_AUDIT" && (body.length >= 180 || codePointLen >= 180)) {
+  const netBody = stripStandardUtmFromText(body);
+  const netCodePointLen = Array.from(netBody).length;
+  if (
+    job.step_type === "INITIAL_CNY_AUDIT" &&
+    (netBody.length >= 180 || netCodePointLen >= 180 || body.length >= 320)
+  ) {
     return { ok: false, reason: "initial_cny_audit_exceeds_180_chars" };
   }
-  if (job.step_type === "WARM_NUDGE_DELAYED" && (body.length >= 140 || codePointLen >= 140)) {
+  if (
+    job.step_type === "WARM_NUDGE_DELAYED" &&
+    (netBody.length >= 140 || netCodePointLen >= 140 || body.length >= 280)
+  ) {
     return { ok: false, reason: "warm_nudge_exceeds_140_chars" };
   }
   return { ok: true, reason: null };
@@ -498,7 +557,7 @@ function createStandaloneDryRunBackend(nowIso, prodBaseUrl) {
       step_type: "INITIAL_CNY_AUDIT",
       subject:
         "[solarbalkon-direkt.de] SB-2560LFP 2/6春节印厂前 EU Battery QR (3处BFSG缺陷) CMYK K100 锁版",
-      text_body: `3处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR ${prodBaseUrl}/scorecard/eu-audit/solarbalkon-direkt.de?domain=solarbalkon-direkt.de&sku=SB-2560LFP&lock_mode=pre_cny`,
+      text_body: `3处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR ${prodBaseUrl}/scorecard/eu-audit/solarbalkon-direkt.de?domain=solarbalkon-direkt.de&sku=SB-2560LFP&lock_mode=pre_cny&utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70&utm_content=cny_print`,
       scheduled_for: nowIso,
       status: "QUEUED",
     },
@@ -509,7 +568,7 @@ function createStandaloneDryRunBackend(nowIso, prodBaseUrl) {
       step_type: "INITIAL_CNY_AUDIT",
       subject:
         "[rheinvolt-ebike.de] RV-540WH 2/6春节印厂前 EU Battery QR (4处BFSG缺陷) CMYK K100 锁版",
-      text_body: `RV-540WH:4处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR ${prodBaseUrl}/scorecard/eu-audit/rheinvolt-ebike.de?domain=rheinvolt-ebike.de&sku=RV-540WH&lock_mode=pre_cny`,
+      text_body: `RV-540WH:4处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100QR ${prodBaseUrl}/scorecard/eu-audit/rheinvolt-ebike.de?domain=rheinvolt-ebike.de&sku=RV-540WH&lock_mode=pre_cny&utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70&utm_content=cny_print`,
       scheduled_for: nowIso,
       status: "QUEUED",
     },
@@ -1337,11 +1396,17 @@ export async function runAutoDispatcher(options = {}) {
         headers: rfc8058Headers,
       });
     } else {
+      const normalizedTextBody = ensureStandardOutreachUtmInText(job.text_body, {
+        stepType: job.step_type,
+        cohortBucket: job.cohort_bucket,
+        cohortTrack: job.cohort_track,
+        hookId: job.hook_angle,
+      });
       const resendBodyPayload = formatResendEmailPayload({
         from: validatedSender.formattedFrom,
         to: recipientEmailStr,
         subject: job.subject,
-        text: job.text_body,
+        text: normalizedTextBody,
         headers: rfc8058Headers,
       });
 

@@ -64,7 +64,9 @@
     "GTM_STOPLOSS_SENDS": "40",
     "GTM_STOPLOSS_VIEWS": "25",
     "GTM_MAX_DAILY_CAP": "40",
-    "GTM_BOUNCE_BREAKER_PCT": "6"
+    "GTM_BOUNCE_BREAKER_PCT": "6",
+    // Isolated Cookieless SiteReady GA4 Data Stream (EU TDDDG § 25 physical stream split).
+    "NEXT_PUBLIC_SITEREADY_GA_ID": "G-PJXS6PG6EG"
   }
   // Set server-only secrets via Cloudflare Dashboard / Wrangler (NEVER commit secrets):
   //   CREEM_API_KEY
@@ -73,6 +75,7 @@
   //   DPP_MAGIC_LINK_SECRET (optional, defaults to CREEM_WEBHOOK_SECRET)
   //   GEMINI_API_KEY
   //   TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID
-  //   GA4_API_SECRET
+  //   GA4_MP_API_SECRET (SiteReady G-PJXS6PG6EG Measurement Protocol API Secret)
+  //   GA4_API_SECRET (legacy fallback)
   // CREEM_MOCK_MODE is ignored in deployed builds (NODE_ENV=production).
 }

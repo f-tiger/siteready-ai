@@ -13,12 +13,85 @@ import {
 } from "@/lib/seo/ai-referrer-tracker";
 import { resolveRobotsTagForPath } from "@/lib/seo/crawler-policy";
 import { buildGuideMarkdownResponse } from "@/lib/seo/seed-clusters";
+import {
+  classifyEdgeFunnelTraffic,
+  extractCloudflareAsnAndCountry,
+  isPublicCloudDatacenterAsn,
+  recordEdgeFunnelEvent,
+} from "@/lib/telemetry/edge-funnel-classifier";
 
 const GS1_ROUTE_RE = /^\/01\/([^/]+)(?:\/(21|10)\/([^/]+))?\/?$/;
 const PRE_GTIN_SUBPATH_RE = /^\/p\/([^/]+)\/([^/]+)\/(10|21)\/([^/]+)\/?$/;
 const GUIDE_ROUTE_RE = /^\/eu-battery\/guides\/([^/]+)\/([^/]+)\/?$/;
 const INDEXNOW_KEY_TXT_RE = /^\/([a-zA-Z0-9-]{8,128})\.txt$/;
 const STATIC_ROOT_TXT_NAMES = new Set(["robots", "llms", "llms-full"]);
+const EDGE_FUNNEL_SURFACE_RE =
+  /^\/(?:scorecard\/eu-audit(?:\/|$)|eu-battery(?:\/|$)|de\/lieferanten-batteriepass-check(?:\/|$))/i;
+
+async function maybeCaptureMiddlewarePreScanFunnelHit(req: NextRequest): Promise<void> {
+  if (req.method !== "GET" && req.method !== "HEAD") return;
+  const pathname = req.nextUrl.pathname;
+  if (!EDGE_FUNNEL_SURFACE_RE.test(pathname)) return;
+
+  const search = req.nextUrl.search;
+  const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
+  const preCheck = classifyEdgeFunnelTraffic({
+    method: req.method,
+    headers: req.headers,
+    pathname,
+    search,
+    asn,
+    asOrganization,
+  });
+  const needsPostSendAsnLookup =
+    preCheck.trafficClass === "human_icp_buyer" &&
+    isPublicCloudDatacenterAsn(asn, asOrganization);
+
+  if (preCheck.trafficClass === "human_icp_buyer" && !needsPostSendAsnLookup) {
+    // Real human pageviews are emitted via client-side sendBeacon (`SiteReadyAnalytics`)
+    // so SSR HTML renders and client beacons never double-count human_icp_buyer views.
+    return;
+  }
+
+  try {
+    const env = await resolveDppEnv();
+    if (needsPostSendAsnLookup) {
+      // Only persist from middleware if post-send window check actually downgrades it to email_scanner_prefetch
+      const probe = await recordEdgeFunnelEvent(env.DB_EU, {
+        eventName: "sr_audit_viewed",
+        method: req.method,
+        headers: req.headers,
+        pathname,
+        search,
+        referer: req.headers.get("referer"),
+        countryCode,
+        asn,
+        asOrganization,
+      });
+      if (probe.trafficClass === "human_icp_buyer") {
+        await env.DB_EU.prepare("DELETE FROM sr_edge_funnel_events WHERE event_id = ?")
+          .bind(probe.eventId)
+          .run()
+          .catch(() => null);
+      }
+      return;
+    }
+
+    await recordEdgeFunnelEvent(env.DB_EU, {
+      eventName: "sr_audit_viewed",
+      method: req.method,
+      headers: req.headers,
+      pathname,
+      search,
+      referer: req.headers.get("referer"),
+      countryCode,
+      asn,
+      asOrganization,
+    });
+  } catch {
+    // Strictly non-blocking when DB_EU binding is absent
+  }
+}
 
 function prefersJsonLd(acceptHeader: string | null): boolean {
   if (!acceptHeader) return false;
@@ -157,6 +230,7 @@ export async function middleware(req: NextRequest): Promise<Response> {
 
   // Enforce `X-Robots-Tag: noindex, nofollow` on non-showcase `/scorecard/eu-audit/[domain]` and opted-out domains
   if (pathname === "/scorecard/eu-audit" || pathname.startsWith("/scorecard/eu-audit/")) {
+    await maybeCaptureMiddlewarePreScanFunnelHit(req);
     const rawSeg = pathname.startsWith("/scorecard/eu-audit/")
       ? (pathname.slice("/scorecard/eu-audit/".length).split("/")[0] ?? "")
       : "";
@@ -212,6 +286,7 @@ export async function middleware(req: NextRequest): Promise<Response> {
 
   // Non-GS1 public marketing, guide, micro-tool, core API, and fleet-account routes
   if (!isGs1Path) {
+    await maybeCaptureMiddlewarePreScanFunnelHit(req);
     const referer = req.headers.get("referer");
     const utmSource = searchParams.get("utm_source");
     const isTrackablePublicGet =

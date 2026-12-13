@@ -35,6 +35,7 @@ import {
 import { summarize7dSeoGeoAttribution } from "@/lib/seo/ai-referrer-tracker";
 import { seedProgrammaticSeoPagesInDb } from "@/lib/seo/seed-clusters";
 import { normalizeDomainSlug } from "@/lib/site-config";
+import { queryEdgeFunnelSummary } from "../telemetry/funnel/handler";
 
 export const dynamic = "force-dynamic";
 
@@ -977,10 +978,16 @@ export async function handleGtmTelemetryGet(
       outreach_status: String(r.outreach_status ?? "READY"),
     }));
 
+  const edgeNetFunnel7d = await queryEdgeFunnelSummary(env.DB_EU, {
+    days: 7,
+    nowIso: generatedAt,
+  }).catch(() => null);
+
   return jsonNoCookie(
     {
       generated_at: generatedAt,
       window_24h_since: cutoff24hIso,
+      edge_net_funnel_7d: edgeNetFunnel7d,
       window_24h: mergeCohortAggregations(
         window24hLeadsRes.results ?? [],
         window24hIntentsRes.results ?? []

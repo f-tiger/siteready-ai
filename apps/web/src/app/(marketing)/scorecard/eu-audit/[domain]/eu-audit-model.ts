@@ -14,185 +14,19 @@ import {
  * `@opennextjs/cloudflare` Worker bundle (`.open-next/worker.js`).
  */
 
-export const EDGE_BLOCKED_ENTERPRISE_DOMAINS = [
-  "ecoflow.com",
-  "ecoflow.de",
-  "ecoflow.eu",
-  "anker.com",
-  "anker.de",
-  "anker.eu",
-  "ankersolix.com",
-  "ankersolix.de",
-  "ankersolix.eu",
-  "sigenergy.com",
-  "sigenergy.de",
-  "sigenergy.eu",
-  "jackery.com",
-  "jackery.de",
-  "jackery.eu",
-  "bluettipower.com",
-  "bluettipower.eu",
-  "bluettipower.de",
-  "bluetti.com",
-  "bluetti.de",
-  "bluetti.eu",
-  "zendure.com",
-  "zendure.de",
-  "zendure.eu",
-  "byd.com",
-  "byd.de",
-  "byd.eu",
-  "huawei.com",
-  "huawei.de",
-  "huawei.eu",
-  "sungrowpower.com",
-  "sungrowpower.de",
-  "sungrow.com",
-  "growatt.com",
-  "growatt.de",
-  "goodwe.com",
-  "goodwe.de",
-  "deyeinverter.com",
-  "deye.com",
-  "deye.de",
-  "catl.com",
-  "catl.de",
-  "sonnen.de",
-  "sonnenbatterie.de",
-  "senec.com",
-  "senec.de",
-  "tesla.com",
-  "tesla.de",
-  "bosch-ebike.com",
-  "bosch-ebike.de",
-  "shimano.com",
-  "shimano.de",
-  "giant-bicycles.com",
-  "giant-bicycles.de",
-  "specialized.com",
-  "specialized.de",
-] as const;
+import {
+  EDGE_BLOCKED_BRAND_TOKENS,
+  EDGE_BLOCKED_ENTERPRISE_DOMAINS,
+  type EnterpriseScopeCheck,
+  checkEnterpriseScopeSync,
+} from "@/lib/gtm/human-intent-guard";
 
-export const EDGE_BLOCKED_BRAND_TOKENS = [
-  "ecoflow",
-  "anker",
-  "ankersolix",
-  "sigenergy",
-  "思格",
-  "jackery",
-  "bluetti",
-  "bluettipower",
-  "zendure",
-  "byd",
-  "huawei",
-  "sungrow",
-  "sungrowpower",
-  "growatt",
-  "goodwe",
-  "deye",
-  "deyeinverter",
-  "catl",
-  "sonnen",
-  "sonnenbatterie",
-  "senec",
-  "tesla",
-  "bosch-ebike",
-  "shimano",
-  "giant-bicycles",
-  "specialized",
-] as const;
-
-const BLOCKED_DOMAIN_SET = new Set<string>(EDGE_BLOCKED_ENTERPRISE_DOMAINS);
-const UNAMBIGUOUS_SUBSTRINGS = EDGE_BLOCKED_BRAND_TOKENS.filter(
-  (t) => t.length >= 6 || /[^\x00-\x7f]/.test(t)
-);
-
-export interface EnterpriseScopeCheck {
-  outOfScope: boolean;
-  matchedRule: string | null;
-  reason: string | null;
-}
-
-/**
- * Synchronous (<1ms, zero network calls) check rejecting Tier-1 / listed / unicorn enterprises.
- */
-export function checkEnterpriseScopeSync(rawInput: string): EnterpriseScopeCheck {
-  let decoded = rawInput;
-  try {
-    decoded = decodeURIComponent(rawInput);
-  } catch {
-    // keep rawInput
-  }
-  const lower = decoded.trim().toLowerCase();
-  if (lower.includes("思格")) {
-    return {
-      outOfScope: true,
-      matchedRule: "brand_token:思格",
-      reason: "Tier-1 / unicorn enterprise token detected (Sigenergy / 思格).",
-    };
-  }
-
-  const host = lower
-    .replace(/^https?:\/\//, "")
-    .replace(/\/.*$/, "")
-    .replace(/:\d+$/, "")
-    .replace(/\.+$/, "");
-
-  if (!host) {
-    return { outOfScope: false, matchedRule: null, reason: null };
-  }
-
-  if (BLOCKED_DOMAIN_SET.has(host)) {
-    return {
-      outOfScope: true,
-      matchedRule: `domain:${host}`,
-      reason: `Tier-1 enterprise domain "${host}" is excluded by SiteReady AI's SMB Negative ICP Mandate.`,
-    };
-  }
-
-  for (const blocked of BLOCKED_DOMAIN_SET) {
-    if (host.endsWith(`.${blocked}`)) {
-      return {
-        outOfScope: true,
-        matchedRule: `subdomain:${blocked}`,
-        reason: `Regional enterprise subdomain "${host}" belongs to excluded root "${blocked}".`,
-      };
-    }
-  }
-
-  const labels = host.split(".").filter(Boolean);
-  const bodyLabels = labels.length > 1 ? labels.slice(0, -1) : labels;
-
-  for (const label of bodyLabels) {
-    if ((EDGE_BLOCKED_BRAND_TOKENS as readonly string[]).includes(label)) {
-      return {
-        outOfScope: true,
-        matchedRule: `brand_label:${label}`,
-        reason: `Brand hostname "${host}" matches excluded Tier-1 enterprise "${label}".`,
-      };
-    }
-    for (const part of label.split("-").filter(Boolean)) {
-      if ((EDGE_BLOCKED_BRAND_TOKENS as readonly string[]).includes(part)) {
-        return {
-          outOfScope: true,
-          matchedRule: `brand_subtoken:${part}`,
-          reason: `Hostname "${host}" contains excluded Tier-1 enterprise token "${part}".`,
-        };
-      }
-    }
-    for (const sub of UNAMBIGUOUS_SUBSTRINGS) {
-      if (label.includes(sub)) {
-        return {
-          outOfScope: true,
-          matchedRule: `brand_substring:${sub}`,
-          reason: `Hostname "${host}" matches excluded Tier-1 enterprise "${sub}".`,
-        };
-      }
-    }
-  }
-
-  return { outOfScope: false, matchedRule: null, reason: null };
-}
+export {
+  EDGE_BLOCKED_BRAND_TOKENS,
+  EDGE_BLOCKED_ENTERPRISE_DOMAINS,
+  type EnterpriseScopeCheck,
+  checkEnterpriseScopeSync,
+};
 
 export function detectEnterpriseHtmlDisqualifier(html: string): EnterpriseScopeCheck {
   if (html.includes("思格")) {

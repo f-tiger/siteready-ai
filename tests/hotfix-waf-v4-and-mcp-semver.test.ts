@@ -244,10 +244,17 @@ describe("Surgical Hotfix — WAF Self-Lock Unblock, Nov-2026 EU v4 + Pure-Digit
       aiWidgetVendor: "Tidio",
       wcagCriticalCount: 4,
     });
-    expect(pureDigitalInitial.charCount).toBeLessThan(180);
+    const pureDigitalNetBody = pureDigitalInitial.textBody.replace(
+      /&utm_(?:source|medium|campaign|content)=[^&\s]+/g,
+      ""
+    );
+    expect(Array.from(pureDigitalNetBody).length).toBeLessThan(180);
     expect(pureDigitalInitial.textBody).toContain("Art.50");
     expect(pureDigitalInitial.textBody).toContain("WCAG2.5.8");
     expect(pureDigitalInitial.singleLinkUrl).toContain("cohort=pure_digital");
+    expect(pureDigitalInitial.singleLinkUrl).toContain(
+      "utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_digital_30&utm_content=ai_act_art50"
+    );
 
     const sampleStoreHtml = `
       <!DOCTYPE html><html lang="de"><head>

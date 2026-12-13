@@ -2216,12 +2216,139 @@ export function formatCooTelegramFyiReceipt({
   };
 }
 
+export async function buildCooSixLineNetFunnel({ activeDb, remoteFunnel, metrics, nowIso }) {
+  if (
+    remoteFunnel &&
+    remoteFunnel.six_line_report &&
+    Array.isArray(remoteFunnel.six_line_report.lines) &&
+    remoteFunnel.six_line_report.lines.length === 6
+  ) {
+    return remoteFunnel.six_line_report;
+  }
+
+  let prescan = 0;
+  let giantBlocked = 0;
+  let probeIgnored = 0;
+  let viewed = Number(metrics?.humanViews7d ?? 0);
+  let engaged = Number(metrics?.microConversions7d ?? 0);
+  let cta79 = 0;
+  let cta499 = 0;
+  let cta1499 = 0;
+  let checkoutStarted = 0;
+  let paidOrders = 0;
+  let paidUsd = Number(metrics?.netRevenue7dUsd ?? 0);
+  const slices = {
+    battery_70: { v: 0, usd: 0 },
+    digital_30: { v: 0, usd: 0 },
+    plan_c_importer: { v: 0, usd: 0 },
+    geo_ai: { v: 0, usd: 0 },
+  };
+
+  if (activeDb) {
+    try {
+      const safeNowMs = Number.isFinite(Date.parse(nowIso)) ? Date.parse(nowIso) : Date.now();
+      const startDay = new Date(safeNowMs - 6 * 86_400_000).toISOString().slice(0, 10);
+      const noiseRes = await activeDb
+        .prepare(
+          `SELECT traffic_class, COUNT(*) AS cnt
+           FROM sr_edge_funnel_events
+           WHERE event_day >= ? AND traffic_class != 'human_icp_buyer'
+           GROUP BY traffic_class`
+        )
+        .bind(startDay)
+        .all();
+      for (const r of noiseRes?.results ?? []) {
+        const c = Number(r?.cnt ?? 0);
+        if (r.traffic_class === "email_scanner_prefetch") prescan += c;
+        else if (r.traffic_class === "giant_negative_icp") giantBlocked += c;
+        else if (r.traffic_class === "ci_or_internal_probe") probeIgnored += c;
+      }
+
+      const humanRes = await activeDb
+        .prepare(
+          `SELECT cohort_bucket, channel_origin, event_name, tier_usd, COUNT(*) AS cnt,
+                  COALESCE(SUM(CASE WHEN event_name = 'sr_purchase_paid' THEN COALESCE(tier_usd, 0) ELSE 0 END), 0) AS paid_usd
+           FROM sr_edge_funnel_events
+           WHERE event_day >= ? AND traffic_class = 'human_icp_buyer' AND icp_gate = 'QUALIFIED'
+           GROUP BY cohort_bucket, channel_origin, event_name, tier_usd`
+        )
+        .bind(startDay)
+        .all();
+
+      if ((humanRes?.results ?? []).length > 0) {
+        viewed = 0;
+        engaged = 0;
+        paidUsd = 0;
+        for (const r of humanRes.results) {
+          const c = Number(r?.cnt ?? 0);
+          const u = Math.round(Number(r?.paid_usd ?? 0) * 100) / 100;
+          const sk =
+            r.channel_origin === "GEO_AI"
+              ? "geo_ai"
+              : r.cohort_bucket === "plan_c_importer" || r.channel_origin === "PLAN_C_IMPORTER"
+                ? "plan_c_importer"
+                : r.cohort_bucket === "digital_30"
+                  ? "digital_30"
+                  : "battery_70";
+          if (r.event_name === "sr_audit_viewed") {
+            viewed += c;
+            slices[sk].v += c;
+          } else if (r.event_name === "sr_audit_engaged") {
+            engaged += c;
+          } else if (r.event_name === "sr_pricing_cta_clicked") {
+            const t = Math.round(Number(r.tier_usd ?? 0));
+            if (t === 79) cta79 += c;
+            else if (t === 499 || t === 420) cta499 += c;
+            else if (t === 1499 || t === 1420) cta1499 += c;
+          } else if (r.event_name === "sr_checkout_started") {
+            checkoutStarted += c;
+          } else if (r.event_name === "sr_purchase_paid") {
+            paidOrders += c;
+            paidUsd = Math.round((paidUsd + u) * 100) / 100;
+            slices[sk].usd = Math.round((slices[sk].usd + u) * 100) / 100;
+          }
+        }
+      } else {
+        slices.battery_70.v = viewed;
+        slices.battery_70.usd = paidUsd;
+      }
+    } catch {
+      slices.battery_70.v = viewed;
+      slices.battery_70.usd = paidUsd;
+    }
+  } else {
+    slices.battery_70.v = viewed;
+    slices.battery_70.usd = paidUsd;
+  }
+
+  const ctaTotal = cta79 + cta499 + cta1499;
+  const sent7d = Number(metrics?.sent7d ?? 0);
+  const fmt = (n) => {
+    const x = Math.round(Number(n ?? 0) * 100) / 100;
+    return Number.isInteger(x) ? String(x) : x.toFixed(2);
+  };
+  const lines = [
+    "【SiteReady 7日净漏斗（已剔除沙箱/机房/巨头）】",
+    `1) 外发触达 -> 网关预扫(到信信号): ${sent7d} -> ${prescan} (已拦巨头:${giantBlocked} / 探针:${probeIgnored})`,
+    `2) 真人审阅 -> 深度互动: ${viewed} -> ${engaged}`,
+    `3) 定价点击($79/$499/$1499): 共 ${ctaTotal} ($79:${cta79} / $499:${cta499} / $1499:${cta1499}) -> 结账拉起 ${checkoutStarted}`,
+    `4) Creem 实收 USD: $${fmt(paidUsd)} (${paidOrders} 单)`,
+    `5) 四维拆分: 70%电池v4(阅${slices.battery_70.v}/$${fmt(slices.battery_70.usd)}) | 30%纯数字店(阅${slices.digital_30.v}/$${fmt(slices.digital_30.usd)}) | PlanC经销商(阅${slices.plan_c_importer.v}/$${fmt(slices.plan_c_importer.usd)}) | GEO-AI(阅${slices.geo_ai.v}/$${fmt(slices.geo_ai.usd)})`,
+  ];
+  return {
+    lines,
+    text: lines.join("\n"),
+    markdown: [`### ${lines[0]}`, ...lines.slice(1).map((l) => `- ${l}`)].join("\n"),
+  };
+}
+
 /**
- * Dispatches the `< 750` char FYI receipt to Telegram (`TELEGRAM_CRO_CHAT_ID || TELEGRAM_CHAT_ID`),
- * skipping external HTTP in `--dry-run` or when credentials are unset.
+ * Dispatches the `< 750` char FYI receipt (+ 6-line denoised 7d net funnel block) to Telegram
+ * (`TELEGRAM_CRO_CHAT_ID || TELEGRAM_CHAT_ID`), skipping external HTTP in `--dry-run` or when credentials are unset.
  */
 export async function sendCooTelegramFyi({
   receipt,
+  netFunnelText,
   botToken,
   chatId,
   dryRun = false,
@@ -2240,9 +2367,13 @@ export async function sendCooTelegramFyi({
     return { sent: false, reason: "fetch_unavailable" };
   }
 
+  const combinedText = netFunnelText
+    ? `${receipt.text}\n\n${netFunnelText}`
+    : receipt.text;
+
   const payload = {
     chat_id: targetChat,
-    text: receipt.text,
+    text: combinedText,
     disable_web_page_preview: true,
   };
   if (receipt.replyMarkup) {
@@ -2340,11 +2471,13 @@ export async function runAutonomousCoo(options = {}) {
   let activeDb = options.db ? ensureD1Adapter(options.db) : null;
   let telemetrySource = "db";
   let pulled;
+  let remoteEdgeFunnel7d = null;
 
   if (activeDb) {
     pulled = await pullTelemetryFromDb(activeDb, nowIso);
   } else if (options.telemetryData) {
     telemetrySource = "injected_telemetry";
+    remoteEdgeFunnel7d = options.telemetryData.edge_net_funnel_7d ?? null;
     pulled = normalizeRemoteTelemetryPayload(options.telemetryData, nowIso);
   } else if (!dryRun && gtmAdminToken) {
     telemetrySource = "remote_http";
@@ -2364,6 +2497,7 @@ export async function runAutonomousCoo(options = {}) {
       );
     }
     const remoteJson = await getRes.json();
+    remoteEdgeFunnel7d = remoteJson?.edge_net_funnel_7d ?? null;
     pulled = normalizeRemoteTelemetryPayload(remoteJson, nowIso);
   } else {
     telemetrySource = "dry_run_in_memory_sqlite";
@@ -2637,7 +2771,7 @@ export async function runAutonomousCoo(options = {}) {
     }
   }
 
-  // Step 6: Format & Send < 750 Char FYI Telegram Receipt
+  // Step 6: Format & Send < 750 Char FYI Telegram Receipt + 6-Line Denoised Net Funnel
   const receipt = formatCooTelegramFyiReceipt({
     decisionId,
     cadence,
@@ -2651,8 +2785,25 @@ export async function runAutonomousCoo(options = {}) {
     nextOptionalPlanCmd,
   });
 
+  const netFunnelSixLines = await buildCooSixLineNetFunnel({
+    activeDb,
+    remoteFunnel: remoteEdgeFunnel7d,
+    metrics,
+    nowIso,
+  });
+
+  const stepSummaryPath = String(process.env.GITHUB_STEP_SUMMARY ?? "").trim();
+  if (stepSummaryPath && netFunnelSixLines?.markdown) {
+    try {
+      fs.appendFileSync(stepSummaryPath, `\n${netFunnelSixLines.markdown}\n`, "utf8");
+    } catch {
+      // Non-fatal if GITHUB_STEP_SUMMARY is unwritable
+    }
+  }
+
   const telegram = await sendCooTelegramFyi({
     receipt,
+    netFunnelText: netFunnelSixLines.text,
     botToken: telegramBotToken,
     chatId: telegramChatId,
     dryRun,
@@ -2686,6 +2837,7 @@ export async function runAutonomousCoo(options = {}) {
       netRevenue7dUsd: metrics.netRevenue7dUsd,
       unpaidWarmLeadsCount: metrics.unpaidWarmLeadsCount,
     },
+    netFunnel7d: netFunnelSixLines,
     config: {
       active_hook_weights: finalConfig.active_hook_weights,
       vertical_quota_weights: finalConfig.vertical_quota_weights,

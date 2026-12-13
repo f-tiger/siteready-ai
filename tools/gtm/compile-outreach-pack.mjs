@@ -318,15 +318,50 @@ export function compactSkuSlug(rawSku, maxLen = 12) {
 }
 
 /**
- * Builds the single canonical pre-CNY scorecard URL carrying `domain`, `sku`, and `lock_mode=pre_cny`.
+ * Builds standard GA4 Default Channel Grouping lowercase outreach UTM query parameters.
  */
-export function buildPreCnyAuditUrl(prodBaseUrl, domain, rawSku, maxSkuLen = 12) {
+export function buildOutreachUtmParams({ cohortBucket = "battery_70", hookId = "cny_print", medium = "email" } = {}) {
+  const bucket = cohortBucket === "digital_30" || cohortBucket === "PURE_DIGITAL_30" ? "digital_30" : "battery_70";
+  const cleanHook = String(hookId || "cny_print")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "cny_print";
+  const cleanMedium = String(medium || "email").trim().toLowerCase();
+  return `utm_source=siteready_outreach&utm_medium=${encodeURIComponent(cleanMedium)}&utm_campaign=eu_v4_${bucket}&utm_content=${encodeURIComponent(cleanHook)}`;
+}
+
+export function stripOutreachUtmFromText(text) {
+  return String(text || "").replace(URL_GLOBAL_RE, (matchedUrl) => {
+    try {
+      const parsed = new URL(matchedUrl);
+      for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) {
+        parsed.searchParams.delete(k);
+      }
+      return parsed.toString();
+    } catch {
+      return matchedUrl;
+    }
+  });
+}
+
+/**
+ * Builds the single canonical pre-CNY scorecard URL carrying `domain`, `sku`, `lock_mode=pre_cny`,
+ * and standardized GA4 lowercase UTMs (`utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_{cohort_bucket}&utm_content={hook_id}`).
+ */
+export function buildPreCnyAuditUrl(prodBaseUrl, domain, rawSku, maxSkuLen = 12, utmOpts = {}) {
   const base = String(prodBaseUrl || DEFAULT_PROD_BASE_URL).replace(/\/+$/, "");
   const cleanDomain = normalizeLeadDomain(domain);
   const skuSlug = compactSkuSlug(rawSku, maxSkuLen);
+  const hookAngle = utmOpts.hookAngle ? `&h=${encodeURIComponent(String(utmOpts.hookAngle).trim().toLowerCase())}` : "";
+  const utmQuery = buildOutreachUtmParams({
+    cohortBucket: utmOpts.cohortBucket ?? "battery_70",
+    hookId: utmOpts.hookId ?? utmOpts.hookAngle ?? "cny_print",
+    medium: utmOpts.medium ?? "email",
+  });
   return `${base}/scorecard/eu-audit/${encodeURIComponent(cleanDomain)}?domain=${encodeURIComponent(
     cleanDomain
-  )}&sku=${encodeURIComponent(skuSlug)}&lock_mode=pre_cny`;
+  )}&sku=${encodeURIComponent(skuSlug)}&lock_mode=pre_cny${hookAngle}&${utmQuery}`;
 }
 
 /**
@@ -490,7 +525,7 @@ function createDryRunScorecardFetch(leads) {
 /**
  * Asserts strict plaintext, single-link, and max-character invariants on an emitted draft text.
  */
-function assertPlaintextSingleLinkInvariant(text, maxCharsExclusive, label) {
+function assertPlaintextSingleLinkInvariant(text, maxCharsExclusive, label, options = {}) {
   if (HTML_TAG_RE.test(text) || MARKDOWN_LINK_RE.test(text)) {
     throw new Error(`${label} violated plain-text invariant (HTML or Markdown link detected).`);
   }
@@ -498,8 +533,9 @@ function assertPlaintextSingleLinkInvariant(text, maxCharsExclusive, label) {
   if (urls.length !== 1) {
     throw new Error(`${label} violated single-link invariant (expected 1 URL, got ${urls.length}).`);
   }
-  const utf16Len = text.length;
-  const codePointLen = Array.from(text).length;
+  const measured = options.excludeUtmQuery ? stripOutreachUtmFromText(text) : text;
+  const utf16Len = measured.length;
+  const codePointLen = Array.from(measured).length;
   if (utf16Len >= maxCharsExclusive || codePointLen >= maxCharsExclusive) {
     throw new Error(
       `${label} violated < ${maxCharsExclusive} character limit (utf16=${utf16Len}, codePoints=${codePointLen}).`
@@ -508,14 +544,14 @@ function assertPlaintextSingleLinkInvariant(text, maxCharsExclusive, label) {
 }
 
 /**
- * Compiles a `< 180` character, plain-text, single-link Chinese/English peer technical alert
- * for `CN_HK` exporters (`outreach_channel === 'EMAIL_AND_LINKEDIN'`).
+ * Compiles a `< 180` net-character, plain-text, single-link Chinese/English peer technical alert
+ * for `CN_HK` exporters (`outreach_channel === 'EMAIL_AND_LINKEDIN'`) carrying standardized GA4 UTMs.
  *
  * Anchors:
  * - pre-Feb 6 CNY print-house cutoff (`2/6春节印厂`)
  * - Feb 18 EU Battery QR enforcement (`2/18欧盟电池QR`)
  * - `$79` own-domain CMYK K100 lock + `.zip` offline self-custody escape hatch + `$1499` EcoBack perk
- * - Single scorecard link carrying `domain=`, `sku=`, and `lock_mode=pre_cny`.
+ * - Single scorecard link carrying `domain=`, `sku=`, `lock_mode=pre_cny`, and standard GA4 UTMs.
  */
 export function buildCnHkPlaintextDraft(lead, options = {}) {
   const domain = normalizeLeadDomain(lead.domain);
@@ -526,9 +562,23 @@ export function buildCnHkPlaintextDraft(lead, options = {}) {
     return null;
   }
 
-  let auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 10);
-  if (auditUrl.length > 142) {
-    auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 4);
+  const cohortBucket =
+    lead.cohort_track === "PURE_DIGITAL_30" || lead.cohort_bucket === "digital_30"
+      ? "digital_30"
+      : "battery_70";
+  const hookId = lead.hook_angle || options.hookId || "cny_print";
+
+  let auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 10, {
+    cohortBucket,
+    hookId,
+    medium: "email",
+  });
+  if (stripOutreachUtmFromText(auditUrl).length > 142) {
+    auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 4, {
+      cohortBucket,
+      hookId,
+      medium: "email",
+    });
   }
 
   const candidatePrefixes = [
@@ -544,7 +594,8 @@ export function buildCnHkPlaintextDraft(lead, options = {}) {
   let body = "";
   for (const prefix of candidatePrefixes) {
     const candidate = `${prefix}${auditUrl}`;
-    if (candidate.length < 180 && Array.from(candidate).length < 180) {
+    const netCandidate = stripOutreachUtmFromText(candidate);
+    if (netCandidate.length < 180 && Array.from(netCandidate).length < 180) {
       body = candidate;
       break;
     }
@@ -552,11 +603,13 @@ export function buildCnHkPlaintextDraft(lead, options = {}) {
 
   if (!body) {
     throw new Error(
-      `CN_HK_LENGTH_BUDGET_EXCEEDED: Unable to fit single URL (${auditUrl.length} chars) under 180 characters for domain "${domain}".`
+      `CN_HK_LENGTH_BUDGET_EXCEEDED: Unable to fit single URL (${auditUrl.length} chars) under 180 net characters for domain "${domain}".`
     );
   }
 
-  assertPlaintextSingleLinkInvariant(body, 180, `CN_HK draft (${domain})`);
+  assertPlaintextSingleLinkInvariant(body, 180, `CN_HK draft (${domain})`, {
+    excludeUtmQuery: true,
+  });
 
   const skuLabel = compactSkuSlug(lead.flagship_sku, 16);
   const subject = `[${domain}] 2/6春节印厂截单前 EU Battery QR (${skuLabel}) CMYK K100 预检`;
@@ -589,10 +642,23 @@ export function buildDeEuLinkedinNote(lead, options = {}) {
   const prodBaseUrl = options.prodBaseUrl || DEFAULT_PROD_BASE_URL;
   const entityRegion = String(lead.entity_region || "DE_EU");
   const wcagCount = Math.max(1, Number(lead.wcag_critical_count ?? 3));
+  const cohortBucket =
+    lead.cohort_track === "PURE_DIGITAL_30" || lead.cohort_bucket === "digital_30"
+      ? "digital_30"
+      : "battery_70";
+  const hookId = lead.hook_angle || options.hookId || "linkedin_peer";
 
-  let auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 10);
-  if (auditUrl.length > 165) {
-    auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 4);
+  let auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 10, {
+    cohortBucket,
+    hookId,
+    medium: "social",
+  });
+  if (auditUrl.length > 235) {
+    auditUrl = buildPreCnyAuditUrl(prodBaseUrl, domain, lead.flagship_sku, 4, {
+      cohortBucket,
+      hookId,
+      medium: "social",
+    });
   }
 
   const candidateTemplates =
@@ -601,11 +667,15 @@ export function buildDeEuLinkedinNote(lead, options = {}) {
           `Peer note (${domain}): Pre-Feb 6 CNY print cutoff for Feb 18 EU Battery QR (2023/1542) & BFSG (${wcagCount} checks). $79 own-domain CMYK K100 + .zip escape hatch + $1499 EcoBack perk: ${auditUrl}`,
           `Pre-Feb 6 CNY print lock for Feb 18 EU Battery QR & BFSG on ${domain} ($79 BYOC CMYK K100 + .zip): ${auditUrl}`,
           `EU Battery QR (Feb 18) & BFSG check for ${domain} ($79 CMYK + .zip): ${auditUrl}`,
+          `EU Battery QR & BFSG ($79 CMYK/.zip): ${auditUrl}`,
+          `EU DPP & BFSG ($79): ${auditUrl}`,
         ]
       : [
           `Kurzer Technik-Hinweis zu VO (EU) 2023/1542 (QR-Pflicht 18.02.) & BFSG für ${domain} (${wcagCount} DOM/DPP-Punkte): $79 eigene Domain CMYK K100 QR + .zip Self-Custody Escape Hatch. Diagnose: ${auditUrl}`,
           `Peer-Check zu VO 2023/1542 (18.02. Batterie-QR) & BFSG für ${domain} ($79 BYOC CMYK K100 + .zip Self-Custody): ${auditUrl}`,
           `VO 2023/1542 & BFSG Peer-Diagnose (${domain}, $79 CMYK K100 + .zip): ${auditUrl}`,
+          `VO 2023/1542 & BFSG ($79 CMYK/.zip): ${auditUrl}`,
+          `VO 2023/1542 & BFSG: ${auditUrl}`,
         ];
 
   let note = "";

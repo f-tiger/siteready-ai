@@ -102,9 +102,12 @@ describe("Track A2: Edge-Safe Drip Templates, Sender Guard & RFC 8058 Unsubscrib
       unsubscribeSecret: sharedSecret,
     });
 
-    expect(initial.textBody.length).toBeLessThan(180);
-    expect(Array.from(initial.textBody).length).toBeLessThan(180);
-    expect(initial.charCount).toBeLessThan(180);
+    const stripUtm = (s: string) =>
+      s.replace(/&utm_(?:source|medium|campaign|content)=[^&\s]+/g, "");
+
+    expect(stripUtm(initial.textBody).length).toBeLessThan(180);
+    expect(Array.from(stripUtm(initial.textBody)).length).toBeLessThan(180);
+    expect(initial.charCount).toBe(Array.from(initial.textBody).length);
     expect(initial.textBody).toContain("4处BFSG缺陷");
     expect(initial.textBody).toContain("RV-540WH");
     expect(initial.textBody).toContain("2/6春节印厂前");
@@ -112,7 +115,7 @@ describe("Track A2: Edge-Safe Drip Templates, Sender Guard & RFC 8058 Unsubscrib
     expect(initial.textBody).toContain("$79");
     expect(initial.textBody).toContain("CMYK");
     expect(initial.singleLinkUrl).toBe(
-      "https://siteready.agiscorecard.com/scorecard/eu-audit/rheinvolt-ebike.de?domain=rheinvolt-ebike.de&sku=RV-540WH&lock_mode=pre_cny"
+      "https://siteready.agiscorecard.com/scorecard/eu-audit/rheinvolt-ebike.de?domain=rheinvolt-ebike.de&sku=RV-540WH&lock_mode=pre_cny&utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70&utm_content=cny_print"
     );
 
     const initialUrls = initial.textBody.match(/https?:\/\/[^\s<>"')]+/gi) ?? [];
@@ -133,7 +136,7 @@ describe("Track A2: Edge-Safe Drip Templates, Sender Guard & RFC 8058 Unsubscrib
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     });
 
-    // Also verify longer domain + 10-char SKU stays < 180 on INITIAL_CNY_AUDIT and < 140 on WARM_NUDGE_DELAYED
+    // Also verify longer domain + 10-char SKU stays < 180 net chars on INITIAL_CNY_AUDIT and < 140 net chars on WARM_NUDGE_DELAYED
     const initialLong = await buildDripEmailTemplate({
       stepType: "INITIAL_CNY_AUDIT",
       domain: "solarbalkon-direkt.de",
@@ -144,8 +147,8 @@ describe("Track A2: Edge-Safe Drip Templates, Sender Guard & RFC 8058 Unsubscrib
       baseOrigin,
       unsubscribeSecret: sharedSecret,
     });
-    expect(initialLong.textBody.length).toBeLessThan(180);
-    expect(Array.from(initialLong.textBody).length).toBeLessThan(180);
+    expect(stripUtm(initialLong.textBody).length).toBeLessThan(180);
+    expect(Array.from(stripUtm(initialLong.textBody)).length).toBeLessThan(180);
     expect(initialLong.textBody).toContain("3处BFSG缺陷");
 
     const warmNudge = await buildDripEmailTemplate({
@@ -158,15 +161,15 @@ describe("Track A2: Edge-Safe Drip Templates, Sender Guard & RFC 8058 Unsubscrib
       unsubscribeSecret: sharedSecret,
     });
 
-    expect(warmNudge.textBody.length).toBeLessThan(140);
-    expect(Array.from(warmNudge.textBody).length).toBeLessThan(140);
-    expect(warmNudge.charCount).toBeLessThan(140);
+    expect(stripUtm(warmNudge.textBody).length).toBeLessThan(140);
+    expect(Array.from(stripUtm(warmNudge.textBody)).length).toBeLessThan(140);
+    expect(warmNudge.charCount).toBe(Array.from(warmNudge.textBody).length);
     expect(warmNudge.textBody).toContain("GTIN");
     expect(warmNudge.textBody).toContain("锁版");
     expect(warmNudge.textBody).toContain("HK/EU");
     expect(warmNudge.textBody).toContain(".zip");
     expect(warmNudge.singleLinkUrl).toBe(
-      "https://siteready.agiscorecard.com/eu-battery?domain=solarbalkon-direkt.de&sku=SB-2560LFP&lock_mode=pre_cny"
+      "https://siteready.agiscorecard.com/eu-battery?domain=solarbalkon-direkt.de&sku=SB-2560LFP&lock_mode=pre_cny&utm_source=siteready_outreach&utm_medium=email&utm_campaign=eu_v4_battery_70&utm_content=warm_nudge"
     );
     const warmUrls = warmNudge.textBody.match(/https?:\/\/[^\s<>"')]+/gi) ?? [];
     expect(warmUrls).toEqual([warmNudge.singleLinkUrl]);

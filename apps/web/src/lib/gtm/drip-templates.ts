@@ -372,10 +372,51 @@ function extractHttpUrls(text: string): string[] {
   return text.match(URL_GLOBAL_RE) ?? [];
 }
 
+export function buildStandardOutreachUtmParams(params: {
+  cohortTrack?: OutboundCohortTrack | "battery_70" | "digital_30" | null;
+  hookId?: string | null;
+  medium?: "email" | "referral";
+}): string {
+  const cohortBucket =
+    params.cohortTrack === "PURE_DIGITAL_30" || params.cohortTrack === "digital_30"
+      ? "digital_30"
+      : "battery_70";
+  const cleanHookId =
+    String(params.hookId ?? "cny_print")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "cny_print";
+  const medium = params.medium ?? "email";
+  return `utm_source=siteready_outreach&utm_medium=${medium}&utm_campaign=eu_v4_${cohortBucket}&utm_content=${encodeURIComponent(
+    cleanHookId
+  )}`;
+}
+
+export function stripStandardOutreachUtmFromText(text: string): string {
+  return String(text ?? "").replace(URL_GLOBAL_RE, (matchedUrl) => {
+    try {
+      const parsed = new URL(matchedUrl);
+      for (const k of [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_content",
+        "utm_term",
+      ]) {
+        parsed.searchParams.delete(k);
+      }
+      return parsed.toString();
+    } catch {
+      return matchedUrl;
+    }
+  });
+}
+
 function assertPlainTextSingleHttpsLink(
   textBody: string,
   expectedSingleUrl: string,
-  maxCharsExclusive: number | null,
+  maxNetCharsExclusive: number | null,
   stepType: GtmDripStepType
 ): number {
   if (HTML_TAG_RE.test(textBody) || MARKDOWN_LINK_RE.test(textBody)) {
@@ -397,18 +438,25 @@ function assertPlainTextSingleHttpsLink(
     );
   }
 
-  const utf16Len = textBody.length;
-  const codePointLen = Array.from(textBody).length;
+  const netText = stripStandardOutreachUtmFromText(textBody);
+  const netUtf16Len = netText.length;
+  const netCodePointLen = Array.from(netText).length;
+  const totalUtf16Len = textBody.length;
+  const totalMaxAllowance =
+    maxNetCharsExclusive !== null ? maxNetCharsExclusive + 120 : null;
+
   if (
-    maxCharsExclusive !== null &&
-    (utf16Len >= maxCharsExclusive || codePointLen >= maxCharsExclusive)
+    maxNetCharsExclusive !== null &&
+    (netUtf16Len >= maxNetCharsExclusive ||
+      netCodePointLen >= maxNetCharsExclusive ||
+      (totalMaxAllowance !== null && totalUtf16Len >= totalMaxAllowance))
   ) {
     throw new Error(
-      `DRIP_TEMPLATE_LENGTH_EXCEEDED: ${stepType} must be < ${maxCharsExclusive} chars (utf16=${utf16Len}, codePoints=${codePointLen}).`
+      `DRIP_TEMPLATE_LENGTH_EXCEEDED: ${stepType} net copy must be < ${maxNetCharsExclusive} chars excluding UTM query (netUtf16=${netUtf16Len}, netCodePoints=${netCodePointLen}, totalUtf16=${totalUtf16Len}).`
     );
   }
 
-  return codePointLen;
+  return Array.from(textBody).length;
 }
 
 function resolveHttpsBaseOrigin(input: BuildDripEmailTemplateInput): string {
@@ -454,13 +502,21 @@ function buildInitialCnyAuditCopy(params: {
   const encodedDomain = encodeURIComponent(domain);
   const hookSuffix = hookAngle ? `&h=${encodeURIComponent(hookAngle)}` : "";
   const cohortSuffix = cohortTrack === "PURE_DIGITAL_30" ? "&cohort=pure_digital" : "";
+  const resolvedHookId =
+    hookAngle ?? (cohortTrack === "PURE_DIGITAL_30" ? "ai_act_art50" : "cny_print");
+  const utmSuffix = `&${buildStandardOutreachUtmParams({
+    cohortTrack,
+    hookId: resolvedHookId,
+    medium: "email",
+  })}`;
 
   const skuLengths = [10, 8, 6, 4];
   for (const skuLen of skuLengths) {
     const sku = compactDripSkuSlug(rawSku, skuLen);
-    const singleLinkUrl = `${baseOrigin}/scorecard/eu-audit/${encodedDomain}?domain=${encodedDomain}&sku=${encodeURIComponent(
+    const baseAuditUrl = `${baseOrigin}/scorecard/eu-audit/${encodedDomain}?domain=${encodedDomain}&sku=${encodeURIComponent(
       sku
     )}&lock_mode=pre_cny${hookSuffix}${cohortSuffix}`;
+    const singleLinkUrl = `${baseAuditUrl}${utmSuffix}`;
 
     let candidatePrefixes: string[];
     let subjectTemplate: string;
@@ -506,11 +562,11 @@ function buildInitialCnyAuditCopy(params: {
     }
 
     for (const prefix of candidatePrefixes) {
-      const candidate = `${prefix}${singleLinkUrl}`;
-      if (candidate.length < 180 && Array.from(candidate).length < 180) {
+      const netCandidate = `${prefix}${baseAuditUrl}`;
+      if (netCandidate.length < 180 && Array.from(netCandidate).length < 180) {
         return {
           subject: subjectTemplate,
-          textBody: candidate,
+          textBody: `${prefix}${singleLinkUrl}`,
           singleLinkUrl,
         };
       }
@@ -518,7 +574,7 @@ function buildInitialCnyAuditCopy(params: {
   }
 
   throw new Error(
-    `DRIP_TEMPLATE_LENGTH_EXCEEDED: Unable to fit INITIAL_CNY_AUDIT under 180 chars for domain "${domain}".`
+    `DRIP_TEMPLATE_LENGTH_EXCEEDED: Unable to fit INITIAL_CNY_AUDIT under 180 net chars for domain "${domain}".`
   );
 }
 
@@ -526,16 +582,24 @@ function buildWarmNudgeDelayedCopy(params: {
   baseOrigin: string;
   domain: string;
   rawSku: string | null | undefined;
+  cohortTrack?: OutboundCohortTrack | null;
+  hookAngle?: CooHookKey | null;
 }): { subject: string; textBody: string; singleLinkUrl: string } {
-  const { baseOrigin, domain, rawSku } = params;
+  const { baseOrigin, domain, rawSku, cohortTrack, hookAngle } = params;
   const encodedDomain = encodeURIComponent(domain);
+  const utmSuffix = `&${buildStandardOutreachUtmParams({
+    cohortTrack,
+    hookId: hookAngle ?? "warm_nudge",
+    medium: "email",
+  })}`;
 
   const skuLengths = [10, 8, 6, 4];
   for (const skuLen of skuLengths) {
     const sku = compactDripSkuSlug(rawSku, skuLen);
-    const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=${encodeURIComponent(
+    const baseLandingUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=${encodeURIComponent(
       sku
     )}&lock_mode=pre_cny`;
+    const singleLinkUrl = `${baseLandingUrl}${utmSuffix}`;
 
     const candidatePrefixes = [
       `$79无14位GTIN可先锁版(v4免填碳足迹),含HK/EU发票+离线.zip `,
@@ -546,12 +610,12 @@ function buildWarmNudgeDelayedCopy(params: {
     ];
 
     for (const prefix of candidatePrefixes) {
-      const candidate = `${prefix}${singleLinkUrl}`;
-      if (candidate.length < 140 && Array.from(candidate).length < 140) {
+      const netCandidate = `${prefix}${baseLandingUrl}`;
+      if (netCandidate.length < 140 && Array.from(netCandidate).length < 140) {
         const subjectSku = compactDripSkuSlug(rawSku, 14);
         return {
           subject: `[${domain}] ${subjectSku} 无GTIN可先锁版 (欧盟v4免填碳足迹) · 含HK/EU商业发票+离线.zip`,
-          textBody: candidate,
+          textBody: `${prefix}${singleLinkUrl}`,
           singleLinkUrl,
         };
       }
@@ -559,7 +623,7 @@ function buildWarmNudgeDelayedCopy(params: {
   }
 
   throw new Error(
-    `DRIP_TEMPLATE_LENGTH_EXCEEDED: Unable to fit WARM_NUDGE_DELAYED under 140 chars for domain "${domain}".`
+    `DRIP_TEMPLATE_LENGTH_EXCEEDED: Unable to fit WARM_NUDGE_DELAYED under 140 net chars for domain "${domain}".`
   );
 }
 
@@ -568,16 +632,27 @@ function buildTransitUpgradeCopy(params: {
   baseOrigin: string;
   domain: string;
   upgradeToken?: string | null;
+  cohortTrack?: OutboundCohortTrack | null;
 }): { subject: string; textBody: string; singleLinkUrl: string } {
-  const { stepType, baseOrigin, domain } = params;
+  const { stepType, baseOrigin, domain, cohortTrack } = params;
   const encodedDomain = encodeURIComponent(domain);
   const utSuffix =
     typeof params.upgradeToken === "string" && params.upgradeToken.trim().length > 0
       ? `&ut=${encodeURIComponent(params.upgradeToken.trim())}`
       : "";
+  const hookIdMap = {
+    TRANSIT_UPGRADE_D3: "transit_d3",
+    TRANSIT_UPGRADE_D14: "transit_d14",
+    TRANSIT_UPGRADE_D25: "transit_d25",
+  } as const;
+  const utmSuffix = `&${buildStandardOutreachUtmParams({
+    cohortTrack: cohortTrack ?? "BATTERY_LMT_70",
+    hookId: hookIdMap[stepType],
+    medium: "email",
+  })}`;
 
   if (stepType === "TRANSIT_UPGRADE_D3") {
-    const singleLinkUrl = `${baseOrigin}/workspace?domain=${encodedDomain}${utSuffix}`;
+    const singleLinkUrl = `${baseOrigin}/workspace?domain=${encodedDomain}${utSuffix}${utmSuffix}`;
     const textBody = [
       `[${domain}] 海运在途D+3提醒 (EU Battery DPP 2023/1542): 您的$79 CMYK K100印厂锁版已生效。`,
       `注意LMT/E-bike电池零2kWh豁免(2027-02-18起100%强制持证),且SiteReady已按2026年11月欧盟v4指南自动过滤暂缓的碳足迹与再生材料字段,您仅需在Workspace上传PDF核对一阶必填规格(Tier-1 datasheet);到港前全额抵扣$79预付款,按$420(单SKU)或$1,420(Pro多SKU)净额升级激活正式GS1通行证及getecoback.com德国回本计算器列名:`,
@@ -592,7 +667,7 @@ function buildTransitUpgradeCopy(params: {
   }
 
   if (stepType === "TRANSIT_UPGRADE_D14") {
-    const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
+    const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}${utmSuffix}`;
     const textBody = [
       `[${domain}] 海运在途D+14提醒: 船期过半,LMT/E-bike电池无2kWh豁免且>2kWh储能2027-02-18起强制查验;SiteReady已按2026年11月欧盟v4指南自动剔除暂缓的碳足迹与再生材料项,仅需完成Tier-1规格书确认。`,
       `您的$79锁版额度可直接抵扣($420单品/$1,420 Pro净额结账),升级后同步激活getecoback.com德国买家回本计算器导流列名:`,
@@ -606,7 +681,7 @@ function buildTransitUpgradeCopy(params: {
     };
   }
 
-  const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}`;
+  const singleLinkUrl = `${baseOrigin}/eu-battery?domain=${encodedDomain}&sku=PRO_UPGRADE_1420${utSuffix}${utmSuffix}`;
   const textBody = [
     `[${domain}] 海运到港前D+25最终提醒: 抵欧清关前请确认Tier-1电池规格书(已按2026年11月欧盟v4指南自动豁免未定稿碳足迹与再生材料字段;LMT/E-bike零2kWh豁免100%必查)并切换正式GS1 DPP解析。`,
     `立即使用$79抵扣额度完成$420/$1,420净额升级,解锁正式GS1电池护照与getecoback.com德国回本计算器列名:`,

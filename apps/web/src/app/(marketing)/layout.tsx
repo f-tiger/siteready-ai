@@ -55,6 +55,7 @@ export const metadata: Metadata = {
 };
 
 import { FleetGa4Bridge } from "@/components/FleetGa4Bridge";
+import { SiteReadyAnalytics } from "@/components/SiteReadyAnalytics";
 
 export default function RootLayout({
   children,
@@ -65,6 +66,7 @@ export default function RootLayout({
     <html lang="en">
       <body className="min-h-screen bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500/30">
         <FleetGa4Bridge />
+        <SiteReadyAnalytics />
         {children}
       </body>
     </html>

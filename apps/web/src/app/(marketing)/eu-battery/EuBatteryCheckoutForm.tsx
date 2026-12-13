@@ -3,6 +3,10 @@
 import { useEffect, useId, useState } from "react";
 import { ArrowRight, CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
 import { trackConversion } from "@/lib/analytics";
+import {
+  buildSiteReadyGa4Dimensions,
+  emitSiteReadyClientFunnelEvent,
+} from "@/lib/telemetry/siteready-analytics";
 
 type SelectableSku =
   | "LOCK_79"
@@ -144,6 +148,13 @@ export function EuBatteryCheckoutForm() {
       value: activeOption.priceUsd,
       currency: "USD",
     });
+    emitSiteReadyClientFunnelEvent({
+      event: "sr_checkout_started",
+      auditedDomain: referralDomain.trim() || null,
+      tierUsd: activeOption.priceUsd,
+      skuCode: selectedSku,
+      explicitClick: true,
+    });
 
     try {
       const payload: Record<string, string> = {
@@ -166,6 +177,23 @@ export function EuBatteryCheckoutForm() {
       }
       if (modelSku.trim()) {
         payload.model_sku = modelSku.trim();
+      }
+      if (typeof window !== "undefined") {
+        const dims = buildSiteReadyGa4Dimensions({
+          pathname: window.location.pathname,
+          search: window.location.search,
+          referer: typeof document !== "undefined" ? document.referrer : "",
+          hostname: window.location.hostname,
+          auditedDomain: referralDomain.trim() || undefined,
+        });
+        payload.cohort_bucket = dims.cohort_bucket;
+        payload.channel_origin = dims.channel_origin;
+        payload.landing_path = `${window.location.pathname}${window.location.search}`.slice(0, 512);
+        const q = new URLSearchParams(window.location.search);
+        for (const utmKey of ["utm_source", "utm_medium", "utm_campaign", "utm_content"] as const) {
+          const val = q.get(utmKey)?.trim();
+          if (val) payload[utmKey] = val.slice(0, 96);
+        }
       }
 
       const res = await fetch("/api/dpp/checkout", {
@@ -246,6 +274,13 @@ export function EuBatteryCheckoutForm() {
                       onChange={() => {
                         setSelectedSku(opt.sku);
                         setErrorMessage(null);
+                        emitSiteReadyClientFunnelEvent({
+                          event: "sr_pricing_cta_clicked",
+                          auditedDomain: referralDomain.trim() || null,
+                          tierUsd: opt.priceUsd,
+                          skuCode: opt.sku,
+                          explicitClick: true,
+                        });
                       }}
                       className="mt-1 h-4 w-4 accent-indigo-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
                     />

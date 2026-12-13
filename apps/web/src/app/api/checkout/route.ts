@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { UrlGuardError, validateOutboundUrl } from "@siteready/core-audit";
 import { CreemApiError, createCreemCheckout, getCreemMode } from "@/lib/creem";
+import { resolveDppEnv } from "@/lib/dpp/runtime";
 import { PLAN_TIERS, getPlan, getProductIdForTier } from "@/lib/pricing";
 import {
   buildBoundedWebFunnelEvent,
   emitBoundedWebFunnelTelemetry,
 } from "@/lib/mcp-observability";
+import {
+  extractCloudflareAsnAndCountry,
+  recordEdgeFunnelEvent,
+} from "@/lib/telemetry/edge-funnel-classifier";
 
 const CheckoutRequestSchema = z.object({
   tier: z.enum(PLAN_TIERS as unknown as [string, ...string[]]).default("starter"),
@@ -99,6 +104,28 @@ export async function POST(req: Request) {
     await emitBoundedWebFunnelTelemetry(
       buildBoundedWebFunnelEvent({ req, stage: "checkout_start", tier, outcome: "ok" })
     );
+
+    try {
+      const env = await resolveDppEnv();
+      const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
+      await recordEdgeFunnelEvent(env.DB_EU, {
+        eventName: "sr_checkout_started",
+        method: "POST",
+        headers: req.headers,
+        pathname: "/pricing",
+        referer: req.headers.get("referer"),
+        auditedDomain: validatedUrl?.hostname ?? null,
+        tierUsd: plan.priceUsd,
+        skuCode: tier,
+        countryCode,
+        asn,
+        asOrganization,
+        explicitClick: true,
+        dedupeKey: `checkout_start:${checkout.id}`,
+      }).catch(() => null);
+    } catch {
+      // Strictly non-blocking in stateless environments without DB_EU
+    }
 
     return NextResponse.json(
       {

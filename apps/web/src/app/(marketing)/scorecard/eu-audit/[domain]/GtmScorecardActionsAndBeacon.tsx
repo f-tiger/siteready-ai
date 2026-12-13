@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { GtmIntentEventType } from "@/lib/gtm/human-intent-guard";
 import type { CooHookKey, Cta79MicrocopyId } from "@/lib/gtm/ops-mutation-bounds";
+import { emitSiteReadyClientFunnelEvent } from "@/lib/telemetry/siteready-analytics";
 
 export interface GtmScorecardActionsAndBeaconProps {
   domain: string;
@@ -99,6 +100,27 @@ export function GtmScorecardActionsAndBeacon({
       }
 
       sentEventsRef.current.add(eventType);
+
+      if (eventType === "CHECKOUT_79_CLICK") {
+        emitSiteReadyClientFunnelEvent({
+          event: "sr_pricing_cta_clicked",
+          auditedDomain: domain,
+          tierUsd: 79,
+          skuCode: "LOCK_79",
+          pointerMoves,
+          scrollPct,
+          explicitClick: true,
+        });
+      } else {
+        emitSiteReadyClientFunnelEvent({
+          event: "sr_audit_engaged",
+          auditedDomain: domain,
+          engagementTrigger: eventType.toLowerCase(),
+          pointerMoves,
+          scrollPct,
+          explicitClick,
+        });
+      }
 
       const payload = JSON.stringify({
         domain,

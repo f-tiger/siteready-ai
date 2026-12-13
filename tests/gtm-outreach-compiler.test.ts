@@ -480,12 +480,13 @@ describe("Track G3 — Plaintext Live-200 Outreach Compiler & Stop-Loss Governan
       expect(draft.body).not.toMatch(/<html|<body|<a\s|<img|<div|<\/[a-z]+>/i);
       expect(draft.body).not.toMatch(/\[[^\]]+\]\(https?:\/\//i);
 
-      // 2. Strict < 180 characters (both UTF-16 code units and Unicode code points)
-      expect(draft.body.length).toBeLessThan(180);
-      expect(Array.from(draft.body).length).toBeLessThan(180);
+      // 2. Strict < 180 net characters excluding UTM query (both UTF-16 code units and Unicode code points)
+      const netBody = draft.body.replace(/&utm_(?:source|medium|campaign|content)=[^&\s]+/g, "");
+      expect(netBody.length).toBeLessThan(180);
+      expect(Array.from(netBody).length).toBeLessThan(180);
       expect(draft.char_count).toBe(draft.body.length);
 
-      // 3. Exactly 1 HTTPS URL containing domain=, sku=, and lock_mode=pre_cny
+      // 3. Exactly 1 HTTPS URL containing domain=, sku=, lock_mode=pre_cny, and standardized GA4 UTMs
       const urls = compiler.extractUrlsFromText(draft.body);
       expect(urls).toHaveLength(1);
       const parsedUrl = new URL(urls[0]!);
@@ -493,6 +494,10 @@ describe("Track G3 — Plaintext Live-200 Outreach Compiler & Stop-Loss Governan
       expect(parsedUrl.searchParams.get("domain")).toBe(draft.domain);
       expect(parsedUrl.searchParams.get("sku")).toBeTruthy();
       expect(parsedUrl.searchParams.get("lock_mode")).toBe("pre_cny");
+      expect(parsedUrl.searchParams.get("utm_source")).toBe("siteready_outreach");
+      expect(parsedUrl.searchParams.get("utm_medium")).toBe("email");
+      expect(parsedUrl.searchParams.get("utm_campaign")).toBe("eu_v4_battery_70");
+      expect(parsedUrl.searchParams.get("utm_content")).toBe("cny_print");
 
       // 4. Core pre-CNY & $79 CMYK / .zip anchors present
       expect(draft.body).toMatch(/2\/6|Feb6/);

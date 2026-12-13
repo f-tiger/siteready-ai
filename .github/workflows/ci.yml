@@ -9,6 +9,8 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SITEREADY_GA_ID: "G-PJXS6PG6EG"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

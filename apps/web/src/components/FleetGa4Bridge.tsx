@@ -3,11 +3,29 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isKnownBotOrCrawlerUserAgent } from "@/lib/seo/ai-referrer-tracker";
+import {
+  COOKIELESS_CONSENT_DEFAULTS,
+  buildSiteReadyGa4Dimensions,
+  resolveActiveGa4StreamForHost,
+  resolveSiteReadyGaId,
+} from "@/lib/telemetry/siteready-analytics";
 
 export const FLEET_GA4_ID = "G-FZXLMBB5QB";
 export const FLEET_GA4_CHOICE_KEY = "fleet_ga4_choice_v1";
 
+/**
+ * Ephemeral in-memory opt-out flag so zero `document.cookie`, `localStorage`,
+ * `sessionStorage`, or `indexedDB` writes ever occur under EU TDDDG § 25.
+ */
+let ephemeralFleetOptOutChoice: "denied" | "granted" | null = null;
+
+export function isEphemeralAnalyticsOptedOut(): boolean {
+  return ephemeralFleetOptOutChoice === "denied";
+}
+
 const PRIVATE_PATH_PREFIXES = [
+  "/01",
+  "/p",
   "/auth",
   "/api",
   "/report",
@@ -18,9 +36,17 @@ const PRIVATE_PATH_PREFIXES = [
   "/account",
 ] as const;
 
-const PROBE_QUERY_KEYS = ["qa", "__qa", "ci", "__ci", "__probe", "dnt"] as const;
+const PROBE_QUERY_KEYS = [
+  "internal",
+  "qa",
+  "__qa",
+  "ci",
+  "__ci",
+  "__probe",
+  "dnt",
+] as const;
 const BOT_OR_PROBE_UA_RE =
-  /FleetAnalyticsProbe|agi-site-fleet-heartbeat|Googlebot|Bingbot|Chrome-Lighthouse|HeadlessChrome|Playwright/i;
+  /SiteReadyInternalProbe|FleetAnalyticsProbe|agi-site-fleet-heartbeat|Googlebot|Bingbot|Chrome-Lighthouse|HeadlessChrome|Playwright/i;
 
 export function isPrivateAnalyticsPath(pathname: string | null | undefined): boolean {
   if (!pathname) return true;
@@ -54,23 +80,19 @@ export function shouldEnableFleetGa4(params: {
 
   try {
     const q = new URLSearchParams(params.search);
-    if (PROBE_QUERY_KEYS.some((k) => q.has(k))) return false;
+    for (const k of PROBE_QUERY_KEYS) {
+      if (k === "internal") {
+        const v = (q.get("internal") ?? "").trim().toLowerCase();
+        if (q.has("internal") && v !== "0" && v !== "false") return false;
+      } else if (q.has(k)) {
+        return false;
+      }
+    }
     if (q.get("utm_source") === "verify") return false;
   } catch {
     return false;
   }
   return true;
-}
-
-function clearGaCookies() {
-  if (typeof document === "undefined") return;
-  const names = document.cookie
-    .split(";")
-    .map((c) => c.trim().split("=")[0])
-    .filter((name) => name === "_ga" || name.startsWith("_ga_"));
-  for (const name of names) {
-    document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
-  }
 }
 
 export function FleetGa4Bridge() {
@@ -82,21 +104,26 @@ export function FleetGa4Bridge() {
     const win = window as unknown as {
       dataLayer?: unknown[];
       gtag?: (...args: unknown[]) => void;
+      __srConsentInitialized?: boolean;
       [key: string]: unknown;
     };
-    const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
 
-    let storedChoice: string | null = null;
-    try {
-      storedChoice = window.localStorage.getItem(FLEET_GA4_CHOICE_KEY);
-    } catch {
-      storedChoice = null;
+    // Physical stream isolation: when dedicated SiteReady stream (e.g. G-PJXS6PG6EG) is configured
+    // on SiteReady business routes, ONLY SiteReadyAnalytics loads G-PJXS6PG6EG — never load G-FZXLMBB5QB.
+    const streamRoute = resolveActiveGa4StreamForHost({
+      hostname: window.location.hostname,
+    });
+    if (streamRoute.owner === "siteready_dedicated") {
+      win[`ga-disable-${FLEET_GA4_ID}`] = true;
+      return;
     }
+
+    const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
 
     const allowed = shouldEnableFleetGa4({
       pathname,
       search: window.location.search,
-      storedChoice,
+      storedChoice: ephemeralFleetOptOutChoice,
       webdriver: nav.webdriver,
       doNotTrack: nav.doNotTrack,
       globalPrivacyControl: nav.globalPrivacyControl,
@@ -114,7 +141,12 @@ export function FleetGa4Bridge() {
       win.gtag = function gtag(...args: unknown[]) {
         win.dataLayer?.push(args);
       };
+    }
+
+    if (!win.__srConsentInitialized) {
+      win.gtag("consent", "default", { ...COOKIELESS_CONSENT_DEFAULTS });
       win.gtag("js", new Date());
+      win.__srConsentInitialized = true;
     }
 
     const scriptId = "fleet-ga4-loader";
@@ -127,12 +159,21 @@ export function FleetGa4Bridge() {
     }
 
     const cleanPageUrl = `${window.location.origin}${pathname || "/"}`;
+    const dims = buildSiteReadyGa4Dimensions({
+      pathname,
+      search: window.location.search,
+      referer: document.referrer,
+      hostname: window.location.hostname,
+    });
+
     win.gtag("config", FLEET_GA4_ID, {
       anonymize_ip: true,
+      client_storage: "none",
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
       page_location: cleanPageUrl,
       page_path: pathname || "/",
+      ...dims,
     });
   }, [pathname]);
 
@@ -140,30 +181,22 @@ export function FleetGa4Bridge() {
 }
 
 export function FleetAnalyticsToggle() {
-  const [optedOut, setOptedOut] = useState(false);
-
-  useEffect(() => {
-    try {
-      setOptedOut(window.localStorage.getItem(FLEET_GA4_CHOICE_KEY) === "denied");
-    } catch {
-      setOptedOut(false);
-    }
-  }, []);
+  const [optedOut, setOptedOut] = useState(
+    () => ephemeralFleetOptOutChoice === "denied"
+  );
 
   function toggle() {
     const nextDenied = !optedOut;
     setOptedOut(nextDenied);
-    try {
-      window.localStorage.setItem(FLEET_GA4_CHOICE_KEY, nextDenied ? "denied" : "granted");
-    } catch {
-      // ignore storage errors
-    }
+    ephemeralFleetOptOutChoice = nextDenied ? "denied" : "granted";
     const win = window as unknown as Record<string, unknown>;
+    const { measurementId } = resolveSiteReadyGaId();
     win[`ga-disable-${FLEET_GA4_ID}`] = nextDenied;
+    win[`ga-disable-${measurementId}`] = nextDenied;
     if (nextDenied) {
       delete win.gtag;
       document.getElementById("fleet-ga4-loader")?.remove();
-      clearGaCookies();
+      document.getElementById("siteready-ga4-loader")?.remove();
     }
   }
 

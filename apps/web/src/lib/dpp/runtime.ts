@@ -92,6 +92,8 @@ export interface DppCloudflareEnv {
   TELEGRAM_CHAT_ID?: string;
   GA4_MEASUREMENT_ID?: string;
   GA4_API_SECRET?: string;
+  NEXT_PUBLIC_SITEREADY_GA_ID?: string;
+  GA4_MP_API_SECRET?: string;
   PROD_BASE_URL?: string;
   GTM_ADMIN_TOKEN?: string;
   OUTREACH_SENDER_DOMAIN?: string;
@@ -602,6 +604,8 @@ export function createInMemoryDppEnv(overrides: Partial<DppCloudflareEnv> = {}):
     COO_WEEKLY_REV_TARGET_USD: process.env.COO_WEEKLY_REV_TARGET_USD,
     GA4_MEASUREMENT_ID: process.env.GA4_MEASUREMENT_ID ?? "G-FZXLMBB5QB",
     GA4_API_SECRET: process.env.GA4_API_SECRET,
+    NEXT_PUBLIC_SITEREADY_GA_ID: process.env.NEXT_PUBLIC_SITEREADY_GA_ID,
+    GA4_MP_API_SECRET: process.env.GA4_MP_API_SECRET,
     NODE_ENV: process.env.NODE_ENV,
     ...overrides,
   };

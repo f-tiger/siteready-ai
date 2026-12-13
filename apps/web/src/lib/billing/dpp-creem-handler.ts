@@ -41,6 +41,18 @@ import {
   isKnownBotOrCrawlerUserAgent,
 } from "@/lib/seo/ai-referrer-tracker";
 import { normalizeDomainSlug } from "@/lib/site-config";
+import {
+  recordEdgeFunnelEvent,
+  sendSiteReadyGa4MpPurchase,
+} from "@/lib/telemetry/edge-funnel-classifier";
+import {
+  SITEREADY_CHANNEL_ORIGINS,
+  SITEREADY_COHORT_BUCKETS,
+  type SiteReadyChannelOrigin,
+  type SiteReadyCohortBucket,
+  classifyChannelOrigin,
+  classifyCohortBucket,
+} from "@/lib/telemetry/siteready-analytics";
 
 /**
  * Deterministic 5-SKU Creem Upgrade State Machine for SiteReady AI EU Battery DPP
@@ -302,6 +314,12 @@ export const DppCheckoutRequestSchema = z.object({
   geo_ref_id: z.string().trim().max(128).optional(),
   landing_path: z.string().trim().max(512).optional(),
   user_agent: z.string().trim().max(512).optional(),
+  cohort_bucket: z.enum(SITEREADY_COHORT_BUCKETS).optional(),
+  channel_origin: z.enum(SITEREADY_CHANNEL_ORIGINS).optional(),
+  utm_source: z.string().trim().max(64).optional(),
+  utm_medium: z.string().trim().max(64).optional(),
+  utm_campaign: z.string().trim().max(120).optional(),
+  utm_content: z.string().trim().max(64).optional(),
 });
 
 export type DppCheckoutRequestInput = z.infer<typeof DppCheckoutRequestSchema>;
@@ -709,6 +727,24 @@ export async function createDppCreemCheckoutSession(
   if (input.user_agent) {
     metadata.user_agent = input.user_agent;
   }
+  if (input.cohort_bucket) {
+    metadata.cohort_bucket = input.cohort_bucket;
+  }
+  if (input.channel_origin) {
+    metadata.channel_origin = input.channel_origin;
+  }
+  if (input.utm_source) {
+    metadata.utm_source = input.utm_source;
+  }
+  if (input.utm_medium) {
+    metadata.utm_medium = input.utm_medium;
+  }
+  if (input.utm_campaign) {
+    metadata.utm_campaign = input.utm_campaign;
+  }
+  if (input.utm_content) {
+    metadata.utm_content = input.utm_content;
+  }
 
   const creemEnv = toCreemEnv(env);
   const appOrigin = resolveAppOrigin(env);
@@ -922,6 +958,20 @@ async function sendDppGa4PurchaseEvent(params: {
   env: DppCloudflareEnv;
   fetchFn: typeof fetch;
 }): Promise<boolean> {
+  const dedicatedGaId =
+    params.env.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() ||
+    process.env.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() ||
+    "";
+  const dedicatedMpSecret =
+    params.env.GA4_MP_API_SECRET?.trim() ||
+    process.env.GA4_MP_API_SECRET?.trim() ||
+    "";
+  if (dedicatedGaId && dedicatedMpSecret) {
+    // Dedicated SiteReady GA4 stream (`G-PJXS6PG6EG`) handles MP reporting via `recordDppFunnelPaidAndSiteReadyMp`
+    // so SiteReady purchases never cross-stream into `G-FZXLMBB5QB`.
+    return false;
+  }
+
   const apiSecret = params.env.GA4_API_SECRET?.trim();
   if (!apiSecret) return false;
   if (isKnownBotOrCrawlerUserAgent(params.event.object?.metadata?.user_agent)) {
@@ -975,6 +1025,111 @@ async function sendDppGa4PurchaseEvent(params: {
   } catch {
     return false;
   }
+}
+
+async function recordDppFunnelPaidAndSiteReadyMp(params: {
+  event: DppCreemWebhookEvent;
+  sku: DppSkuCode;
+  skuDef: DppSkuDefinition;
+  productId: string;
+  metadata: Record<string, string | undefined>;
+  env: DppCloudflareEnv;
+  fetchFn: typeof fetch;
+  nowIso: string;
+}): Promise<boolean> {
+  const { event, sku, skuDef, productId, metadata, env, fetchFn, nowIso } = params;
+  const leadDomain =
+    metadata.lead_domain?.trim() ||
+    metadata.domain?.trim() ||
+    (metadata.custom_hostname
+      ? metadata.custom_hostname.trim().replace(/^id\./i, "")
+      : null);
+
+  const explicitCohort = metadata.cohort_bucket?.trim();
+  const cohortBucket: SiteReadyCohortBucket =
+    explicitCohort &&
+    (SITEREADY_COHORT_BUCKETS as readonly string[]).includes(explicitCohort)
+      ? (explicitCohort as SiteReadyCohortBucket)
+      : classifyCohortBucket({
+          pathname: metadata.landing_path ?? "/eu-battery",
+          auditedDomain: leadDomain,
+          explicitCohort:
+            metadata.attribution_channel === "PLAN_C_IMPORTER" ||
+            metadata.ref === "eu_importer_mandate"
+              ? "plan_c_importer"
+              : undefined,
+        });
+
+  const explicitChannel = metadata.channel_origin?.trim();
+  const channelOrigin: SiteReadyChannelOrigin =
+    explicitChannel &&
+    (SITEREADY_CHANNEL_ORIGINS as readonly string[]).includes(explicitChannel)
+      ? (explicitChannel as SiteReadyChannelOrigin)
+      : metadata.attribution_channel === "PLAN_C_IMPORTER" ||
+          metadata.ref === "eu_importer_mandate"
+        ? "PLAN_C_IMPORTER"
+        : metadata.attribution_channel === "PLAN_A_OUTBOUND"
+          ? "OUTREACH_EMAIL"
+          : classifyChannelOrigin({
+              pathname: metadata.landing_path ?? "/eu-battery",
+              search: metadata.utm_source
+                ? `utm_source=${encodeURIComponent(
+                    metadata.utm_source
+                  )}&utm_medium=${encodeURIComponent(
+                    metadata.utm_medium ?? ""
+                  )}&utm_campaign=${encodeURIComponent(metadata.utm_campaign ?? "")}`
+                : "",
+            });
+
+  await recordEdgeFunnelEvent(env.DB_EU, {
+    eventName: "sr_purchase_paid",
+    auditedDomain: leadDomain,
+    cohortBucket,
+    channelOrigin,
+    tierUsd: skuDef.priceUsd,
+    skuCode: sku,
+    utmSource: metadata.utm_source ?? null,
+    utmMedium: metadata.utm_medium ?? null,
+    utmCampaign: metadata.utm_campaign ?? null,
+    utmContent: metadata.utm_content ?? null,
+    forceTrafficClass: "human_icp_buyer",
+    dedupeKey: `creem_paid:${event.id}`,
+    nowIso,
+  }).catch(() => null);
+
+  const dedicatedGaId =
+    env.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() ||
+    process.env.NEXT_PUBLIC_SITEREADY_GA_ID?.trim() ||
+    "";
+  const mpSecret =
+    env.GA4_MP_API_SECRET?.trim() || process.env.GA4_MP_API_SECRET?.trim() || "";
+
+  if (!dedicatedGaId || !mpSecret) {
+    return false;
+  }
+
+  const transactionId =
+    event.object?.order?.id?.trim() || event.object?.id?.trim() || event.id;
+
+  const mpRes = await sendSiteReadyGa4MpPurchase({
+    env: {
+      ...env,
+      NEXT_PUBLIC_SITEREADY_GA_ID: dedicatedGaId,
+      GA4_MP_API_SECRET: mpSecret,
+    },
+    transactionId,
+    valueUsd: skuDef.priceUsd,
+    skuCode: sku,
+    itemName: skuDef.label,
+    itemId: productId,
+    cohortBucket,
+    channelOrigin,
+    icpGate: "QUALIFIED",
+    userAgent: metadata.user_agent,
+    fetchFn,
+  }).catch(() => ({ sent: false }));
+
+  return mpRes.sent;
 }
 
 async function sendDppTelegramAlert(params: {
@@ -1297,14 +1452,27 @@ export async function handleDppCreemWebhook(
       nowIso,
     });
 
-    const ga4Sent = await sendDppGa4PurchaseEvent({
-      event,
-      skuDef,
-      productId: resolvedProductId,
-      tenantId,
-      env,
-      fetchFn,
-    });
+    const [legacyGa4Sent, srMpSent] = await Promise.all([
+      sendDppGa4PurchaseEvent({
+        event,
+        skuDef,
+        productId: resolvedProductId,
+        tenantId,
+        env,
+        fetchFn,
+      }),
+      recordDppFunnelPaidAndSiteReadyMp({
+        event,
+        sku,
+        skuDef,
+        productId: resolvedProductId,
+        metadata,
+        env,
+        fetchFn,
+        nowIso,
+      }),
+    ]);
+    const ga4Sent = legacyGa4Sent || srMpSent;
     const telegramSent = await sendDppTelegramAlert({
       event,
       skuDef,
@@ -1429,14 +1597,27 @@ export async function handleDppCreemWebhook(
     nowIso,
   });
 
-  const ga4Sent = await sendDppGa4PurchaseEvent({
-    event,
-    skuDef,
-    productId: resolvedProductId,
-    tenantId,
-    env,
-    fetchFn,
-  });
+  const [legacyDirectGa4Sent, srDirectMpSent] = await Promise.all([
+    sendDppGa4PurchaseEvent({
+      event,
+      skuDef,
+      productId: resolvedProductId,
+      tenantId,
+      env,
+      fetchFn,
+    }),
+    recordDppFunnelPaidAndSiteReadyMp({
+      event,
+      sku,
+      skuDef,
+      productId: resolvedProductId,
+      metadata,
+      env,
+      fetchFn,
+      nowIso,
+    }),
+  ]);
+  const ga4Sent = legacyDirectGa4Sent || srDirectMpSent;
   const telegramSent = await sendDppTelegramAlert({
     event,
     skuDef,
