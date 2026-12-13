@@ -12,6 +12,7 @@ import {
   isGtmQueueStatus,
   recordOutboundSendInAutonomyState,
 } from "@/lib/gtm/autonomy-controller";
+import { buildDripEmailTemplate } from "@/lib/gtm/drip-templates";
 import {
   GTM_OUTREACH_STATUSES,
   type GtmOutreachStatus,
@@ -729,7 +730,8 @@ export async function handleGtmTelemetryGet(
           l.flagship_sku,
           l.wcag_critical_count,
           l.outreach_status,
-          l.audit_live_verified
+          l.audit_live_verified,
+          l.audit_snapshot_json
         FROM gtm_send_queue q
         LEFT JOIN gtm_leads l ON l.domain = q.domain
         WHERE q.status = 'QUEUED' AND q.scheduled_for <= ?
@@ -772,20 +774,14 @@ export async function handleGtmTelemetryGet(
       dueQueueRows = dueQueueRows.map((row) => {
         const match = attrMap.get(String(row.domain ?? "").toLowerCase());
         const basePriority = Number(match?.priority_score ?? row.priority_score ?? 0);
-        const historicalResendBoost =
-          String(row.scheduled_for ?? "") === "2026-12-01T00:00:00.000Z" ? 1000 : 0;
-        if (!match && historicalResendBoost === 0) {
+        if (!match) {
           return row;
         }
         return {
           ...row,
-          priority_score: basePriority + historicalResendBoost,
-          ...(match
-            ? {
-                importer_check_count: Number(match.importer_check_count ?? 0),
-                tool_self_check_count: Number(match.tool_self_check_count ?? 0),
-              }
-            : {}),
+          priority_score: basePriority,
+          importer_check_count: Number(match.importer_check_count ?? 0),
+          tool_self_check_count: Number(match.tool_self_check_count ?? 0),
         };
       });
     }
@@ -1859,8 +1855,46 @@ async function handleGtmTelemetryActionPost(
     );
   }
 
-  if (action === "requeue_sent_initial") {
-    const [rowsRes, supRes] = await Promise.all([
+  if (action === "requeue_sent_initial" || action === "enqueue_followup_geo_dpp") {
+    const rawNowOverride = obj.now_iso ?? obj.nowIso;
+    const effectiveNowIso =
+      typeof rawNowOverride === "string" && Number.isFinite(Date.parse(rawNowOverride))
+        ? new Date(Date.parse(rawNowOverride)).toISOString()
+        : nowIso;
+    const baseNowMs = Date.parse(effectiveNowIso);
+
+    const refDate = new Date(baseNowMs);
+    const dayStartMs = Date.UTC(
+      refDate.getUTCFullYear(),
+      refDate.getUTCMonth(),
+      refDate.getUTCDate(),
+      0,
+      0,
+      0,
+      0
+    );
+    const dayStartIso = new Date(dayStartMs).toISOString();
+    const dayEndIso = new Date(dayStartMs + 86_400_000).toISOString();
+
+    const autonomyState = await getOrInitAutonomyState(
+      env.DB_EU,
+      env,
+      effectiveNowIso
+    );
+    const warmup = computeDailyWarmupQuota({
+      warmupStartedAt: autonomyState.warmup_started_at,
+      nowIso: effectiveNowIso,
+      maxDailyCap: env.GTM_MAX_DAILY_CAP,
+    });
+    const dailyQuota = Math.max(1, warmup.dailyQuota);
+
+    const rawStaggerMs = Number(obj.stagger_ms ?? obj.staggerMs);
+    const staggerIntervalMs =
+      Number.isFinite(rawStaggerMs) && rawStaggerMs >= 0
+        ? Math.min(3_600_000, Math.trunc(rawStaggerMs))
+        : 5 * 60_000;
+
+    const [rowsRes, supRes, sentTodayRow] = await Promise.all([
       env.DB_EU.prepare(
         `SELECT
           q.queue_id,
@@ -1869,13 +1903,19 @@ async function handleGtmTelemetryActionPost(
           q.step_type,
           q.text_body,
           q.status,
+          q.sent_at,
+          q.scheduled_for,
+          l.brand_name,
+          l.flagship_sku,
           l.entity_region,
+          l.outreach_channel,
           l.outreach_status,
           l.wcag_critical_count
         FROM gtm_send_queue q
         LEFT JOIN gtm_leads l ON l.domain = q.domain
         WHERE q.step_type = 'INITIAL_CNY_AUDIT'
-          AND q.status IN ('SENT', 'QUEUED')`
+          AND q.status IN ('SENT', 'QUEUED')
+        ORDER BY COALESCE(q.sent_at, q.scheduled_for, q.created_at) ASC, q.queue_id ASC`
       ).all<{
         queue_id: string;
         domain: string;
@@ -1883,40 +1923,62 @@ async function handleGtmTelemetryActionPost(
         step_type: string;
         text_body: string;
         status: string;
+        sent_at: string | null;
+        scheduled_for: string;
+        brand_name: string | null;
+        flagship_sku: string | null;
         entity_region: string | null;
+        outreach_channel: string | null;
         outreach_status: string | null;
         wcag_critical_count: number | null;
       }>(),
       env.DB_EU.prepare(
         "SELECT email_or_domain FROM gtm_suppressions LIMIT 5000"
       ).all<{ email_or_domain: string }>(),
+      env.DB_EU.prepare(
+        "SELECT COUNT(*) AS cnt FROM gtm_send_queue WHERE status = 'SENT' AND sent_at >= ? AND sent_at < ?"
+      )
+        .bind(dayStartIso, dayEndIso)
+        .first<{ cnt: number }>(),
     ]);
 
     const supSet = new Set(
       (supRes.results ?? []).map((r) => String(r.email_or_domain ?? "").trim().toLowerCase())
     );
+    const sentTodayCount = Number(sentTodayRow?.cnt ?? 0);
+    const day0Capacity = Math.max(0, dailyQuota - sentTodayCount);
 
-    let requeuedHistoricalCount = 0;
+    let enqueuedFollowupCount = 0;
+    let alreadyEnqueuedCount = 0;
     let upgradedQueuedCount = 0;
     let skippedProtectedCount = 0;
 
     for (const row of rowsRes.results ?? []) {
-      const cleanDomain =
-        normalizeDomainSlug(row.domain) ?? String(row.domain ?? "").trim().toLowerCase();
+      const cleanDomain = normalizeDomainSlug(row.domain) ?? "";
       const normEmail = String(row.recipient_email ?? "").trim().toLowerCase();
       const emailDomain = normEmail.includes("@")
         ? normEmail.slice(normEmail.lastIndexOf("@") + 1)
-        : cleanDomain;
+        : "";
       const entityRegion = String(row.entity_region ?? "CN_HK").trim().toUpperCase();
+      const outreachChannel = String(row.outreach_channel ?? "EMAIL_AND_LINKEDIN")
+        .trim()
+        .toUpperCase();
       const leadStatus = String(row.outreach_status ?? "READY").trim().toUpperCase();
+      const brandName = typeof row.brand_name === "string" ? row.brand_name : null;
 
       const isBlocked =
         !cleanDomain ||
+        !normEmail ||
+        !emailDomain ||
         entityRegion === "DE_EU" ||
+        entityRegion !== "CN_HK" ||
+        outreachChannel === "BLOCKED" ||
         leadStatus === "PAID_79" ||
         leadStatus === "PAID_ANNUAL" ||
         checkGtmNegativeIcp(cleanDomain).outOfScope ||
-        (emailDomain ? checkGtmNegativeIcp(emailDomain).outOfScope : false) ||
+        checkGtmNegativeIcp(emailDomain).outOfScope ||
+        Boolean(brandName && checkGtmNegativeIcp(brandName).outOfScope) ||
+        Boolean(brandName && brandName.includes("思格")) ||
         supSet.has(cleanDomain) ||
         supSet.has(normEmail) ||
         supSet.has(emailDomain);
@@ -1931,32 +1993,86 @@ async function handleGtmTelemetryActionPost(
         1,
         Number(row.wcag_critical_count ?? (bodyWcagMatch ? bodyWcagMatch[1] : 3)) || 3
       );
-      const upgradedSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
 
       if (row.status === "SENT") {
-        await env.DB_EU.prepare(
-          `UPDATE gtm_send_queue
-           SET status = 'QUEUED',
-               sent_at = NULL,
-               provider_msg_id = NULL,
-               scheduled_for = '2026-12-01T00:00:00.000Z',
-               subject = ?
-           WHERE queue_id = ?`
+        let extractedSku = "";
+        const urlMatch = String(row.text_body ?? "").match(/https?:\/\/[^\s<>"')]+/i);
+        if (urlMatch?.[0]) {
+          try {
+            extractedSku = new URL(urlMatch[0]).searchParams.get("sku") || "";
+          } catch {
+            extractedSku = "";
+          }
+        }
+        const cohortTrack = String(row.text_body ?? "").includes("cohort=pure_digital")
+          ? "PURE_DIGITAL_30"
+          : "BATTERY_LMT_70";
+
+        let followupTpl;
+        try {
+          followupTpl = await buildDripEmailTemplate({
+            stepType: "FOLLOWUP_GEO_AND_DPP_UPGRADE",
+            domain: cleanDomain,
+            recipientEmail: normEmail,
+            entityRegion,
+            brandName,
+            flagshipSku: row.flagship_sku || extractedSku || null,
+            wcagCriticalCount: wcagCount,
+            cohortTrack,
+            env,
+          });
+        } catch {
+          skippedProtectedCount += 1;
+          continue;
+        }
+
+        const slotCursor = enqueuedFollowupCount;
+        let dayOffset = 0;
+        let slotInDay = 0;
+        if (slotCursor < day0Capacity) {
+          dayOffset = 0;
+          slotInDay = slotCursor;
+        } else {
+          const overflowIdx = slotCursor - day0Capacity;
+          dayOffset = 1 + Math.floor(overflowIdx / dailyQuota);
+          slotInDay = overflowIdx % dailyQuota;
+        }
+        const scheduledForIso = new Date(
+          baseNowMs + dayOffset * 86_400_000 + slotInDay * staggerIntervalMs
+        ).toISOString();
+        const followupQueueId = `q_followup_geo_dpp_${cleanDomain}`;
+
+        const insRes = await env.DB_EU.prepare(
+          `INSERT OR IGNORE INTO gtm_send_queue (
+             queue_id,
+             domain,
+             recipient_email,
+             step_type,
+             subject,
+             text_body,
+             status,
+             scheduled_for,
+             created_at
+           ) VALUES (?, ?, ?, 'FOLLOWUP_GEO_AND_DPP_UPGRADE', ?, ?, 'QUEUED', ?, ?)`
         )
-          .bind(upgradedSubject, row.queue_id)
+          .bind(
+            followupQueueId,
+            cleanDomain,
+            followupTpl.recipientEmail,
+            followupTpl.subject,
+            followupTpl.textBody,
+            scheduledForIso,
+            effectiveNowIso
+          )
           .run();
 
-        await env.DB_EU.prepare(
-          `UPDATE gtm_leads
-           SET outreach_status = 'READY',
-               updated_at = ?
-           WHERE domain = ? AND outreach_status = 'SENT'`
-        )
-          .bind(nowIso, row.domain)
-          .run();
-
-        requeuedHistoricalCount += 1;
-      } else if (row.status === "QUEUED") {
+        if (Number(insRes.meta?.changes ?? 0) > 0) {
+          enqueuedFollowupCount += 1;
+        } else {
+          alreadyEnqueuedCount += 1;
+        }
+      } else if (row.status === "QUEUED" && action === "requeue_sent_initial") {
+        const upgradedSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
         await env.DB_EU.prepare(
           "UPDATE gtm_send_queue SET subject = ? WHERE queue_id = ?"
         )
@@ -1970,10 +2086,13 @@ async function handleGtmTelemetryActionPost(
     return jsonNoCookie(
       {
         ok: true,
-        action: "requeue_sent_initial",
-        requeuedHistoricalCount,
+        action,
+        enqueuedFollowupCount,
+        requeuedHistoricalCount: enqueuedFollowupCount,
+        alreadyEnqueuedCount,
         upgradedQueuedCount,
         skippedProtectedCount,
+        dailyWarmupQuota: dailyQuota,
       },
       200
     );

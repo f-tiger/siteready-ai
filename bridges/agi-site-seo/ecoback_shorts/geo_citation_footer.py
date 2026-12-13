@@ -414,17 +414,49 @@ def build_geo_citation_footer(
     return "\n".join(lines)
 
 
+NON_BATTERY_HOUSEHOLD_DOMAINS = frozenset(
+    {
+        "radiator_thermostat",
+        "electric_spot_heating",
+        "laundry_dehumidifier",
+        "ventilation_mold",
+        "power_tariff_water",
+        "cooling_summer",
+    }
+)
+
+EXPLICIT_BATTERY_STORAGE_EBIKE_RE = re.compile(
+    r"(?:balkonkraftwerk|heimspeicher|solarspeicher|stromspeicher|batteriepass|batterieverordnung|lifepo4|e-?bike)",
+    re.IGNORECASE,
+)
+
+NON_BATTERY_HOUSEHOLD_TOPIC_RE = re.compile(
+    r"(?:heizung-\d+-qm|heizluefter|heizlüfter|heizkoerper|heizkörper|thermostat|"
+    r"infrarot|waermedecke|wärmedecke|heizdecke|waermeunterbett|wärmeunterbett|"
+    r"luftentfeuchter|waeschetrockner|wäschetrockner|waesche-trocknen|taupunkt|"
+    r"schimmel|lueften|lüften|fenster|thermovorhang|zugluft|daemmung|dämmung|"
+    r"warmwasserspeicher|nachtspeicher|duschen-kosten)",
+    re.IGNORECASE,
+)
+
 BATTERY_TOPIC_GATING_RE = re.compile(
     r"(?:balkonkraftwerk|speicher|batterie|akku|e-?bike)",
     re.IGNORECASE,
 )
 
+# Catches both full "--- Art. 41 EU-Batterieverordnung..." blocks AND mid-word byte-limit
+# truncations such as "--- Art. 41 EU-Batterieveror" or "--- Art. 41".
 ART41_LEAK_BLOCK_RE = re.compile(
-    r"\n*---\s*Art\.\s*41\s+EU-Batterieverordnung[\s\S]*$",
+    r"\n*(?:---\s*Art\.\s*41\b|Art\.\s*41\s+EU-Batterie\w*)[\s\S]*$",
     re.IGNORECASE,
 )
 GEO_BATTERY_BLOCK_RE = re.compile(
-    r"\n*---\s*EU-Batteriepass\s*&\s*GEO\s*Fakten-Check[\s\S]*$",
+    r"\n*---\s*EU-Batterie[\s\S]*$",
+    re.IGNORECASE,
+)
+ART41_LINE_RE = re.compile(
+    r"(?:^\s*---\s*Art\.\s*41\b|\bArt\.\s*41\s+EU-Batterie|\bVO\s*\(EU\)\s*2023/1542|\bEU\)\s*2023/1542|"
+    r"Händler-\s*&\s*Solarteur-Info|Solarteure,\s*E-Bike-Fachhändler|\bBOM-Check\b)",
     re.IGNORECASE,
 )
 
@@ -432,9 +464,9 @@ GEO_BATTERY_BLOCK_RE = re.compile(
 def is_battery_topic_payload(payload: dict[str, Any], base_description: str = "") -> bool:
     """Return True strictly when the video category/slug/URL/model matches battery/solar/storage/ebike.
 
-    Household heating (`Heizung für 30 m²`, `heizung-30-qm`), dehumidifier (`luftentfeuchter`),
-    thermostat (`smarte-heizkoerperthermostate`), and ventilation videos return False so they
-    NEVER carry EU Battery Regulation / Art. 41 / SiteReady DPP links.
+    Household heating (`Heizung für 30 m²`, `heizung-30-qm`, `akku-heizluefter`), dehumidifier
+    (`luftentfeuchter`), thermostat (`smarte-heizkoerperthermostate`), insulation (`thermovorhang`),
+    and ventilation videos return False so they NEVER carry EU Battery Regulation / Art. 41 / SiteReady DPP links.
     """
     if not isinstance(payload, dict):
         return False
@@ -444,6 +476,11 @@ def is_battery_topic_payload(payload: dict[str, Any], base_description: str = ""
     dpp_url_raw = str(payload.get("dpp_public_url") or "").strip()
     if _is_valid_gtin14(gtin14_raw) or ("/01/" in dpp_url_raw and _is_public_https_url(dpp_url_raw)):
         return True
+
+    for dom_key in ("category", "topic_domain"):
+        dom_val = str(payload.get(dom_key) or "").strip().lower()
+        if dom_val in NON_BATTERY_HOUSEHOLD_DOMAINS:
+            return False
 
     topic_signals: list[str] = []
     for key in (
@@ -462,11 +499,20 @@ def is_battery_topic_payload(payload: dict[str, Any], base_description: str = ""
             topic_signals.append(val.strip())
 
     if topic_signals:
-        return bool(BATTERY_TOPIC_GATING_RE.search(" ".join(topic_signals)))
+        combined = " ".join(topic_signals)
+        if NON_BATTERY_HOUSEHOLD_TOPIC_RE.search(combined) and not EXPLICIT_BATTERY_STORAGE_EBIKE_RE.search(
+            combined
+        ):
+            return False
+        return bool(BATTERY_TOPIC_GATING_RE.search(combined))
 
     if base_description.strip():
         stripped_desc = ART41_LEAK_BLOCK_RE.sub("", base_description)
         stripped_desc = GEO_BATTERY_BLOCK_RE.sub("", stripped_desc)
+        if NON_BATTERY_HOUSEHOLD_TOPIC_RE.search(stripped_desc) and not EXPLICIT_BATTERY_STORAGE_EBIKE_RE.search(
+            stripped_desc
+        ):
+            return False
         return bool(BATTERY_TOPIC_GATING_RE.search(stripped_desc))
 
     return False
@@ -474,24 +520,38 @@ def is_battery_topic_payload(payload: dict[str, Any], base_description: str = ""
 
 def _sanitize_clean_household_description(
     base_description: str,
-    payload: dict[str, Any],
+    payload: dict[str, Any] | None = None,
 ) -> str:
-    """Ensure 100% clean household energy calculator links only (zero EU Battery / Art. 41 leakage)."""
+    """Ensure 100% clean household energy calculator links only (zero EU Battery / Art. 41 leakage, including truncated tails)."""
+    safe_payload = payload if isinstance(payload, dict) else {}
     cleaned = ART41_LEAK_BLOCK_RE.sub("", base_description)
     cleaned = GEO_BATTERY_BLOCK_RE.sub("", cleaned).rstrip()
 
-    # Remove any stray /de/lieferanten-batteriepass-check or siteready.agiscorecard.com lines
-    kept_lines = [
-        line
-        for line in cleaned.splitlines()
-        if "lieferanten-batteriepass-check" not in line.lower()
-        and "siteready.agiscorecard.com" not in line.lower()
-        and "eu-batterieverordnung" not in line.lower()
-        and "eu-batteriepass" not in line.lower()
-    ]
+    # Remove any stray or truncated B2B Art. 41 / EU-Batterieveror* / SiteReady lines
+    kept_lines: list[str] = []
+    for line in cleaned.splitlines():
+        low = line.lower()
+        if (
+            "lieferanten-batteriepass-check" in low
+            or "siteready.agiscorecard.com" in low
+            or "eu-batterie" in low
+            or "/eu-batteriepass-geprueft" in low
+            or ART41_LINE_RE.search(line)
+        ):
+            continue
+        kept_lines.append(line)
+
+    # Trim any orphan trailing separator "---" left behind by byte-limit truncation
+    while kept_lines and re.fullmatch(r"\s*-{2,}\s*", kept_lines[-1]):
+        kept_lines.pop()
+
     cleaned = "\n".join(kept_lines).rstrip()
 
-    raw_calc = payload.get("calculator_url") or payload.get("guide_url") or payload.get("target_url")
+    raw_calc = (
+        safe_payload.get("calculator_url")
+        or safe_payload.get("guide_url")
+        or safe_payload.get("target_url")
+    )
     calc_url: str | None = None
     if _is_public_https_url(raw_calc):
         parsed = urlparse(str(raw_calc).strip())

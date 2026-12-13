@@ -91,9 +91,19 @@ declare module "*/tools/siteready-lead-radar/german-litigation-checks.mjs" {
 }
 
 declare module "*/tools/gtm/auto-dispatcher.mjs" {
+  export const GTM_DRIP_STEP_TYPES: readonly string[];
   export function assertSafeOutreachFromEmail(fromEmail: unknown): Record<string, any>;
   export function sanitizeHttpErrorBody(rawText: unknown, maxLen?: number): string;
   export function detectCloudflareWafChallenge(res: unknown, bodyText?: string): boolean;
+  export function probeDomainLlmsTxtStatus(
+    domain: unknown,
+    options?: {
+      fetchFn?: typeof fetch | null;
+      timeoutMs?: number;
+      job?: Record<string, any> | null;
+      dryRun?: boolean;
+    }
+  ): Promise<{ llms_status: number; verified_404: boolean }>;
   export function buildPenaltyFirstVisualEmail(input: Record<string, any>): {
     subject: string;
     html: string;
@@ -107,8 +117,52 @@ declare module "*/tools/gtm/auto-dispatcher.mjs" {
     html?: string;
     headers?: Record<string, string>;
   };
+  export function ensureStandardOutreachUtmInText(
+    text: string,
+    options?: Record<string, any>
+  ): string;
   export function computeDailyWarmupQuota(input?: Record<string, any>): number;
   export function runAutoDispatcher(options?: Record<string, any>): Promise<Record<string, any>>;
+}
+
+declare module "*/tools/seo/post-deploy-fleet-index-sync.mjs" {
+  export const FLEET_INDEXNOW_KEY: string;
+  export const AGISCORECARD_INDEXNOW_KEY: string;
+  export const GETECOBACK_INDEXNOW_KEY: string;
+  export const INDEXNOW_ENDPOINT: string;
+  export const FLEET_SEO_TARGETS: ReadonlyArray<{
+    host: string;
+    origin: string;
+    indexNowKey: string;
+    sitemaps: readonly string[];
+    enforceCorePurityOnFirstSitemap: boolean;
+  }>;
+  export function resolveTargetIndexNowKey(
+    target: Record<string, any>,
+    options?: Record<string, any>,
+    env?: Record<string, any>
+  ): string;
+  export function runFleetPostDeployIndexSync(
+    options?: Record<string, any>
+  ): Promise<{
+    ok: boolean;
+    dryRun: boolean;
+    domains: Array<{
+      host: string;
+      indexNowKey: string;
+      sitemapUrlCount?: number;
+      sitemapUrls?: number;
+      purityValid?: boolean;
+      crawlerHealthOk: boolean;
+      crawlerStatuses?: Record<string, number>;
+      keyHosted?: boolean;
+      indexNowHttpStatus?: number;
+      indexNowResult?: string;
+      indexNowStatus?: string;
+    }>;
+    gsc?: { status: string; detail: string };
+    gscStatus?: string;
+  }>;
 }
 
 declare module "*/tools/gtm/compile-outreach-pack.mjs" {

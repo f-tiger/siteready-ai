@@ -24,6 +24,7 @@ import { DEFAULT_SITE_ORIGIN, normalizeDomainSlug } from "@/lib/site-config";
 export const GTM_DRIP_STEP_TYPES = [
   "INITIAL_CNY_AUDIT",
   "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
   "TRANSIT_UPGRADE_D3",
   "TRANSIT_UPGRADE_D14",
   "TRANSIT_UPGRADE_D25",
@@ -62,6 +63,7 @@ export const MIN_SENDS_FOR_BOUNCE_BREAKER = 20;
 const PRE_SALE_STEP_TYPES: ReadonlyArray<GtmDripStepType> = [
   "INITIAL_CNY_AUDIT",
   "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
 ];
 
 export interface GtmAutonomyStateRow {
@@ -1235,7 +1237,7 @@ export async function enqueueStepIfEligible(
 
 /**
  * Cancels pending `QUEUED` drip steps when a buyer converts on Creem:
- * - `PAID_79`: cancels pre-sale steps (`INITIAL_CNY_AUDIT`, `WARM_NUDGE_DELAYED`) while preserving post-$79 transit steps
+ * - `PAID_79`: cancels pre-sale steps (`INITIAL_CNY_AUDIT`, `WARM_NUDGE_DELAYED`, `FOLLOWUP_GEO_AND_DPP_UPGRADE`) while preserving post-$79 transit steps
  * - `PAID_ANNUAL`: cancels ALL remaining `QUEUED` steps for the domain
  */
 export async function cancelPendingStepsForPaidTier(
@@ -1261,7 +1263,7 @@ export async function cancelPendingStepsForPaidTier(
   if (params.paidTier === "PAID_79") {
     const res = await db
       .prepare(
-        "UPDATE gtm_send_queue SET status = 'SKIPPED_ALREADY_PAID' WHERE domain = ? AND status = 'QUEUED' AND step_type IN ('INITIAL_CNY_AUDIT', 'WARM_NUDGE_DELAYED')"
+        "UPDATE gtm_send_queue SET status = 'SKIPPED_ALREADY_PAID' WHERE domain = ? AND status = 'QUEUED' AND step_type IN ('INITIAL_CNY_AUDIT', 'WARM_NUDGE_DELAYED', 'FOLLOWUP_GEO_AND_DPP_UPGRADE')"
       )
       .bind(normalizedDomain)
       .run();

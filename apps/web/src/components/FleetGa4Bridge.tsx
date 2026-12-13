@@ -1,5 +1,21 @@
 "use client";
 
+/**
+ * FleetGa4Bridge — Legacy `agiscorecard.com` Fallback & Stream Isolation Guard
+ *
+ * Telemetry Governance (`GEMINI.md` §1 & `AGENTS.md`):
+ * 1. `(marketing)` routes on `siteready.agiscorecard.com` report via dedicated cookieless
+ *    Consent Mode v2 stream `G-PJXS6PG6EG` (`SiteReadyAnalytics`, registered in
+ *    `agi-site/tools/fleet-analytics/registry.json`). On the dedicated SiteReady host,
+ *    `FleetGa4Bridge` sets `window["ga-disable-G-FZXLMBB5QB"] = true` and exits immediately
+ *    to prevent double-counting, while preserving `G-FZXLMBB5QB` fallback reporting on
+ *    legacy `agiscorecard.com` / `www.agiscorecard.com`.
+ * 2. Statutory GS1 Digital Link customer compliance documents under `/(dpp)/01/*` and
+ *    `/(dpp)/p/*` (`apps/web/src/app/(dpp)/layout.tsx`) render outside `(marketing)` in a
+ *    100% zero-cookie, zero-GA4, and zero-external-fonts root layout (and `/01` + `/p`
+ *    prefixes are additionally hard-blocked in `PRIVATE_PATH_PREFIXES`).
+ */
+
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isKnownBotOrCrawlerUserAgent } from "@/lib/seo/ai-referrer-tracker";

@@ -137,6 +137,31 @@ _B2B_HOOK_VARIANTS: tuple[dict[str, str], ...] = (
 )
 
 
+NON_BATTERY_HOUSEHOLD_DOMAINS = frozenset(
+    {
+        "radiator_thermostat",
+        "electric_spot_heating",
+        "laundry_dehumidifier",
+        "ventilation_mold",
+        "power_tariff_water",
+        "cooling_summer",
+    }
+)
+
+EXPLICIT_BATTERY_STORAGE_EBIKE_RE = re.compile(
+    r"(?:balkonkraftwerk|heimspeicher|solarspeicher|stromspeicher|batteriepass|batterieverordnung|lifepo4|e-?bike)",
+    re.IGNORECASE,
+)
+
+NON_BATTERY_HOUSEHOLD_TOPIC_RE = re.compile(
+    r"(?:heizung-\d+-qm|heizluefter|heizlüfter|heizkoerper|heizkörper|thermostat|"
+    r"infrarot|waermedecke|wärmedecke|heizdecke|waermeunterbett|wärmeunterbett|"
+    r"luftentfeuchter|waeschetrockner|wäschetrockner|waesche-trocknen|taupunkt|"
+    r"schimmel|lueften|lüften|fenster|thermovorhang|zugluft|daemmung|dämmung|"
+    r"warmwasserspeicher|nachtspeicher|duschen-kosten)",
+    re.IGNORECASE,
+)
+
 BATTERY_SOLAR_STORAGE_EBIKE_TOPIC_RE = re.compile(
     r"(?:balkonkraftwerk|speicher|batterie|akku|e-?bike)",
     re.IGNORECASE,
@@ -145,10 +170,18 @@ BATTERY_SOLAR_STORAGE_EBIKE_TOPIC_RE = re.compile(
 
 def is_battery_solar_storage_ebike_topic(*signals: Any) -> bool:
     """Return True strictly when category/slug/url explicitly matches battery/solar/storage/ebike."""
-    combined = " ".join(
+    cleaned_signals = [
         str(sig).strip() for sig in signals if sig is not None and str(sig).strip()
-    )
-    if not combined:
+    ]
+    if not cleaned_signals:
+        return False
+    for sig in cleaned_signals:
+        if sig.lower() in NON_BATTERY_HOUSEHOLD_DOMAINS:
+            return False
+    combined = " ".join(cleaned_signals)
+    if NON_BATTERY_HOUSEHOLD_TOPIC_RE.search(combined) and not EXPLICIT_BATTERY_STORAGE_EBIKE_RE.search(
+        combined
+    ):
         return False
     return bool(BATTERY_SOLAR_STORAGE_EBIKE_TOPIC_RE.search(combined))
 

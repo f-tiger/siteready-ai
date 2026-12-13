@@ -46,12 +46,17 @@ export const DISPATCHER_PROBE_USER_AGENT =
 export const GTM_DRIP_STEP_TYPES = Object.freeze([
   "INITIAL_CNY_AUDIT",
   "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
   "TRANSIT_UPGRADE_D3",
   "TRANSIT_UPGRADE_D14",
   "TRANSIT_UPGRADE_D25",
 ]);
 
-const PRESALE_STEPS = new Set(["INITIAL_CNY_AUDIT", "WARM_NUDGE_DELAYED"]);
+const PRESALE_STEPS = new Set([
+  "INITIAL_CNY_AUDIT",
+  "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
+]);
 const SIMPLE_EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const DOMAIN_SLUG_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -205,12 +210,210 @@ export function formatResendEmailPayload({ from, to, subject, text, html, header
   };
 }
 
+const SSRF_SAFE_PUBLIC_DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}$/i;
+const FORBIDDEN_INTERNAL_TLDS = [".localhost", ".local", ".internal", ".arpa", ".home.arpa"];
+
+function extractNumericLlmsCandidate(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.trunc(raw);
+  if (typeof raw === "string" && /^\d{3}$/.test(raw.trim())) {
+    return Number.parseInt(raw.trim(), 10);
+  }
+  return null;
+}
+
+function resolveStoredJobLlmsTxtStatus(job) {
+  if (!job || typeof job !== "object") {
+    return { resolved: false, llms_status: 0, verified_404: false };
+  }
+
+  const directCandidates = [
+    job.llms_status,
+    job.llmsTxtStatus,
+    job.cut3_geo_llms?.llmsTxtStatus,
+    job.cut3_ai_procurement_ecoback?.llmsTxtStatus,
+    job.cut3?.llmsTxtHttpStatus,
+  ];
+
+  for (const raw of directCandidates) {
+    const code = extractNumericLlmsCandidate(raw);
+    if (code === 404 || code === 410) {
+      return { resolved: true, llms_status: 404, verified_404: true };
+    }
+    if (code === 200) {
+      return { resolved: true, llms_status: 200, verified_404: false };
+    }
+  }
+
+  let parsedSnap = null;
+  if (typeof job.audit_snapshot_json === "string" && job.audit_snapshot_json.trim()) {
+    try {
+      const parsed = JSON.parse(job.audit_snapshot_json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        parsedSnap = parsed;
+      }
+    } catch {
+      parsedSnap = null;
+    }
+  } else if (
+    job.audit_snapshot_json &&
+    typeof job.audit_snapshot_json === "object" &&
+    !Array.isArray(job.audit_snapshot_json)
+  ) {
+    parsedSnap = job.audit_snapshot_json;
+  }
+
+  if (parsedSnap) {
+    const snapCandidates = [
+      parsedSnap.llms_status,
+      parsedSnap.llmsTxtStatus,
+      parsedSnap.cut3_geo_llms?.llmsTxtStatus,
+      parsedSnap.cut3_ai_procurement_ecoback?.llmsTxtStatus,
+      parsedSnap.cut3?.llmsTxtHttpStatus,
+    ];
+    for (const raw of snapCandidates) {
+      const code = extractNumericLlmsCandidate(raw);
+      if (code === 404 || code === 410) {
+        return { resolved: true, llms_status: 404, verified_404: true };
+      }
+      if (code === 200) {
+        return { resolved: true, llms_status: 200, verified_404: false };
+      }
+    }
+  }
+
+  return { resolved: false, llms_status: 0, verified_404: false };
+}
+
+function normalizeSsrfSafeLlmsDomain(rawDomain) {
+  if (typeof rawDomain !== "string") return null;
+  const trimmed = rawDomain.trim().toLowerCase().replace(/\.+$/, "");
+  if (!trimmed || trimmed.length > 253) return null;
+  if (/[\s/@:?#\\]/.test(trimmed)) return null;
+  if (!SSRF_SAFE_PUBLIC_DOMAIN_RE.test(trimmed)) return null;
+  if (net.isIP(trimmed) !== 0) return null;
+  if (
+    trimmed === "localhost" ||
+    FORBIDDEN_INTERNAL_TLDS.some((tld) => trimmed.endsWith(tld))
+  ) {
+    return null;
+  }
+  const labels = trimmed.split(".");
+  if (labels.some((lbl) => !lbl || lbl.startsWith("-") || lbl.endsWith("-"))) {
+    return null;
+  }
+  if (checkEnterpriseDenylistSync(trimmed).blocked) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Truth-driven per-domain `/llms.txt` status verifier (`GEMINI.md` §3 & §6):
+ * 1. Checks pre-resolved `job.llms_status` or `job.audit_snapshot_json` (`404` / `200`).
+ * 2. Otherwise (when `fetchFn` is provided and not `--dry-run`), executes an SSRF-safe
+ *    4s-timeout `GET https://${cleanDomain}/llms.txt`:
+ *    - Returns `{ llms_status: 404, verified_404: true }` ONLY on explicit HTTP `404` / `410`.
+ *    - Returns `{ llms_status: 200, verified_404: false }` on HTTP `200` non-HTML Markdown.
+ *    - Returns `{ llms_status: status || 0, verified_404: false }` on timeout, WAF, HTML SPA shell, or other statuses.
+ */
+export async function probeDomainLlmsTxtStatus(
+  domain,
+  { fetchFn, timeoutMs = 4000, job, dryRun = false } = {}
+) {
+  const stored = resolveStoredJobLlmsTxtStatus(job);
+  if (stored.resolved) {
+    return {
+      llms_status: stored.llms_status,
+      verified_404: stored.verified_404,
+    };
+  }
+
+  const cleanDomain = normalizeSsrfSafeLlmsDomain(domain ?? job?.domain);
+  if (!cleanDomain || dryRun || typeof fetchFn !== "function") {
+    return {
+      llms_status: 0,
+      verified_404: false,
+    };
+  }
+
+  const controller = new AbortController();
+  const safeTimeoutMs = Math.max(250, Math.min(10_000, Number(timeoutMs) || 4000));
+  const timer = setTimeout(() => controller.abort(), safeTimeoutMs);
+
+  try {
+    const res = await fetchFn(`https://${cleanDomain}/llms.txt`, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Accept: "text/plain, text/markdown;q=0.9, */*;q=0.5",
+        "User-Agent": DISPATCHER_PROBE_USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+
+    const status = Number(res?.status) || 0;
+    const contentType =
+      typeof res?.headers?.get === "function"
+        ? String(res.headers.get("content-type") ?? "").toLowerCase()
+        : "";
+    const rawBody =
+      typeof res?.text === "function" ? await res.text().catch(() => "") : "";
+    const snippet = String(rawBody ?? "").slice(0, 4096);
+
+    if (detectCloudflareWafChallenge(res, snippet)) {
+      return {
+        llms_status: status,
+        verified_404: false,
+      };
+    }
+
+    if (status === 404 || status === 410) {
+      return {
+        llms_status: 404,
+        verified_404: true,
+      };
+    }
+
+    if (status === 200) {
+      const isHtml =
+        contentType.includes("text/html") || /<!doctype html|<html/i.test(snippet);
+      if (!isHtml) {
+        return {
+          llms_status: 200,
+          verified_404: false,
+        };
+      }
+      return {
+        llms_status: 0,
+        verified_404: false,
+      };
+    }
+
+    return {
+      llms_status: status,
+      verified_404: false,
+    };
+  } catch {
+    return {
+      llms_status: 0,
+      verified_404: false,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Builds the compact above-the-fold EU/German statutory penalty + $79 pre-CNY QR lock
  * multipart HTML + plain-text email (zero external <img> tags so inbox placement is preserved
  * without "blocked external images" warnings, and primary CTA button fits on mobile Screen 1).
  */
-export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl }) {
+export function buildPenaltyFirstVisualEmail({
+  job,
+  prodBaseUrl,
+  unsubscribeUrl,
+  llmsProbe,
+}) {
   const cleanBase = String(prodBaseUrl || DEFAULT_PROD_BASE_URL).replace(/\/+$/, "");
   const cleanDomain =
     normalizeDomainSlug(job?.domain) ||
@@ -243,10 +446,12 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
   );
 
   const stepType = String(job?.step_type || "INITIAL_CNY_AUDIT");
-  const fallbackRawUrl =
-    stepType === "WARM_NUDGE_DELAYED"
-      ? `${cleanBase}/eu-battery?domain=${encodeURIComponent(cleanDomain)}&sku=${encodeURIComponent(rawSku)}&lock_mode=pre_cny`
-      : `${cleanBase}/scorecard/eu-audit/${encodeURIComponent(cleanDomain)}?domain=${encodeURIComponent(cleanDomain)}&sku=${encodeURIComponent(rawSku)}&lock_mode=pre_cny`;
+  const isWarmNudge = stepType === "WARM_NUDGE_DELAYED";
+  const isFollowupUpgrade = stepType === "FOLLOWUP_GEO_AND_DPP_UPGRADE";
+
+  const fallbackRawUrl = isWarmNudge
+    ? `${cleanBase}/eu-battery?domain=${encodeURIComponent(cleanDomain)}&sku=${encodeURIComponent(rawSku)}&lock_mode=pre_cny`
+    : `${cleanBase}/scorecard/eu-audit/${encodeURIComponent(cleanDomain)}?domain=${encodeURIComponent(cleanDomain)}&sku=${encodeURIComponent(rawSku)}&lock_mode=pre_cny`;
 
   const utmWrappedText = ensureStandardOutreachUtmInText(
     urlFromBodyMatch?.[0] || fallbackRawUrl,
@@ -266,21 +471,45 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
   } catch {
     cleanDisplayHost = "siteready.agiscorecard.com";
   }
-  const displayUrl =
-    stepType === "WARM_NUDGE_DELAYED"
-      ? `${cleanDisplayHost}/eu-battery?domain=${cleanDomain}`
-      : `${cleanDisplayHost}/scorecard/eu-audit/${cleanDomain}`;
+  const displayUrl = isWarmNudge
+    ? `${cleanDisplayHost}/eu-battery?domain=${cleanDomain}`
+    : `${cleanDisplayHost}/scorecard/eu-audit/${cleanDomain}`;
   const safeDisplayUrlHtml = escapeHtmlAttrOrText(displayUrl);
   const safeUnsubHref = escapeHtmlAttrOrText(unsubscribeUrl || `${cleanBase}/api/public/unsubscribe`);
 
-  const isWarmNudge = stepType === "WARM_NUDGE_DELAYED";
+  const storedLlms = resolveStoredJobLlmsTxtStatus(job);
+  const verifiedLlms404 =
+    llmsProbe && typeof llmsProbe === "object"
+      ? llmsProbe.llms_status === 404 && llmsProbe.verified_404 === true
+      : job?.verified_llms_404 === true ||
+        (storedLlms.resolved && storedLlms.llms_status === 404 && storedLlms.verified_404 === true);
+
+  const bullet3GapClauseHtml = verifiedLlms404
+    ? "（另实测 /llms&#8203;.txt 返回 404，AI 采购索引缺失）"
+    : "（叠加 § 14 BFSG 现行 EN 301 549 V3.2.1 / V4.1.1 前瞻基准与 EU 2023/1542 Art. 77 扫码履约缺口）";
+  const bullet3GapClauseText = verifiedLlms404
+    ? "（另实测 /llms.txt 返回 404，AI 采购索引缺失）"
+    : "（叠加 § 14 BFSG 现行 EN 301 549 V3.2.1 / V4.1.1 前瞻基准与 EU 2023/1542 Art. 77 扫码履约缺口）";
+
   const subject = isWarmNudge
     ? `[合规跟进] 德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} $79 印厂二维码锁版确认`
-    : `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+    : isFollowupUpgrade
+      ? `[实测工具更新] 德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 新增 BFSG / EU 电池二维码在线核验（${wcagCount} 处违规）`
+      : `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+
+  const preheaderText = isFollowupUpgrade
+    ? `合规工具升级跟进：已为 ${safeDomainLabel} 开放 BFSG 无障碍（EN 301 549 V3.2.1 / V4.1.1）与 EU 2023/1542 电池二维码在线核验；2/6 印厂放假前 $79 锁定自有域 CMYK K100 合规码（100% 抵扣年费）。`
+    : `距 2/18 欧盟电池禁售红线仅剩约两个月；德国 BFSG (§ 37) 与 BattDG (§ 4/§ 60) 最高罚 €100,000。2/6 印厂放假前 $79 锁定自有域 CMYK K100 合规码（100% 抵扣年费）。`;
+
+  const bannerEyebrowHtml = isFollowupUpgrade
+    ? "合规工具升级跟进 · 新增 BFSG / EU 电池二维码在线实测 · 2027-02-18 强制拦截倒计时"
+    : "欧盟 &amp; 德国执法预警 · 2027-02-18 电池护照强制拦截倒计时";
 
   const ctaButtonLabel = isWarmNudge
     ? `无需先备齐 GTIN · 立即用 $79 锁定 ${safeSkuHtml} 印厂矢量码 →`
-    : `查看 ${wcagCount} 处违规证据并锁定 $79 印厂合规码 →`;
+    : isFollowupUpgrade
+      ? `在线核验 ${wcagCount} 处违规与二维码缺口 · $79 锁定 ${safeSkuHtml} 印厂矢量码 →`
+      : `查看 ${wcagCount} 处违规证据并锁定 $79 印厂合规码 →`;
 
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -291,7 +520,7 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
 </head>
 <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a;-webkit-font-smoothing:antialiased;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;">
-    距 2/18 欧盟电池禁售红线仅剩约两个月；德国 BFSG (§ 37) 与 BattDG (§ 4/§ 60) 最高罚 €100,000。2/6 印厂放假前 $79 锁定自有域 CMYK K100 合规码（100% 抵扣年费）。
+    ${preheaderText}
   </div>
 
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f1f5f9;padding:6px 6px;">
@@ -302,7 +531,7 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
           <tr>
             <td style="background-color:#7f1d1d;padding:11px 16px;border-bottom:2px solid #dc2626;">
               <div style="font-size:11px;font-weight:700;color:#fecaca;letter-spacing:0.4px;">
-                欧盟 &amp; 德国执法预警 · 2027-02-18 电池护照强制拦截倒计时
+                ${bannerEyebrowHtml}
               </div>
               <div style="padding-top:3px;font-size:16px;font-weight:800;color:#ffffff;line-height:1.3;">
                 最高 €100,000 行政罚款 + 海关清关禁售风险
@@ -323,12 +552,12 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
                 </tr>
                 <tr>
                   <td style="padding-bottom:6px;">
-                    <strong>2. 独立站重罚（§ 37 BFSG 已生效）：</strong>检出 <strong>${wcagCount} 处无障碍违规</strong> → 德国监管局最高罚 <strong>€100,000</strong> + 当地竞品发 Abmahnung 律师函禁售。
+                    <strong>2. 独立站重罚（§ 37 BFSG / EN 301 549 V3.2.1 已生效）：</strong>检出 <strong>${wcagCount} 处无障碍违规</strong>（含 V4.1.1 前瞻基准） → 德国监管局最高罚 <strong>€100,000</strong> + 当地竞品发 Abmahnung 律师函禁售。
                   </td>
                 </tr>
                 <tr>
                   <td>
-                    <strong>3. 春节海运撞线：</strong>2/6 印厂放假前出货到港即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧（另 /llms&#8203;.txt 返回 404）。
+                    <strong>3. 春节海运撞线：</strong>2/6 印厂放假前出货到港即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧${bullet3GapClauseHtml}。
                   </td>
                 </tr>
               </table>
@@ -371,7 +600,7 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
           <tr>
             <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:10px 14px;font-size:11px;line-height:1.5;color:#64748b;">
               <strong style="color:#334155;">SiteReady EU Compliance</strong> · audit@mail&#8203;.siteready-eu&#8203;.com<br>
-              <span style="color:#94a3b8;">依据 § 30/37 BFSG、§ 4/60 BattDG 及 EU 2023/1542 Art. 77；自动 DOM 抽检覆盖 ~35% 可机测 WCAG 2.2 AA 规则，非法律意见。<a href="${safeUnsubHref}" style="color:#64748b;text-decoration:underline;">一键退订</a>或回 TD。</span>
+              <span style="color:#94a3b8;">依据 § 14/30/37 BFSG（现行 EN 301 549 V3.2.1 基准及 V4.1.1 前瞻）、§ 4/60 BattDG 及 EU 2023/1542 Art. 77；自动 DOM 抽检覆盖 ~35% 可机测 WCAG 2.2 AA 规则，非法律意见。<a href="${safeUnsubHref}" style="color:#64748b;text-decoration:underline;">一键退订</a>或回 TD。</span>
             </td>
           </tr>
 
@@ -382,12 +611,12 @@ export function buildPenaltyFirstVisualEmail({ job, prodBaseUrl, unsubscribeUrl 
 </body>
 </html>`;
 
-  const text = `【欧盟 & 德国执法预警 · 2027-02-18 电池护照强制拦截倒计时】
+  const text = `【${isFollowupUpgrade ? "合规工具升级跟进 · 新增 BFSG / EU 电池二维码在线实测" : "欧盟 & 德国执法预警"} · 2027-02-18 电池护照强制拦截倒计时】
 受检站：${cleanDomain}（型号 ${rawSku}）
 
 1. 禁售与扣货（§ 4/§ 60 BattDG）：缺 2/18 法定 GS1 电池护照二维码 → 触发欧盟禁售令、海关扣货及最高 €100,000 罚款。
-2. 独立站重罚（§ 37 BFSG 已生效）：检出 ${wcagCount} 处无障碍违规 → 最高罚 €100,000 + 德国竞品发 Abmahnung 律师函禁售。
-3. 春节海运撞线：2/6 印厂放假前出货即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧。
+2. 独立站重罚（§ 37 BFSG / EN 301 549 V3.2.1 已生效）：检出 ${wcagCount} 处无障碍违规（含 V4.1.1 前瞻基准） → 最高罚 €100,000 + 德国竞品发 Abmahnung 律师函禁售。
+3. 春节海运撞线：2/6 印厂放假前出货即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧${bullet3GapClauseText}。
 
 【2/6 印厂截单前仅 $79 锁定自有域 CMYK K100 矢量码（100% 抵扣年费）】
 查看 ${wcagCount} 处违规证据与二维码样张预览：
@@ -395,7 +624,7 @@ ${trackingUrl}
 
 🔒 如不便点外链，直接回复“样张”，我们将把 ${rawSku} 的 CMYK K100 矢量码 PDF/EPS 样张与修复清单发附件给您。
 --
-SiteReady EU Compliance (audit@mail.siteready-eu.com) | 自动抽检覆盖 ~35% WCAG 2.2 AA，非法律意见。退订：${unsubscribeUrl || cleanBase}`;
+SiteReady EU Compliance (audit@mail.siteready-eu.com) | 依据 BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻) 与 EU 2023/1542 Art. 77；自动抽检覆盖 ~35% WCAG 2.2 AA，非法律意见。退订：${unsubscribeUrl || cleanBase}`;
 
   return {
     subject,
@@ -562,13 +791,15 @@ export function ensureStandardOutreachUtmInText(text, options = {}) {
   const defaultHook =
     options.stepType === "WARM_NUDGE_DELAYED"
       ? "warm_nudge"
-      : options.stepType === "TRANSIT_UPGRADE_D3"
-        ? "transit_d3"
-        : options.stepType === "TRANSIT_UPGRADE_D14"
-          ? "transit_d14"
-          : options.stepType === "TRANSIT_UPGRADE_D25"
-            ? "transit_d25"
-            : "cny_print";
+      : options.stepType === "FOLLOWUP_GEO_AND_DPP_UPGRADE"
+        ? "followup_geo_dpp"
+        : options.stepType === "TRANSIT_UPGRADE_D3"
+          ? "transit_d3"
+          : options.stepType === "TRANSIT_UPGRADE_D14"
+            ? "transit_d14"
+            : options.stepType === "TRANSIT_UPGRADE_D25"
+              ? "transit_d25"
+              : "cny_print";
   const hookId =
     String(options.hookId || defaultHook)
       .trim()
@@ -617,6 +848,12 @@ function validatePlaintextBodySafety(job) {
     (netBody.length >= 140 || netCodePointLen >= 140 || body.length >= 280)
   ) {
     return { ok: false, reason: "warm_nudge_exceeds_140_chars" };
+  }
+  if (
+    job.step_type === "FOLLOWUP_GEO_AND_DPP_UPGRADE" &&
+    (netBody.length >= 220 || netCodePointLen >= 220 || body.length >= 360)
+  ) {
+    return { ok: false, reason: "followup_geo_dpp_exceeds_220_chars" };
   }
   return { ok: true, reason: null };
 }
@@ -866,7 +1103,8 @@ function createDbBackend(db, nowIso, env) {
              l.flagship_sku,
              l.wcag_critical_count,
              l.outreach_status,
-             l.audit_live_verified
+             l.audit_live_verified,
+             l.audit_snapshot_json
            FROM gtm_send_queue q
            LEFT JOIN gtm_leads l ON l.domain = q.domain
            WHERE q.status = 'QUEUED' AND q.scheduled_for <= ?
@@ -937,11 +1175,9 @@ function createDbBackend(db, nowIso, env) {
           (importerChecks > 0 ? 50 + Math.min(20, (importerChecks - 1) * 10) : 0) +
           (toolChecks > 0 ? 35 : 0) +
           (litCount >= 3 ? 25 : 0);
-        const historicalResendBoost =
-          String(job.scheduled_for ?? "") === "2026-12-01T00:00:00.000Z" ? 1000 : 0;
         return {
           ...job,
-          priority_score: Math.max(storedPriority, computedSignalScore) + historicalResendBoost,
+          priority_score: Math.max(storedPriority, computedSignalScore),
         };
       });
 
@@ -1625,10 +1861,18 @@ export async function runAutoDispatcher(options = {}) {
     } else {
       let resendBodyPayload;
       if (PRESALE_STEPS.has(job.step_type)) {
+        const llmsProbeFetchFn = options.llmsProbeFetchFn ?? resendFetchFn;
+        const llmsProbe = await probeDomainLlmsTxtStatus(job.domain, {
+          fetchFn: llmsProbeFetchFn,
+          timeoutMs: options.llmsProbeTimeoutMs ?? 4000,
+          job,
+          dryRun: useDryRunSimulation,
+        });
         const visualEmail = buildPenaltyFirstVisualEmail({
           job,
           prodBaseUrl,
           unsubscribeUrl,
+          llmsProbe,
         });
         resendBodyPayload = formatResendEmailPayload({
           from: validatedSender.formattedFrom,

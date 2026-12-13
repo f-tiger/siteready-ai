@@ -237,55 +237,28 @@ describe("Round-8 Track R8-3: Mother-Domain Crawl-Budget & Authority Funnel (agi
       }
     });
 
-    it(`exposes dofollow SSR topic bridge links on getecoback.com/ and /en/ with GA4 G-E2V0Q9SJ9V intact [${mode}]`, () => {
+    it(`enforces consumer_site_isolation on getecoback.com/ and /en/ with canonical & GA4 G-E2V0Q9SJ9V intact while isolating B2B links to dedicated battery hub [${mode}]`, () => {
       const manifest = loadManifest();
 
-      for (const ecoHome of [
-        "sites/getecoback/site/index.html",
-        "sites/getecoback/site/en/index.html",
+      for (const [ecoHome, expectedCanonical] of [
+        ["sites/getecoback/site/index.html", "https://getecoback.com/"],
+        ["sites/getecoback/site/en/index.html", "https://getecoback.com/en/"],
       ] as const) {
         const resolved = resolveAuthoritySurfaceContent(manifest, ecoHome, {
           forceStandaloneFallback: forceFallback,
         });
 
-        const bridgeMatch =
-          /<!--EB_EU_BATTERIEPASS_BRIDGE-->([\s\S]*?)<!--\/EB_EU_BATTERIEPASS_BRIDGE-->/.exec(
-            resolved.content
-          );
-        expect(
-          bridgeMatch,
-          `Missing EB_EU_BATTERIEPASS_BRIDGE marker in ${ecoHome}`
-        ).not.toBeNull();
-
-        const bridgeHtml = bridgeMatch![1];
-        const bridgeAnchors = parseHtmlAnchors(bridgeHtml);
-
-        // Verify both /eu-batteriepass-geprueft and /eu-batteriepass-geprueft.html plus SiteReady EU Battery & GS1 QR checker
-        expectDofollowAnchorToTarget(
-          bridgeAnchors,
-          "/eu-batteriepass-geprueft",
-          `${ecoHome} bridge [${mode}]`
+        expect(resolved.content).toContain(
+          `<link rel="canonical" href="${expectedCanonical}">`
         );
-        expectDofollowAnchorToTarget(
-          bridgeAnchors,
-          "/eu-batteriepass-geprueft.html",
-          `${ecoHome} bridge [${mode}]`
-        );
-        expectDofollowAnchorToTarget(
-          bridgeAnchors,
-          "https://siteready.agiscorecard.com/eu-battery",
-          `${ecoHome} bridge [${mode}]`
-        );
-        expectDofollowAnchorToTarget(
-          bridgeAnchors,
-          "https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker",
-          `${ecoHome} bridge [${mode}]`
-        );
-
-        assertZeroNegativeIcpTokens(bridgeHtml, `${ecoHome} bridge [${mode}]`);
+        // Consumer site isolation (agi-site 5b45746): consumer homepages / and /en/ carry zero cross-domain B2B banners
+        expect(resolved.content).not.toContain("ecoback-b2b-art41-supplier-check");
+        expect(resolved.content).not.toContain("EB_EU_BATTERIEPASS_BRIDGE");
+        assertZeroNegativeIcpTokens(resolved.content, `${ecoHome} [${mode}]`);
 
         // Verify getecoback.com GA4 tag G-E2V0Q9SJ9V & shared consent.mjs loader
         expect(resolved.content).toContain("G-E2V0Q9SJ9V");
+        expect(resolved.content).toContain('/analytics-assets/consent.css');
         expect(resolved.content).toContain('/analytics-assets/consent.mjs');
         expect(resolved.content).toContain('data-ga4-id="G-E2V0Q9SJ9V"');
         expect(resolved.content).toContain('data-ga4-host="getecoback.com"');

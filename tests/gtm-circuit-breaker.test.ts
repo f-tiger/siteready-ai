@@ -82,6 +82,7 @@ describe("Track A1 — Bounce Circuit Breaker, One-Click Unsubscribe & Telegram 
     expect(GTM_DRIP_STEP_TYPES).toEqual([
       "INITIAL_CNY_AUDIT",
       "WARM_NUDGE_DELAYED",
+      "FOLLOWUP_GEO_AND_DPP_UPGRADE",
       "TRANSIT_UPGRADE_D3",
       "TRANSIT_UPGRADE_D14",
       "TRANSIT_UPGRADE_D25",

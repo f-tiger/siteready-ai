@@ -8,8 +8,8 @@ These rules govern all architecture, implementation, security, testing, and depe
   - Core WCAG 2.2 AA & `llms.txt` v2.1 audit flows remain 100% stateless with zero external databases (no Postgres, Prisma, or Redis).
   - Cloudflare-native EU jurisdiction bindings in `apps/web/wrangler.jsonc` (`DB_EU` D1 `weur`, `BUCKET_EU` R2 `eu`, `KV_LICENSES` KV) are authorized strictly for EU Battery Digital Product Passport (Regulation (EU) 2023/1542) records, VIES repairer grants, and 5-SKU license upgrade state.
 - **Documented GA4 Customer-Document Exception (`AGENTS.md`)**:
-  - All `(marketing)` routes preserve `FleetGa4Bridge` reporting to `OPC 真实变现雷达（agiscorecard）` (`G-FZXLMBB5QB`).
-  - Statutory GS1 Digital Link customer compliance documents under `/(dpp)/01/*` render via an isolated cookie-free, analytics-free root layout (`zero tracking scripts`, `zero Set-Cookie`, `zero external Google Fonts`).
+  - `(marketing)` routes on `siteready.agiscorecard.com` report via dedicated cookieless Consent Mode v2 stream `G-PJXS6PG6EG` (`SiteReadyAnalytics`, registered in `agi-site/tools/fleet-analytics/registry.json`), with `FleetGa4Bridge` disabling `G-FZXLMBB5QB` on the dedicated host to prevent double-counting while preserving `G-FZXLMBB5QB` (`OPC 真实变现雷达（agiscorecard）`) fallback on legacy `agiscorecard.com`.
+  - Statutory GS1 Digital Link customer compliance documents under `/(dpp)/01/*` and `/(dpp)/p/*` (`apps/web/src/app/(dpp)/layout.tsx`) render via an isolated cookie-free, analytics-free root layout (`zero tracking scripts`, `zero GA4`, `zero Set-Cookie`, `zero external Google Fonts`).
 
 ## 2. Payment Stack (Creem-Only Flow & HTTP 200 Webhook Compatibility)
 - **Endpoints**: Use Creem exclusively:

@@ -37,6 +37,7 @@ import {
 export const GTM_DRIP_STEP_TYPES = [
   "INITIAL_CNY_AUDIT",
   "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
   "TRANSIT_UPGRADE_D3",
   "TRANSIT_UPGRADE_D14",
   "TRANSIT_UPGRADE_D25",
@@ -47,6 +48,7 @@ export type GtmDripStepType = (typeof GTM_DRIP_STEP_TYPES)[number];
 export const GTM_PRESALE_DRIP_STEP_TYPES = [
   "INITIAL_CNY_AUDIT",
   "WARM_NUDGE_DELAYED",
+  "FOLLOWUP_GEO_AND_DPP_UPGRADE",
 ] as const;
 
 export const GTM_TRANSIT_UPGRADE_STEP_TYPES = [
@@ -530,7 +532,7 @@ function buildInitialCnyAuditCopy(params: {
         `检出EU AI Act Art.50披露缺失+${wcagCount}处德国BFSG/WCAG2.5.8缺陷 `,
         `${wcagCount}处德国BFSG/WCAG2.5.8与EU AI Act Art.50缺陷 `,
       ];
-      subjectTemplate = `[${domain}] EU AI Act Art.50 (12/2到期) & 德国BFSG/EN 301 549 v4.1.1 (${wcagCount}处缺陷) 预检`;
+      subjectTemplate = `[${domain}] EU AI Act Art.50 (12/2到期) & 德国BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻 · ${wcagCount}处缺陷) 预检`;
     } else if (hookAngle === "bfsg_risk") {
       candidatePrefixes = [
         `${sku}检出${wcagCount}处德国BFSG与2/18电池QR缺陷(LMT无2kWh豁免·v4免填碳足迹);$79锁自有域CMYK K100 `,
@@ -695,6 +697,59 @@ function buildTransitUpgradeCopy(params: {
   };
 }
 
+function buildFollowupGeoAndDppUpgradeCopy(params: {
+  baseOrigin: string;
+  domain: string;
+  rawSku: string | null | undefined;
+  wcagCriticalCount: number;
+  cohortTrack?: OutboundCohortTrack | null;
+}): { subject: string; textBody: string; singleLinkUrl: string } {
+  const { baseOrigin, domain, rawSku, cohortTrack } = params;
+  const wcagCount = Math.max(1, Math.trunc(Number(params.wcagCriticalCount ?? 3)) || 3);
+  const encodedDomain = encodeURIComponent(domain);
+  const cohortSuffix = cohortTrack === "PURE_DIGITAL_30" ? "&cohort=pure_digital" : "";
+  const utmSuffix = `&${buildStandardOutreachUtmParams({
+    cohortTrack,
+    hookId: "followup_geo_dpp",
+    medium: "email",
+  })}`;
+
+  const skuLengths = [10, 8, 6, 4];
+  for (const skuLen of skuLengths) {
+    const sku = compactDripSkuSlug(rawSku, skuLen);
+    const baseAuditUrl = `${baseOrigin}/scorecard/eu-audit/${encodedDomain}?domain=${encodedDomain}&sku=${encodeURIComponent(
+      sku
+    )}&lock_mode=pre_cny${cohortSuffix}`;
+    const singleLinkUrl = `${baseAuditUrl}${utmSuffix}`;
+    const subjectSku = compactDripSkuSlug(rawSku, 14);
+    const subject = `[${domain}] ${subjectSku} 新增 EU电池QR & BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻 · ${wcagCount}处缺陷) 在线实测与$79锁版`;
+
+    const candidatePrefixes = [
+      `新增/eu-battery-passport-qr-generator与/bfsg-accessibility-checker实测(BFSG/EN 301 549 V3.2.1·${wcagCount}处缺陷);$79锁CMYK K100 `,
+      `新增/eu-battery-passport-qr-generator与/bfsg-accessibility-checker实测(${wcagCount}处BFSG缺陷);2/6前$79锁CMYK K100 `,
+      `新/eu-battery-passport-qr-generator与/bfsg-accessibility-checker实测+$79锁CMYK K100 `,
+      `/eu-battery-passport-qr-generator+/bfsg-accessibility-checker+$79锁CMYK K100 `,
+      `/eu-battery-passport-qr-generator+/bfsg-accessibility-checker+$79锁CMYK `,
+      `新增EU电池QR与BFSG/EN 301 549 V3.2.1实测+$79锁CMYK K100 `,
+    ];
+
+    for (const prefix of candidatePrefixes) {
+      const netCandidate = `${prefix}${baseAuditUrl}`;
+      if (netCandidate.length < 220 && Array.from(netCandidate).length < 220) {
+        return {
+          subject,
+          textBody: `${prefix}${singleLinkUrl}`,
+          singleLinkUrl,
+        };
+      }
+    }
+  }
+
+  throw new Error(
+    `DRIP_TEMPLATE_LENGTH_EXCEEDED: Unable to fit FOLLOWUP_GEO_AND_DPP_UPGRADE under 220 net chars for domain "${domain}".`
+  );
+}
+
 /**
  * Builds an audited, single-link, plain-text lifecycle drip email with signed RFC 8058
  * one-click unsubscribe headers (`List-Unsubscribe` + `List-Unsubscribe-Post`).
@@ -728,16 +783,22 @@ export async function buildDripEmailTemplate(
 
   if (
     normalizedRegion === "DE_EU" &&
-    (input.stepType === "INITIAL_CNY_AUDIT" || input.stepType === "WARM_NUDGE_DELAYED")
+    (input.stepType === "INITIAL_CNY_AUDIT" ||
+      input.stepType === "WARM_NUDGE_DELAYED" ||
+      input.stepType === "FOLLOWUP_GEO_AND_DPP_UPGRADE")
   ) {
     throw new Error(
       `UWG_DE_EU_COLD_EMAIL_BLOCKED: Step "${input.stepType}" cannot be sent to DE_EU leads under German UWG § 7.`
     );
   }
 
-  if (input.stepType === "INITIAL_CNY_AUDIT" && normalizedRegion !== "CN_HK") {
+  if (
+    (input.stepType === "INITIAL_CNY_AUDIT" ||
+      input.stepType === "FOLLOWUP_GEO_AND_DPP_UPGRADE") &&
+    normalizedRegion !== "CN_HK"
+  ) {
     throw new Error(
-      `JURISDICTION_BLOCKED: INITIAL_CNY_AUDIT is restricted strictly to CN_HK leads (got "${normalizedRegion}").`
+      `JURISDICTION_BLOCKED: ${input.stepType} is restricted strictly to CN_HK leads (got "${normalizedRegion}").`
     );
   }
 
@@ -810,6 +871,18 @@ export async function buildDripEmailTemplate(
       baseOrigin,
       domain: normalizedDomain,
       rawSku: input.flagshipSku,
+    });
+    subject = built.subject;
+    textBody = built.textBody;
+    singleLinkUrl = built.singleLinkUrl;
+  } else if (input.stepType === "FOLLOWUP_GEO_AND_DPP_UPGRADE") {
+    maxCharsExclusive = 220;
+    const built = buildFollowupGeoAndDppUpgradeCopy({
+      baseOrigin,
+      domain: normalizedDomain,
+      rawSku: input.flagshipSku,
+      wcagCriticalCount: input.wcagCriticalCount ?? 3,
+      cohortTrack: input.cohortTrack,
     });
     subject = built.subject;
     textBody = built.textBody;

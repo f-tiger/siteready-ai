@@ -29,12 +29,15 @@ if (typeof dns.setDefaultResultOrder === "function") {
 }
 
 export const FLEET_INDEXNOW_KEY = "e8a4f92c1b7d4e6a9c3f0b2d5e7a8c1f";
+export const AGISCORECARD_INDEXNOW_KEY = "16507d8e1997c4be371f5fbaf7ac1985";
+export const GETECOBACK_INDEXNOW_KEY = "dc2860e32f47689a11c7bc07a21f6ffb";
 export const INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow";
 
 export const FLEET_SEO_TARGETS = Object.freeze([
   {
     host: "siteready.agiscorecard.com",
     origin: "https://siteready.agiscorecard.com",
+    indexNowKey: FLEET_INDEXNOW_KEY,
     sitemaps: [
       "https://siteready.agiscorecard.com/sitemap.xml",
       "https://siteready.agiscorecard.com/sitemap-eu-scorecards.xml",
@@ -44,16 +47,38 @@ export const FLEET_SEO_TARGETS = Object.freeze([
   {
     host: "agiscorecard.com",
     origin: "https://agiscorecard.com",
+    indexNowKey: AGISCORECARD_INDEXNOW_KEY,
     sitemaps: ["https://agiscorecard.com/sitemap.xml"],
     enforceCorePurityOnFirstSitemap: false,
   },
   {
     host: "getecoback.com",
     origin: "https://getecoback.com",
+    indexNowKey: GETECOBACK_INDEXNOW_KEY,
     sitemaps: ["https://getecoback.com/sitemap.xml"],
     enforceCorePurityOnFirstSitemap: false,
   },
 ]);
+
+/**
+ * Resolves the hosted IndexNow verification key for a given fleet target:
+ * - Honors `options.indexNowKey` ONLY when explicitly passed in `options` (e.g. single-key tests).
+ * - Falls back to `target.indexNowKey` whenever `process.env.INDEXNOW_KEY` is unset or matches
+ *   `siteready.agiscorecard.com`'s key (`FLEET_INDEXNOW_KEY`), preventing `KEY_NOT_HOSTED` 404s
+ *   on `agiscorecard.com` and `getecoback.com`.
+ */
+export function resolveTargetIndexNowKey(target, options = {}, env = process.env) {
+  if (typeof options?.indexNowKey === "string" && options.indexNowKey.trim()) {
+    return options.indexNowKey.trim();
+  }
+  const targetKey = String(target?.indexNowKey || "").trim();
+  const effectiveEnv = options?.env ?? env;
+  const envKey = String(effectiveEnv?.INDEXNOW_KEY || "").trim();
+  if (targetKey && (!envKey || envKey === FLEET_INDEXNOW_KEY)) {
+    return targetKey;
+  }
+  return envKey || targetKey || FLEET_INDEXNOW_KEY;
+}
 
 const CRAWLER_PROBES = Object.freeze([
   {
@@ -100,8 +125,6 @@ async function fetchWithTimeout(fetchFn, url, init = {}, timeoutMs = 10_000) {
 export async function runFleetPostDeployIndexSync(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const fetchFn = options.fetchFn ?? globalThis.fetch;
-  const indexNowKey =
-    String(options.indexNowKey || process.env.INDEXNOW_KEY || FLEET_INDEXNOW_KEY).trim();
 
   if (dryRun) {
     return {
@@ -109,6 +132,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
       dryRun: true,
       domains: FLEET_SEO_TARGETS.map((t) => ({
         host: t.host,
+        indexNowKey: resolveTargetIndexNowKey(t, options),
         sitemapUrls: 0,
         crawlerHealthOk: true,
         indexNowStatus: "DRY_RUN_SKIPPED",
@@ -120,6 +144,8 @@ export async function runFleetPostDeployIndexSync(options = {}) {
   const domainReports = [];
 
   for (const target of FLEET_SEO_TARGETS) {
+    const targetIndexNowKey = resolveTargetIndexNowKey(target, options);
+
     // 1. Probe SEO & GEO crawlers on root + /llms.txt
     const crawlerStatuses = {};
     let crawlerHealthOk = true;
@@ -166,8 +192,8 @@ export async function runFleetPostDeployIndexSync(options = {}) {
       }
     }
 
-    // 3. Check if host serves `/<indexNowKey>.txt` == 200, then submit full URL list to IndexNow
-    const keyLocation = `${target.origin}/${indexNowKey}.txt`;
+    // 3. Check if host serves `/<targetIndexNowKey>.txt` == 200, then submit full URL list to IndexNow
+    const keyLocation = `${target.origin}/${targetIndexNowKey}.txt`;
     let keyHosted = false;
     try {
       const keyRes = await fetchWithTimeout(fetchFn, keyLocation, {
@@ -175,7 +201,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
       });
       if (keyRes.ok) {
         const keyBody = (await keyRes.text()).trim();
-        keyHosted = keyBody === indexNowKey;
+        keyHosted = keyBody === targetIndexNowKey;
       }
     } catch {
       keyHosted = false;
@@ -193,7 +219,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
             headers: { "Content-Type": "application/json; charset=utf-8" },
             body: JSON.stringify({
               host: target.host,
-              key: indexNowKey,
+              key: targetIndexNowKey,
               keyLocation,
               urlList: allUrls.slice(0, 10_000),
             }),
@@ -212,6 +238,7 @@ export async function runFleetPostDeployIndexSync(options = {}) {
 
     domainReports.push({
       host: target.host,
+      indexNowKey: targetIndexNowKey,
       sitemapUrlCount: allUrls.length,
       purityValid,
       crawlerHealthOk,
@@ -224,28 +251,32 @@ export async function runFleetPostDeployIndexSync(options = {}) {
 
   // 4. Attempt automated Google Search Console sitemap submission & priority URL inspection
   let gscSummary = { status: "SKIPPED", detail: "uninitialized" };
-  try {
-    const expandedPriorityPaths = [
-      "/",
-      "/ai-agent-readiness-checker",
-      "/eu-battery-passport-qr-generator",
-      "/bfsg-accessibility-checker",
-      ...PRIORITY_INSPECTION_PATHS,
-    ].slice(0, 12);
+  if (options.skipGsc || (options.fetchFn && !options.runGsc)) {
+    gscSummary = { status: "SKIPPED_CUSTOM_FETCH", detail: "skipped_under_mock_fetch" };
+  } else {
+    try {
+      const expandedPriorityPaths = [
+        "/",
+        "/ai-agent-readiness-checker",
+        "/eu-battery-passport-qr-generator",
+        "/bfsg-accessibility-checker",
+        ...PRIORITY_INSPECTION_PATHS,
+      ].slice(0, 12);
 
-    const gscOut = await runAutoGscVerifyAndSubmit({
-      dryRun: false,
-      inspectionPaths: expandedPriorityPaths,
-    });
-    gscSummary = {
-      status: String(gscOut?.status || (gscOut?.ok ? "OK" : "DEGRADED")),
-      detail: String(gscOut?.reason || gscOut?.code || "completed").slice(0, 180),
-    };
-  } catch (err) {
-    gscSummary = {
-      status: "DEGRADED_NON_BLOCKING",
-      detail: String(err instanceof Error ? err.message : err).slice(0, 180),
-    };
+      const gscOut = await runAutoGscVerifyAndSubmit({
+        dryRun: false,
+        inspectionPaths: expandedPriorityPaths,
+      });
+      gscSummary = {
+        status: String(gscOut?.status || (gscOut?.ok ? "OK" : "DEGRADED")),
+        detail: String(gscOut?.reason || gscOut?.code || "completed").slice(0, 180),
+      };
+    } catch (err) {
+      gscSummary = {
+        status: "DEGRADED_NON_BLOCKING",
+        detail: String(err instanceof Error ? err.message : err).slice(0, 180),
+      };
+    }
   }
 
   // 5. Write Markdown table to $GITHUB_STEP_SUMMARY if running inside GitHub Actions
