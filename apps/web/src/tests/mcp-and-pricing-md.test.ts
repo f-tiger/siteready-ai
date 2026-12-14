@@ -3,6 +3,7 @@ import { buildPricingMarkdown } from "@/lib/pricing-md";
 import { buildSiteReadyLlmsTxt } from "@/lib/site-llms-txt";
 import { GET as getPricingMd } from "@/app/pricing.md/route";
 import {
+  DEFAULT_TELEMETRY_ENDPOINT,
   MCP_MEASUREMENT_STARTED_ON,
   MCP_SERVER_NAME,
   MCP_SERVER_VERSION,
@@ -10,6 +11,7 @@ import {
   buildBoundedWebFunnelEvent,
   classifyMcpClientSignal,
   classifyMcpTrafficClass,
+  resolveTelemetryEndpoint,
 } from "@/lib/mcp-observability";
 import { shouldEnableFleetGa4 } from "@/components/FleetGa4Bridge";
 import { DELETE as deleteMcp, GET as getMcp, POST as postMcp } from "@/app/api/mcp/route";
@@ -394,5 +396,77 @@ describe("SiteReady AI /pricing.md & remote /api/mcp with bounded observability"
         doNotTrack: "1",
       })
     ).toBe(false);
+  });
+
+  it("blocks dev/test/mock-Creem environments, loopback URLs, and script UAs from polluting web funnel telemetry", () => {
+    expect(resolveTelemetryEndpoint({ NODE_ENV: "development" })).toBeNull();
+    expect(resolveTelemetryEndpoint({ NODE_ENV: "test" })).toBeNull();
+    expect(
+      resolveTelemetryEndpoint({ NODE_ENV: "production", CREEM_MOCK_MODE: "true" })
+    ).toBeNull();
+    expect(
+      resolveTelemetryEndpoint({ NODE_ENV: "production", CREEM_TEST_MODE: "true" })
+    ).toBeNull();
+    expect(
+      resolveTelemetryEndpoint({
+        NODE_ENV: "production",
+        SITEReady_MCP_TELEMETRY_URL: "disabled",
+      })
+    ).toBeNull();
+    expect(resolveTelemetryEndpoint({ NODE_ENV: "production" })).toBe(
+      DEFAULT_TELEMETRY_ENDPOINT
+    );
+
+    const localMcpReq = new Request("http://localhost:3123/api/mcp", {
+      method: "POST",
+      headers: { "User-Agent": "Cursor/1.0.0" },
+    });
+    expect(classifyMcpTrafficClass(localMcpReq)).toBe("ci_probe");
+
+    const localCheckoutReq = new Request("http://127.0.0.1:3123/api/checkout", {
+      method: "POST",
+      headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" },
+    });
+    expect(
+      buildBoundedWebFunnelEvent({
+        req: localCheckoutReq,
+        stage: "checkout_start",
+        tier: "starter",
+        outcome: "ok",
+      })?.trafficClass
+    ).toBe("ci_probe");
+
+    const nodeFetchCheckoutReq = new Request("https://siteready.agiscorecard.com/api/checkout", {
+      method: "POST",
+      headers: { "User-Agent": "node" },
+    });
+    expect(
+      buildBoundedWebFunnelEvent({
+        req: nodeFetchCheckoutReq,
+        stage: "checkout_start",
+        tier: "starter",
+        outcome: "ok",
+      })?.trafficClass
+    ).toBe("ci_probe");
+
+    const prevMock = process.env.CREEM_MOCK_MODE;
+    try {
+      process.env.CREEM_MOCK_MODE = "true";
+      const prodLikeReq = new Request("https://siteready.agiscorecard.com/api/checkout", {
+        method: "POST",
+        headers: { "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5)" },
+      });
+      expect(
+        buildBoundedWebFunnelEvent({
+          req: prodLikeReq,
+          stage: "checkout_start",
+          tier: "starter",
+          outcome: "ok",
+        })
+      ).toBeNull();
+    } finally {
+      if (prevMock === undefined) delete process.env.CREEM_MOCK_MODE;
+      else process.env.CREEM_MOCK_MODE = prevMock;
+    }
   });
 });

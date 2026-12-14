@@ -79,35 +79,37 @@ export async function POST(req: Request): Promise<NextResponse> {
   try {
     const session = await createDppCreemCheckoutSession(normalizedBody);
 
-    try {
-      const env = await resolveDppEnv();
-      const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
-      await recordEdgeFunnelEvent(env.DB_EU, {
-        eventName: "sr_checkout_started",
-        method: "POST",
-        headers: req.headers,
-        pathname: session.metadata.landing_path ?? "/eu-battery",
-        referer: req.headers.get("referer"),
-        auditedDomain:
-          session.metadata.lead_domain ||
-          session.metadata.domain ||
-          (session.metadata.custom_hostname
-            ? session.metadata.custom_hostname.replace(/^id\./i, "")
-            : null),
-        tierUsd: session.priceUsd,
-        skuCode: session.sku,
-        utmSource: session.metadata.utm_source ?? null,
-        utmMedium: session.metadata.utm_medium ?? null,
-        utmCampaign: session.metadata.utm_campaign ?? null,
-        utmContent: session.metadata.utm_content ?? null,
-        countryCode,
-        asn,
-        asOrganization,
-        explicitClick: true,
-        dedupeKey: `checkout_start:${session.checkoutId}`,
-      }).catch(() => null);
-    } catch {
-      // Strictly non-blocking if DB_EU binding is absent
+    if (session.mode === "live") {
+      try {
+        const env = await resolveDppEnv();
+        const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
+        await recordEdgeFunnelEvent(env.DB_EU, {
+          eventName: "sr_checkout_started",
+          method: "POST",
+          headers: req.headers,
+          pathname: session.metadata.landing_path ?? "/eu-battery",
+          referer: req.headers.get("referer"),
+          auditedDomain:
+            session.metadata.lead_domain ||
+            session.metadata.domain ||
+            (session.metadata.custom_hostname
+              ? session.metadata.custom_hostname.replace(/^id\./i, "")
+              : null),
+          tierUsd: session.priceUsd,
+          skuCode: session.sku,
+          utmSource: session.metadata.utm_source ?? null,
+          utmMedium: session.metadata.utm_medium ?? null,
+          utmCampaign: session.metadata.utm_campaign ?? null,
+          utmContent: session.metadata.utm_content ?? null,
+          countryCode,
+          asn,
+          asOrganization,
+          explicitClick: true,
+          dedupeKey: `checkout_start:${session.checkoutId}`,
+        }).catch(() => null);
+      } catch {
+        // Strictly non-blocking if DB_EU binding is absent
+      }
     }
 
     return NextResponse.json(

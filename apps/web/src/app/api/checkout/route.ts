@@ -105,26 +105,28 @@ export async function POST(req: Request) {
       buildBoundedWebFunnelEvent({ req, stage: "checkout_start", tier, outcome: "ok" })
     );
 
-    try {
-      const env = await resolveDppEnv();
-      const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
-      await recordEdgeFunnelEvent(env.DB_EU, {
-        eventName: "sr_checkout_started",
-        method: "POST",
-        headers: req.headers,
-        pathname: "/pricing",
-        referer: req.headers.get("referer"),
-        auditedDomain: validatedUrl?.hostname ?? null,
-        tierUsd: plan.priceUsd,
-        skuCode: tier,
-        countryCode,
-        asn,
-        asOrganization,
-        explicitClick: true,
-        dedupeKey: `checkout_start:${checkout.id}`,
-      }).catch(() => null);
-    } catch {
-      // Strictly non-blocking in stateless environments without DB_EU
+    if (getCreemMode() === "live") {
+      try {
+        const env = await resolveDppEnv();
+        const { asn, asOrganization, countryCode } = extractCloudflareAsnAndCountry(req);
+        await recordEdgeFunnelEvent(env.DB_EU, {
+          eventName: "sr_checkout_started",
+          method: "POST",
+          headers: req.headers,
+          pathname: "/pricing",
+          referer: req.headers.get("referer"),
+          auditedDomain: validatedUrl?.hostname ?? null,
+          tierUsd: plan.priceUsd,
+          skuCode: tier,
+          countryCode,
+          asn,
+          asOrganization,
+          explicitClick: true,
+          dedupeKey: `checkout_start:${checkout.id}`,
+        }).catch(() => null);
+      } catch {
+        // Strictly non-blocking in stateless environments without DB_EU
+      }
     }
 
     return NextResponse.json(

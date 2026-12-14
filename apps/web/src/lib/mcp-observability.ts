@@ -95,9 +95,38 @@ const UA_RUNTIME_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 const UA_PRODUCT_RE = /^([\w-]+)(?:\/\d[\w.+-]*)?(?:\s|$)/i;
 const CI_OR_PROBE_RE =
   /\b(bot|spider|crawler|probe|ci|selfcheck|github-actions|fleetanalyticsprobe|curl|wget|python-urllib|python-requests|go-http-client|headlesschrome|playwright|mcp-publisher|inspector|uptimerobot|glama|smithery|mcpbeat|pulsemcp)\b/i;
+const WEB_FUNNEL_NON_HUMAN_UA_RE =
+  /^(?:node|node-fetch|undici|python|python-httpx|httpx|aiohttp|vitest|jest|supertest)\b/i;
 
 const QA_QUERY_KEYS = ["qa", "__qa", "dnt"] as const;
 const CI_QUERY_KEYS = ["ci", "__ci", "__probe"] as const;
+
+export function isLoopbackOrLocalUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host === "0.0.0.0" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isNonProductionTelemetryEnv(
+  env: Partial<Record<string, string | undefined>> = process.env
+): boolean {
+  if (env.NODE_ENV !== "production") return true;
+  if (env.CREEM_MOCK_MODE?.trim() === "true") return true;
+  if (env.CREEM_TEST_MODE?.trim() === "true") return true;
+  return false;
+}
 
 export function isPrivacyOrQaExcluded(req: Request): boolean {
   const dnt = req.headers.get("dnt")?.trim();
@@ -167,6 +196,9 @@ export function classifyMcpTrafficClass(
   if (req.headers.get("x-probe") || req.headers.get("x-ci-check")) {
     return "ci_probe";
   }
+  if (isLoopbackOrLocalUrl(req.url)) {
+    return "ci_probe";
+  }
   try {
     const u = new URL(req.url);
     if (CI_QUERY_KEYS.some((k) => u.searchParams.has(k))) {
@@ -217,11 +249,13 @@ export function buildBoundedMcpEvent(params: {
   };
 }
 
-function resolveTelemetryEndpoint(): string | null {
-  const configured = process.env.SITEReady_MCP_TELEMETRY_URL?.trim();
+export function resolveTelemetryEndpoint(
+  env: Partial<Record<string, string | undefined>> = process.env
+): string | null {
+  const configured = env.SITEReady_MCP_TELEMETRY_URL?.trim();
   if (configured === "disabled") return null;
   if (configured) return configured;
-  if (process.env.NODE_ENV === "test") return null;
+  if (isNonProductionTelemetryEnv(env)) return null;
   return DEFAULT_TELEMETRY_ENDPOINT;
 }
 
@@ -292,33 +326,42 @@ export function buildBoundedWebFunnelEvent(params: {
   if (isPrivacyOrQaExcluded(params.req)) {
     return null;
   }
-  // Also exclude referers carrying QA flags
+  // Never emit web funnel business events while Creem mock/test mode is enabled.
+  if (
+    process.env.CREEM_MOCK_MODE?.trim() === "true" ||
+    process.env.CREEM_TEST_MODE?.trim() === "true"
+  ) {
+    return null;
+  }
+  // Also exclude referers carrying QA flags or pointing to loopback dev servers
   const referer = params.req.headers.get("referer");
+  let refererIsCiOrLocal = false;
   if (referer) {
+    if (isLoopbackOrLocalUrl(referer)) {
+      refererIsCiOrLocal = true;
+    }
     try {
       const refUrl = new URL(referer);
       if (QA_QUERY_KEYS.some((k) => refUrl.searchParams.has(k))) return null;
       if (CI_QUERY_KEYS.some((k) => refUrl.searchParams.has(k))) {
-        return {
-          surface: "web_funnel",
-          stage: params.stage,
-          tier: params.tier ?? "none",
-          utmBucket: classifyUtmBucketFromRequest(params.req),
-          outcome: params.outcome,
-          trafficClass: "ci_probe",
-        };
+        refererIsCiOrLocal = true;
       }
     } catch {
       // ignore
     }
   }
+  const ua = String(params.req.headers.get("user-agent") || "").trim().slice(0, 200);
+  const trafficClass: McpTrafficClass =
+    refererIsCiOrLocal || WEB_FUNNEL_NON_HUMAN_UA_RE.test(ua)
+      ? "ci_probe"
+      : classifyMcpTrafficClass(params.req);
   return {
     surface: "web_funnel",
     stage: params.stage,
     tier: params.tier ?? "none",
     utmBucket: classifyUtmBucketFromRequest(params.req),
     outcome: params.outcome,
-    trafficClass: classifyMcpTrafficClass(params.req),
+    trafficClass,
   };
 }
 
