@@ -1,6 +1,6 @@
 # SiteReady AI — Autonomous Growth & Live Web Benchmark Digest
 
-- **Generated At**: 2026-12-13T05:16:07.012Z
+- **Generated At**: 2026-12-14T04:26:44.812Z
 - **Live Product**: https://siteready.agiscorecard.com
 - **Public Benchmark Index**: https://siteready.agiscorecard.com/benchmarks
 - **RSS Syndication Feed**: https://siteready.agiscorecard.com/feed.xml
@@ -15,7 +15,7 @@
 
 | Domain | WCAG Automated Passed | Errors | Warnings | Verified Links | Native `/llms.txt` | Public Scorecard |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| `siteready.agiscorecard.com` | 6/6 | 0 | 0 | 16 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com) |
+| `siteready.agiscorecard.com` | 6/6 | 0 | 0 | 20 | Yes | [Live Scorecard](https://siteready.agiscorecard.com/check/siteready.agiscorecard.com) |
 | `example.com` | 4/6 | 2 | 1 | 0 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/example.com) |
 | `www.iana.org` | 4/6 | 2 | 0 | 19 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.iana.org) |
 | `www.w3.org` | 6/6 | 0 | 0 | 61 | No | [Live Scorecard](https://siteready.agiscorecard.com/check/www.w3.org) |
