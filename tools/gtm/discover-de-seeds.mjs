@@ -490,6 +490,460 @@ function orderCandidatesByVerticalWeights(entries, weights) {
 }
 
 /**
+ * Rotating multi-vertical query pool for zero-API autonomous live web replenishment.
+ * Strictly targets EU-exporting CN_HK & mid-market SMB storefronts across E-bikes/LMT,
+ * >2kWh LiFePO4 solar/balcony storage, and portable power stations while excluding giants.
+ */
+export const LIVE_WEB_DISCOVERY_QUERIES = Object.freeze([
+  { query: '"EU warehouse" "LiFePO4" "battery" shopify -ecoflow -anker -bluetti -jackery', subVertical: "BALCONY_STORAGE" },
+  { query: '"DE Lager" "LiFePO4" "Batterie" shopify -ecoflow -anker -bluetti', subVertical: "BALCONY_STORAGE" },
+  { query: '"Balkonkraftwerk" "Speicher" "LiFePO4" "2048Wh" OR "2560Wh" shopify -ecoflow -anker -zendure', subVertical: "BALCONY_STORAGE" },
+  { query: '"51.2V" "100Ah" "LiFePO4" "EU warehouse" OR "DE stock" -byd -pylontech', subVertical: "BALCONY_STORAGE" },
+  { query: '"48V" "LiFePO4" "solar battery" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
+  { query: '"balcony solar" "battery storage" "LiFePO4" "EU" shopify -ecoflow -anker -zendure', subVertical: "BALCONY_STORAGE" },
+  { query: '"Shenzhen" "LiFePO4" "battery" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
+  { query: '"LiFePO4" "home energy storage" "5kWh" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
+  { query: '"electric bike" "EU warehouse" "48V" shopify -bosch -giant -specialized', subVertical: "EBIKE" },
+  { query: '"fat tire e-bike" "EU warehouse" shopify', subVertical: "EBIKE" },
+  { query: '"folding e-bike" "EU warehouse" OR "EU stock" shopify', subVertical: "EBIKE" },
+  { query: '"E-Bike" "48V" "EU Lager" OR "EU warehouse" shopify -bosch -shimano', subVertical: "EBIKE" },
+  { query: '"e-bike battery" "EU warehouse" "48V" shopify', subVertical: "EBIKE" },
+  { query: '"electric scooter" "EU warehouse" "48V" OR "60V" shopify', subVertical: "EBIKE" },
+  { query: '"cargo e-bike" "EU warehouse" "48V" shopify', subVertical: "EBIKE" },
+  { query: '"commuter e-bike" "EU warehouse" "250W" shopify', subVertical: "EBIKE" },
+  { query: '"Shenzhen" "electric bike" "EU warehouse" shopify', subVertical: "EBIKE" },
+  { query: '"portable power station" "LiFePO4" "EU warehouse" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"tragbare Powerstation" "LiFePO4" "EU" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"solar generator" "LiFePO4" "EU warehouse" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"1024Wh" OR "2048Wh" "portable power station" "EU" shopify -ecoflow -anker -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"LiFePO4" "camping battery" "12V 100Ah" "EU" shopify', subVertical: "PORTABLE_POWER" },
+  { query: '"off-grid" "LiFePO4" "power station" "EU shipping" shopify -ecoflow -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"dual motor" "e-scooter" "EU warehouse" shopify', subVertical: "EBIKE" },
+]);
+
+const LIVE_WEB_REDDIT_FEEDS = Object.freeze([
+  { url: "https://www.reddit.com/r/Balkonkraftwerk/new.rss", subVertical: "BALCONY_STORAGE" },
+  { url: "https://www.reddit.com/r/ebikes/new.rss", subVertical: "EBIKE" },
+  { url: "https://www.reddit.com/r/SolarDIY/new.rss", subVertical: "BALCONY_STORAGE" },
+  { url: "https://www.reddit.com/r/ElectricScooters/new.rss", subVertical: "EBIKE" },
+]);
+
+/**
+ * Aggregators, marketplaces, social networks, media blogs, and platform infrastructure
+ * domains that must never enter SMB storefront preflight from live web search results.
+ */
+export const NON_STOREFRONT_DISCOVERY_DOMAINS = Object.freeze(
+  new Set([
+    "amazon.com",
+    "amazon.de",
+    "amazon.co.uk",
+    "amazon.fr",
+    "amazon.es",
+    "amazon.it",
+    "amazon.nl",
+    "amzn.to",
+    "ebay.com",
+    "ebay.de",
+    "ebay.co.uk",
+    "aliexpress.com",
+    "alibaba.com",
+    "made-in-china.com",
+    "dhgate.com",
+    "temu.com",
+    "walmart.com",
+    "target.com",
+    "bestbuy.com",
+    "homedepot.com",
+    "lowes.com",
+    "otto.de",
+    "kaufland.de",
+    "mediamarkt.de",
+    "saturn.de",
+    "lidl.de",
+    "aldi.de",
+    "hornbach.de",
+    "obi.de",
+    "bauhaus.info",
+    "decathlon.de",
+    "decathlon.com",
+    "idealo.de",
+    "geizhals.de",
+    "mydealz.de",
+    "billiger.de",
+    "check24.de",
+    "banggood.com",
+    "geekbuying.com",
+    "geekmaxi.com",
+    "rakuten.com",
+    "fnac.com",
+    "cdiscount.com",
+    "bol.com",
+    "coolblue.nl",
+    "galaxus.de",
+    "digitec.ch",
+    "youtube.com",
+    "youtu.be",
+    "reddit.com",
+    "redd.it",
+    "facebook.com",
+    "fb.com",
+    "instagram.com",
+    "tiktok.com",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+    "pinterest.com",
+    "pinterest.de",
+    "quora.com",
+    "wikipedia.org",
+    "wikimedia.org",
+    "trustpilot.com",
+    "github.com",
+    "medium.com",
+    "substack.com",
+    "shopify.com",
+    "myshopify.com",
+    "woocommerce.com",
+    "wordpress.org",
+    "wordpress.com",
+    "google.com",
+    "google.de",
+    "bing.com",
+    "microsoft.com",
+    "duckduckgo.com",
+    "yahoo.com",
+    "apple.com",
+    "play.google.com",
+    "electrek.co",
+    "bikeradar.com",
+    "electricbikereview.com",
+    "electricbikes.com",
+    "forbes.com",
+    "techradar.com",
+    "cnet.com",
+    "zdnet.com",
+    "theverge.com",
+    "wired.com",
+    "notebookcheck.com",
+    "notebookcheck.net",
+    "heise.de",
+    "chip.de",
+    "computerbild.de",
+    "stern.de",
+    "spiegel.de",
+    "adac.de",
+    "focus.de",
+    "welt.de",
+    "faz.net",
+    "t-online.de",
+    "pv-magazine.com",
+    "pv-magazine.de",
+    "cleanthinking.de",
+    "efahrer.chip.de",
+    "chinahandys.net",
+    "smartzone.de",
+    "manuals.plus",
+    "manualslib.com",
+    "cpsc.gov",
+    "europa.eu",
+    "siteready.agiscorecard.com",
+    "agiscorecard.com",
+    "getecoback.com",
+    "baipiaoji.com",
+    "thedollscout.com",
+    "w3.org",
+    "schema.org",
+    "cloudflare.com",
+    "cloudfront.net",
+    "googleusercontent.com",
+    "ytimg.com",
+    "imgur.com",
+  ])
+);
+
+const LIVE_WEB_DISCOVERY_USER_AGENT =
+  "Mozilla/5.0 (compatible; SiteReadyAI-EURadar/1.0; +https://siteready.agiscorecard.com)";
+
+function normalizeDiscoveryHost(raw) {
+  let clean = String(raw || "").trim().toLowerCase();
+  if (!clean) return "";
+  if (clean.startsWith("http://") || clean.startsWith("https://")) {
+    try {
+      clean = new URL(clean).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  }
+  clean = clean.replace(/^www\./, "").replace(/\.+$/, "");
+  if (!clean || !clean.includes(".") || /[^a-z0-9.-]/.test(clean)) return "";
+  return clean;
+}
+
+function isNonStorefrontDiscoveryHost(host) {
+  const clean = normalizeDiscoveryHost(host);
+  if (!clean) return true;
+  if (NON_STOREFRONT_DISCOVERY_DOMAINS.has(clean)) return true;
+  for (const blocked of NON_STOREFRONT_DISCOVERY_DOMAINS) {
+    if (clean.endsWith(`.${blocked}`)) return true;
+  }
+  // Reject obvious static asset CDNs, forums, docs, or tracking hosts
+  if (
+    /^(?:cdn|static|assets|img|images|media|blog|news|forum|forums|wiki|docs|support|help|status|api|mail|smtp|track|click)\./i.test(
+      clean
+    )
+  ) {
+    return true;
+  }
+  if (/\.(?:gov|edu|mil|int)$/i.test(clean)) return true;
+  return false;
+}
+
+function unwrapRedirectTargetUrl(rawUrl) {
+  const trimmed = String(rawUrl || "")
+    .replace(/&amp;/gi, "&")
+    .trim();
+  if (!trimmed) return "";
+  try {
+    const normalized = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+    const parsed = new URL(normalized);
+    // DuckDuckGo HTML redirect: //duckduckgo.com/l/?uddg=https%3A%2F%2F...
+    const uddg = parsed.searchParams.get("uddg");
+    if (uddg && /^https?:\/\//i.test(uddg)) {
+      return uddg;
+    }
+    // Bing RSS click-tracker redirect: https://www.bing.com/ck/a?...&u=a1<base64url>
+    if (parsed.hostname.endsWith("bing.com") && parsed.pathname.startsWith("/ck/a")) {
+      const encoded = parsed.searchParams.get("u") || "";
+      if (encoded.startsWith("a1") && encoded.length > 6) {
+        const b64 = encoded.slice(2).replace(/-/g, "+").replace(/_/g, "/");
+        const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+        const decoded = Buffer.from(padded, "base64").toString("utf8");
+        if (/^https?:\/\//i.test(decoded)) {
+          return decoded;
+        }
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Extracts clean, non-marketplace, non-enterprise candidate storefront hostnames
+ * from Bing RSS XML, DuckDuckGo HTML, or Reddit RSS/Atom payloads.
+ */
+export function extractLiveWebCandidateDomains(rawMarkup) {
+  const text = String(rawMarkup || "");
+  if (!text) return [];
+  const extracted = new Set();
+
+  const tryAddUrl = (raw) => {
+    const unwrapped = unwrapRedirectTargetUrl(raw);
+    if (!unwrapped) return;
+    const host = normalizeDiscoveryHost(unwrapped);
+    if (!host || isNonStorefrontDiscoveryHost(host)) return;
+    const deny = checkEnterpriseDenylistSync(host);
+    if (deny.blocked) return;
+    extracted.add(deny.hostname.replace(/^www\./, ""));
+  };
+
+  // 1. XML/RSS <link>...</link> tags
+  for (const m of text.matchAll(/<link[^>]*>([^<]+)<\/link>/gi)) {
+    tryAddUrl(m[1]);
+  }
+  // 2. HTML href="..." attributes (DuckDuckGo result__a, Atom links, Reddit body links)
+  for (const m of text.matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)) {
+    tryAddUrl(m[1]);
+  }
+  // 3. Plain https:// URLs embedded inside HTML-encoded RSS descriptions
+  const decoded = text
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+  for (const m of decoded.matchAll(/https?:\/\/[a-z0-9.-]+\.[a-z]{2,}(?:\/[^\s"'<>)]*)?/gi)) {
+    tryAddUrl(m[0]);
+  }
+
+  return Array.from(extracted);
+}
+
+/**
+ * Zero-API autonomous live web discovery: rotates daily queries across Bing RSS,
+ * DuckDuckGo HTML, and Reddit public RSS feeds to uncover fresh EU-exporting SMB
+ * battery, solar storage, and e-bike storefronts not yet present in `excludeDomains`.
+ */
+export async function discoverLiveWebSmbCandidates(options = {}) {
+  const maxCandidates = Math.max(1, Math.min(120, Number(options.limit ?? 40) || 40));
+  const maxQueries = Math.max(1, Math.min(12, Number(options.maxQueries ?? 6) || 6));
+  const timeoutMs = Math.max(1_500, Math.min(10_000, Number(options.timeoutMs ?? 6_000) || 6_000));
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const excludeSet = new Set();
+  for (const d of options.excludeDomains ?? []) {
+    const norm = normalizeDiscoveryHost(d);
+    if (norm) excludeSet.add(norm);
+  }
+
+  const daySeed = Number.isFinite(Number(options.daySeed))
+    ? Math.abs(Math.trunc(Number(options.daySeed)))
+    : Math.floor(Date.now() / 86_400_000);
+
+  const pool =
+    Array.isArray(options.queries) && options.queries.length > 0
+      ? options.queries
+      : LIVE_WEB_DISCOVERY_QUERIES;
+  const startOffset = (daySeed * maxQueries) % pool.length;
+  const selectedQueries = [];
+  for (let i = 0; i < Math.min(maxQueries, pool.length); i += 1) {
+    selectedQueries.push(pool[(startOffset + i) % pool.length]);
+  }
+
+  const found = [];
+  const seen = new Set(excludeSet);
+  const queryDiagnostics = [];
+
+  const fetchTextSafe = async (targetUrl) => {
+    try {
+      const res = await fetchFn(targetUrl, {
+        headers: {
+          "User-Agent": LIVE_WEB_DISCOVERY_USER_AGENT,
+          Accept: "application/rss+xml, application/xml, text/html;q=0.9, */*;q=0.8",
+          "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res || !res.ok) return "";
+      return await res.text();
+    } catch {
+      return "";
+    }
+  };
+
+  for (const item of selectedQueries) {
+    if (found.length >= maxCandidates) break;
+    const queryStr = typeof item === "string" ? item : item.query;
+    const subVertical = typeof item === "string" ? "BALCONY_STORAGE" : item.subVertical;
+
+    const bingUrl = `https://www.bing.com/search?format=rss&count=25&q=${encodeURIComponent(queryStr)}`;
+    let markup = await fetchTextSafe(bingUrl);
+    let source = "bing_rss";
+    let hosts = extractLiveWebCandidateDomains(markup);
+
+    if (hosts.length < 3) {
+      const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(queryStr)}`;
+      const ddgMarkup = await fetchTextSafe(ddgUrl);
+      const ddgHosts = extractLiveWebCandidateDomains(ddgMarkup);
+      if (ddgHosts.length > 0) {
+        hosts = Array.from(new Set([...hosts, ...ddgHosts]));
+        source = hosts.length === ddgHosts.length ? "ddg_html" : "bing_rss+ddg_html";
+      }
+    }
+
+    let addedForQuery = 0;
+    for (const host of hosts) {
+      if (found.length >= maxCandidates) break;
+      if (seen.has(host)) continue;
+      seen.add(host);
+      found.push({
+        domain: host,
+        isTrap: false,
+        subVertical,
+        source,
+      });
+      addedForQuery += 1;
+    }
+
+    queryDiagnostics.push({
+      query: queryStr,
+      subVertical,
+      source,
+      extractedCount: hosts.length,
+      newAddedCount: addedForQuery,
+    });
+  }
+
+  // Secondary organic stream: extract direct D2C storefront links from public battery/e-bike Reddit RSS feeds
+  if (found.length < maxCandidates && options.includeRedditFeeds !== false) {
+    const redditStart = daySeed % LIVE_WEB_REDDIT_FEEDS.length;
+    for (let i = 0; i < Math.min(2, LIVE_WEB_REDDIT_FEEDS.length); i += 1) {
+      if (found.length >= maxCandidates) break;
+      const feed = LIVE_WEB_REDDIT_FEEDS[(redditStart + i) % LIVE_WEB_REDDIT_FEEDS.length];
+      const rssText = await fetchTextSafe(feed.url);
+      const hosts = extractLiveWebCandidateDomains(rssText);
+      let added = 0;
+      for (const host of hosts) {
+        if (found.length >= maxCandidates) break;
+        if (seen.has(host)) continue;
+        seen.add(host);
+        found.push({
+          domain: host,
+          isTrap: false,
+          subVertical: feed.subVertical,
+          source: "reddit_rss",
+        });
+        added += 1;
+      }
+      queryDiagnostics.push({
+        query: feed.url,
+        subVertical: feed.subVertical,
+        source: "reddit_rss",
+        extractedCount: hosts.length,
+        newAddedCount: added,
+      });
+    }
+  }
+
+  return {
+    candidates: found,
+    queriesRun: queryDiagnostics.length,
+    diagnostics: queryDiagnostics,
+  };
+}
+
+/**
+ * Fetches already-harvested `gtm_leads` domains and current `queued_count` from production
+ * `GET /api/internal/gtm-telemetry?include_known_domains=1` so discovery skips known leads.
+ */
+export async function fetchKnownDomainsFromTelemetry(options = {}) {
+  const prodBaseUrl = String(
+    options.prodBaseUrl ?? process.env.PROD_BASE_URL ?? "https://siteready.agiscorecard.com"
+  ).replace(/\/+$/, "");
+  const gtmAdminToken = String(options.gtmAdminToken ?? process.env.GTM_ADMIN_TOKEN ?? "").trim();
+  if (!gtmAdminToken) {
+    return { knownDomains: [], queuedCount: null, fetched: false };
+  }
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  try {
+    const res = await fetchFn(
+      `${prodBaseUrl}/api/internal/gtm-telemetry?include_known_domains=1`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${gtmAdminToken}`,
+          Accept: "application/json",
+          "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-SeedDiscovery/1.0",
+        },
+        signal: AbortSignal.timeout(15_000),
+      }
+    );
+    if (!res.ok) {
+      return { knownDomains: [], queuedCount: null, fetched: false };
+    }
+    const json = await res.json().catch(() => ({}));
+    const knownDomains = Array.isArray(json?.known_domains)
+      ? json.known_domains.map((d) => normalizeDiscoveryHost(d)).filter(Boolean)
+      : [];
+    const queuedCount = Number.isFinite(Number(json?.queue_summary?.queued_count))
+      ? Number(json.queue_summary.queued_count)
+      : null;
+    return { knownDomains, queuedCount, fetched: true };
+  } catch {
+    return { knownDomains: [], queuedCount: null, fetched: false };
+  }
+}
+
+/**
  * Discovers and qualifies German/EU SMB E-bike, >2kWh balcony storage, and portable power
  * storefront domains while deterministically filtering out Tier-1/listed/unicorn enterprises.
  *
@@ -499,6 +953,10 @@ function orderCandidatesByVerticalWeights(entries, weights) {
  *   csvPath?: string;
  *   includeSampleCsv?: boolean;
  *   candidates?: string[];
+ *   excludeDomains?: Iterable<string>;
+ *   enableLiveWebDiscovery?: boolean;
+ *   webDiscoveryFetchFn?: typeof fetch;
+ *   daySeed?: number;
  *   verticalQuotaWeights?: { EBIKE?: number; BALCONY_STORAGE?: number; PORTABLE_POWER?: number };
  *   fetchFn?: typeof fetch;
  *   skipPreflight?: boolean;
@@ -521,6 +979,12 @@ export async function discoverDeSmbSeeds(options = {}) {
       : dryRun
         ? false
         : "/tmp/siteready-skipped-enterprise.log";
+
+  const excludeSet = new Set();
+  for (const known of options.excludeDomains ?? []) {
+    const norm = normalizeDiscoveryHost(known);
+    if (norm) excludeSet.add(norm);
+  }
 
   const rawPool = [];
 
@@ -573,16 +1037,19 @@ export async function discoverDeSmbSeeds(options = {}) {
 
   const effectiveFetchFn =
     options.fetchFn ?? (dryRun ? createDryRunSeedStorefrontFetchFn() : globalThis.fetch);
+  const isCustomMockFetch = Boolean(options.fetchFn && options.fetchFn !== globalThis.fetch);
 
   const seenCandidates = new Set();
   const qualifiedSeeds = [];
   const rejected = [];
   const syncPassedHosts = [];
+  const liveWebCandidateHosts = new Set();
+  let skippedKnownCount = 0;
 
-  for (const rawCandidate of rawPool) {
+  const enqueueSyncCheckedHost = (rawCandidate, fromLiveWeb = false) => {
     const trimmed = String(rawCandidate || "").trim().toLowerCase();
-    if (!trimmed) continue;
-    if (seenCandidates.has(trimmed)) continue;
+    if (!trimmed) return;
+    if (seenCandidates.has(trimmed)) return;
     seenCandidates.add(trimmed);
 
     // Stage 1: Synchronous (<1ms) Enterprise Denylist + SSRF Guard
@@ -595,18 +1062,65 @@ export async function discoverDeSmbSeeds(options = {}) {
         detail: syncCheck.detail,
         stage: "sync_enterprise_denylist",
       });
-      continue;
+      return;
+    }
+
+    const normalizedNoWww = syncCheck.hostname.replace(/^www\./, "");
+    if (excludeSet.has(syncCheck.hostname) || excludeSet.has(normalizedNoWww)) {
+      skippedKnownCount += 1;
+      return;
     }
 
     if (seenCandidates.has(syncCheck.hostname) && syncCheck.hostname !== trimmed) {
-      continue;
+      return;
     }
     seenCandidates.add(syncCheck.hostname);
     syncPassedHosts.push(syncCheck.hostname);
+    if (fromLiveWeb) {
+      liveWebCandidateHosts.add(syncCheck.hostname);
+    }
+  };
+
+  for (const rawCandidate of rawPool) {
+    enqueueSyncCheckedHost(rawCandidate, false);
+  }
+
+  // Stage 1B: Zero-API Autonomous Live Web Replenishment when curated CSV pool is exhausted/low
+  const shouldRunLiveWebDiscovery =
+    !dryRun &&
+    !Array.isArray(options.candidates) &&
+    (options.enableLiveWebDiscovery === true ||
+      (options.enableLiveWebDiscovery !== false &&
+        !isCustomMockFetch &&
+        !options.csvPath &&
+        syncPassedHosts.length < Math.ceil(limit * 1.4)));
+
+  let liveWebQueriesRun = 0;
+  let liveWebCandidateCount = 0;
+
+  if (shouldRunLiveWebDiscovery) {
+    const targetExtra = Math.max(25, Math.min(80, limit * 2 - syncPassedHosts.length));
+    const webRes = await discoverLiveWebSmbCandidates({
+      limit: targetExtra,
+      excludeDomains: [...excludeSet, ...syncPassedHosts],
+      daySeed: options.daySeed,
+      fetchFn: options.webDiscoveryFetchFn ?? globalThis.fetch,
+    });
+    liveWebQueriesRun = webRes.queriesRun;
+    const orderedWebDomains = orderCandidatesByVerticalWeights(
+      webRes.candidates,
+      verticalQuotaWeights
+    );
+    for (const domain of orderedWebDomains) {
+      const beforeLen = syncPassedHosts.length;
+      enqueueSyncCheckedHost(domain, true);
+      if (syncPassedHosts.length > beforeLen) {
+        liveWebCandidateCount += 1;
+      }
+    }
   }
 
   // Stage 2: Pre-flight `qualifySmbTarget` check via sliding-window worker pool (eliminates batch-barrier stalls)
-  const isCustomMockFetch = Boolean(options.fetchFn && options.fetchFn !== globalThis.fetch);
   const preflightConcurrency =
     !dryRun && !isCustomMockFetch && !options.skipPreflight ? 20 : 1;
 
@@ -711,6 +1225,10 @@ export async function discoverDeSmbSeeds(options = {}) {
     });
   }
 
+  const liveWebQualifiedCount = qualifiedSeeds.filter((s) =>
+    liveWebCandidateHosts.has(s.domain)
+  ).length;
+
   const report = {
     ok: true,
     mode: "discover-de-seeds",
@@ -724,6 +1242,10 @@ export async function discoverDeSmbSeeds(options = {}) {
       totalEvaluated: qualifiedSeeds.length + rejected.length,
       qualifiedCount: qualifiedSeeds.length,
       rejectedCount: rejected.length,
+      skippedKnownCount,
+      liveWebQueriesRun,
+      liveWebCandidateCount,
+      liveWebQualifiedCount,
       enterpriseBlockedCount: rejected.filter((r) =>
         String(r.reason || "").includes("enterprise")
       ).length,
@@ -758,6 +1280,8 @@ async function main() {
       "dry-run": { type: "boolean", default: false },
       "pipe-harvest": { type: "boolean", default: false },
       sync: { type: "boolean", default: false },
+      "skip-known": { type: "boolean", default: false },
+      "live-web": { type: "boolean", default: false },
       csv: { type: "string", default: "" },
       out: { type: "string", default: "" },
       help: { type: "boolean", short: "h", default: false },
@@ -767,18 +1291,29 @@ async function main() {
   if (values.help) {
     process.stdout.write(
       [
-        "Usage: node tools/gtm/discover-de-seeds.mjs [--limit 25] [--dry-run] [--pipe-harvest] [--sync] [--csv <path>] [--out <path>]",
+        "Usage: node tools/gtm/discover-de-seeds.mjs [--limit 45] [--dry-run] [--pipe-harvest] [--sync] [--skip-known] [--live-web] [--csv <path>] [--out <path>]",
         "",
       ].join("\n")
     );
     return;
   }
 
+  const dryRun = Boolean(values["dry-run"]);
+  let excludeDomains;
+  if (!dryRun && values["skip-known"]) {
+    const remoteKnown = await fetchKnownDomainsFromTelemetry();
+    if (remoteKnown.knownDomains.length > 0) {
+      excludeDomains = remoteKnown.knownDomains;
+    }
+  }
+
   const report = await discoverDeSmbSeeds({
     limit: Number.parseInt(values.limit, 10) || DEFAULT_DISCOVERY_LIMIT,
-    dryRun: Boolean(values["dry-run"]),
+    dryRun,
     pipeHarvest: Boolean(values["pipe-harvest"]),
     sync: Boolean(values.sync),
+    excludeDomains,
+    enableLiveWebDiscovery: values["live-web"] ? true : undefined,
     csvPath: values.csv || undefined,
     outPath: values.out || undefined,
   });

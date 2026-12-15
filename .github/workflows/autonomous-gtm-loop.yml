@@ -26,10 +26,10 @@ on:
         type: boolean
         default: false
       prime_limit:
-        description: "Max SMB storefronts to discover & harvest on manual priming (default: 165)"
+        description: "Max NEW uncontacted SMB storefronts to discover & harvest on manual priming (default: 140)"
         required: false
         type: string
-        default: "165"
+        default: "140"
       register_telegram_webhook:
         description: "Idempotently register Telegram mobile ops webhook (/status, /pause, /resume)"
         required: false
@@ -132,7 +132,7 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_SLOT: ${{ inputs.slot }}
           INPUT_PRIME_SEEDS: ${{ inputs.prime_initial_seeds }}
-          INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
+          INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '140' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_REQUEUE_HISTORICAL: ${{ inputs.requeue_historical_initial }}
           GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota || vars.GTM_DAILY_QUOTA || '20' }}
@@ -221,11 +221,13 @@ jobs:
               --out "/tmp/autonomous-gtm-artifacts/community-radar.json" || echo "[autonomous-gtm-loop] Community RSS scan non-fatal warning"
           fi
 
-          PRIME_LIMIT="${INPUT_PRIME_LIMIT:-165}"
+          PRIME_LIMIT="${INPUT_PRIME_LIMIT:-140}"
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PRIME_SEEDS}" = "true" ] && [ -z "${DRY_FLAG}" ] && { [ "${SLOT}" = "discovery" ] || [ "${SLOT}" = "all" ]; }; then
-            echo "[autonomous-gtm-loop] Priming up to ${PRIME_LIMIT} live German/EU SMB storefronts into DB_EU..."
+            echo "[autonomous-gtm-loop] Priming up to ${PRIME_LIMIT} NEW uncontacted German/EU SMB storefronts (skipping known DB_EU leads + live web auto-discovery)..."
             node tools/gtm/discover-de-seeds.mjs \
               --limit "${PRIME_LIMIT}" \
+              --skip-known \
+              --live-web \
               --pipe-harvest \
               --out "/tmp/autonomous-gtm-artifacts/prime-discover-harvest.json"
 

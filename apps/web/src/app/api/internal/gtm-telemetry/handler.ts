@@ -796,6 +796,29 @@ export async function handleGtmTelemetryGet(
     };
   }
 
+  const includeKnownDomains =
+    url.searchParams.get("include_known_domains") === "1" ||
+    url.searchParams.get("include_known_domains") === "true";
+
+  let knownDomainsExtras: Record<string, unknown> = {};
+  if (includeKnownDomains) {
+    const knownRes = await env.DB_EU.prepare(
+      "SELECT domain FROM gtm_leads ORDER BY created_at DESC LIMIT 5000"
+    )
+      .all<{ domain: string }>()
+      .catch(() => ({ results: [] }));
+    const knownDomains = Array.from(
+      new Set(
+        (knownRes.results ?? [])
+          .map((row) => normalizeDomainSlug(typeof row.domain === "string" ? row.domain : ""))
+          .filter((d): d is string => Boolean(d))
+      )
+    );
+    knownDomainsExtras = {
+      known_domains: knownDomains,
+    };
+  }
+
   // 4. Live-verified unpaid ready leads + queue summary + Round-6 Community Radar, DE_EU High-ACV LinkedIn & Dispatch Readiness
   const [
     readyLeadsRes,
@@ -1071,6 +1094,7 @@ export async function handleGtmTelemetryGet(
         })),
       ...(queryDomain !== undefined ? { lead: singleLead } : {}),
       ...queueExtras,
+      ...knownDomainsExtras,
       seo_geo_attribution_7d: await summarize7dSeoGeoAttribution(env.DB_EU, {
         nowIso: generatedAt,
       }).catch(() => null),
@@ -1969,6 +1993,13 @@ async function handleGtmTelemetryActionPost(
         ? Math.min(3_600_000, Math.trunc(rawStaggerMs))
         : 5 * 60_000;
 
+    const rawMinAgeHours = Number(obj.min_age_hours ?? obj.minAgeHours);
+    const minAgeHours =
+      Number.isFinite(rawMinAgeHours) && rawMinAgeHours > 0
+        ? Math.min(720, rawMinAgeHours)
+        : 0;
+    const minAgeCutoffMs = minAgeHours > 0 ? baseNowMs - minAgeHours * 3_600_000 : null;
+
     const [rowsRes, supRes, sentTodayRow] = await Promise.all([
       env.DB_EU.prepare(
         `SELECT
@@ -2027,6 +2058,7 @@ async function handleGtmTelemetryActionPost(
     let alreadyEnqueuedCount = 0;
     let upgradedQueuedCount = 0;
     let skippedProtectedCount = 0;
+    let skippedTooRecentCount = 0;
 
     for (const row of rowsRes.results ?? []) {
       const cleanDomain = normalizeDomainSlug(row.domain) ?? "";
@@ -2070,6 +2102,13 @@ async function handleGtmTelemetryActionPost(
       );
 
       if (row.status === "SENT") {
+        if (minAgeCutoffMs !== null) {
+          const sentAtMs = row.sent_at ? Date.parse(row.sent_at) : Number.NaN;
+          if (!Number.isFinite(sentAtMs) || sentAtMs > minAgeCutoffMs) {
+            skippedTooRecentCount += 1;
+            continue;
+          }
+        }
         let extractedSku = "";
         const urlMatch = String(row.text_body ?? "").match(/https?:\/\/[^\s<>"')]+/i);
         if (urlMatch?.[0]) {
@@ -2112,8 +2151,11 @@ async function handleGtmTelemetryActionPost(
           dayOffset = 1 + Math.floor(overflowIdx / dailyQuota);
           slotInDay = overflowIdx % dailyQuota;
         }
+        // Day 0 keeps immediate catch-up from baseNowMs; Day 1+ anchors to 00:00 UTC (08:00 UTC+8)
+        const scheduledBaseMs =
+          dayOffset === 0 ? baseNowMs : dayStartMs + dayOffset * 86_400_000;
         const scheduledForIso = new Date(
-          baseNowMs + dayOffset * 86_400_000 + slotInDay * staggerIntervalMs
+          scheduledBaseMs + slotInDay * staggerIntervalMs
         ).toISOString();
         const followupQueueId = `q_followup_geo_dpp_${cleanDomain}`;
 
@@ -2191,6 +2233,7 @@ async function handleGtmTelemetryActionPost(
         alreadyEnqueuedCount,
         upgradedQueuedCount,
         skippedProtectedCount,
+        skippedTooRecentCount,
         dailyWarmupQuota: dailyQuota,
       },
       200

@@ -58,6 +58,7 @@ import {
 import {
   createDryRunSeedStorefrontFetchFn,
   discoverDeSmbSeeds,
+  fetchKnownDomainsFromTelemetry,
 } from "./discover-de-seeds.mjs";
 import { extractDomainFromEmailOrHost } from "./email-decoder.mjs";
 import {
@@ -1362,6 +1363,26 @@ export async function runAutonomousCycle(options = {}) {
   if (requestedSlot === "discovery" || requestedSlot === "all") {
     let discoveredDomains = [];
     let blockedEnterpriseDomains = [];
+    let discoveryReplenishStats = {
+      skippedKnownCount: 0,
+      liveWebQueriesRun: 0,
+      liveWebCandidateCount: 0,
+      liveWebQualifiedCount: 0,
+      preDiscoveryQueuedCount: null,
+      autoReplenishBoosted: false,
+      autoFollowupReplenishedCount: 0,
+    };
+
+    const dailyQuotaTarget = Math.max(
+      10,
+      Math.min(
+        50,
+        Number.parseInt(
+          String(process.env.GTM_OVERRIDE_DAILY_QUOTA || process.env.GTM_DAILY_QUOTA || "20"),
+          10
+        ) || 20
+      )
+    );
 
     if (Array.isArray(options.domains) && options.domains.length > 0) {
       for (const candidate of options.domains) {
@@ -1377,17 +1398,70 @@ export async function runAutonomousCycle(options = {}) {
         }
       }
     } else if (!Array.isArray(options.harvestedLeads)) {
+      let excludeDomains = options.excludeDomains;
+      let preDiscoveryQueuedCount = null;
+      if (!excludeDomains && !dryRun) {
+        if (db) {
+          try {
+            const knownRows = await db
+              .prepare("SELECT domain FROM gtm_leads LIMIT 5000")
+              .all();
+            excludeDomains = (knownRows.results ?? [])
+              .map((r) => String(r.domain || "").trim().toLowerCase())
+              .filter(Boolean);
+            const qRow = await db
+              .prepare("SELECT COUNT(*) AS cnt FROM gtm_send_queue WHERE status = 'QUEUED'")
+              .first();
+            preDiscoveryQueuedCount = Number(qRow?.cnt ?? 0);
+          } catch {
+            // Non-fatal on empty/partial local DB
+          }
+        } else if (gtmAdminToken) {
+          const remoteKnown = await fetchKnownDomainsFromTelemetry({
+            prodBaseUrl,
+            gtmAdminToken,
+            fetchFn: options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch,
+          });
+          if (remoteKnown.fetched) {
+            excludeDomains = remoteKnown.knownDomains;
+            preDiscoveryQueuedCount = remoteKnown.queuedCount;
+          }
+        }
+      }
+
+      const queueFloor = dailyQuotaTarget * 2;
+      const requestedLimit = options.limit ?? 35;
+      const autoReplenishBoosted =
+        !dryRun &&
+        preDiscoveryQueuedCount !== null &&
+        preDiscoveryQueuedCount < queueFloor;
+      const effectiveDiscoveryLimit = autoReplenishBoosted
+        ? Math.max(requestedLimit, 65)
+        : requestedLimit;
+
       const seedRes = await discoverDeSmbSeeds({
-        limit: options.limit ?? 25,
+        limit: effectiveDiscoveryLimit,
         dryRun,
         csvPath: options.csvPath,
         candidates: options.candidates,
+        excludeDomains,
+        enableLiveWebDiscovery: options.enableLiveWebDiscovery,
+        webDiscoveryFetchFn: options.webDiscoveryFetchFn,
         verticalQuotaWeights: liveOpsConfig.vertical_quota_weights,
         fetchFn: storefrontFetchFn,
         skippedLogPath,
       });
       discoveredDomains = seedRes.domains;
       blockedEnterpriseDomains = seedRes.rejected;
+      discoveryReplenishStats = {
+        ...discoveryReplenishStats,
+        skippedKnownCount: Number(seedRes.summary?.skippedKnownCount ?? 0),
+        liveWebQueriesRun: Number(seedRes.summary?.liveWebQueriesRun ?? 0),
+        liveWebCandidateCount: Number(seedRes.summary?.liveWebCandidateCount ?? 0),
+        liveWebQualifiedCount: Number(seedRes.summary?.liveWebQualifiedCount ?? 0),
+        preDiscoveryQueuedCount,
+        autoReplenishBoosted,
+      };
     }
 
     let rawLeads = [];
@@ -1600,6 +1674,27 @@ export async function runAutonomousCycle(options = {}) {
       }
     }
 
+    // Step E: Automatic idempotent follow-up replenishment for 48h+ matured SENT initial CN_HK leads
+    if (!dryRun && !db && gtmAdminToken && options.autoEnrollMaturedFollowups !== false) {
+      try {
+        const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+        const fRes = await postTelemetryChunkWithRetry(telemetryFetch, {
+          action: "enqueue_followup_geo_dpp",
+          daily_quota: dailyQuotaTarget,
+          min_age_hours: 48,
+          stagger_ms: 5 * 60_000,
+        });
+        if (fRes.ok) {
+          const fBody = await fRes.json().catch(() => ({}));
+          discoveryReplenishStats.autoFollowupReplenishedCount = Number(
+            fBody?.enqueuedFollowupCount ?? 0
+          );
+        }
+      } catch {
+        // Non-fatal: follow-up replenishment retries cleanly on the next morning cycle
+      }
+    }
+
     // Organic Sitemap & IndexNow batch ping for verified SMB scorecards (including DE_EU GmbH/UG/B.V.!)
     const verifiedOrganicDomains = verifiedLeads
       .filter((l) => l.audit_live_verified === 1)
@@ -1620,6 +1715,7 @@ export async function runAutonomousCycle(options = {}) {
       deEuLeadCount: deEuLeads.length,
       enqueuedCnHkCount,
       enqueuedDeEuCount: 0, // Statutory German UWG § 7 invariant: always 0!
+      replenishment: discoveryReplenishStats,
       queuedJobs: jobsToEnqueue,
       enqueueSkipped,
       blockedEnterpriseDomains,
@@ -1799,7 +1895,7 @@ async function main() {
     options: {
       slot: { type: "string", default: "" },
       "dry-run": { type: "boolean", default: false },
-      limit: { type: "string", default: "25" },
+      limit: { type: "string", default: "35" },
       now: { type: "string", default: "" },
       csv: { type: "string", default: "" },
       "harvest-in": { type: "string", default: "" },
@@ -1811,7 +1907,7 @@ async function main() {
   if (values.help) {
     process.stdout.write(
       [
-        "Usage: node tools/gtm/run-autonomous-cycle.mjs [--slot discovery|dispatch|governance|all] [--dry-run] [--limit 25] [--harvest-in <path>] [--now <ISO>] [--out <path>]",
+        "Usage: node tools/gtm/run-autonomous-cycle.mjs [--slot discovery|dispatch|governance|all] [--dry-run] [--limit 35] [--harvest-in <path>] [--now <ISO>] [--out <path>]",
         "",
       ].join("\n")
     );
@@ -1838,7 +1934,7 @@ async function main() {
   const report = await runAutonomousCycle({
     slot,
     dryRun,
-    limit: Number.parseInt(values.limit, 10) || 25,
+    limit: Number.parseInt(values.limit, 10) || 35,
     nowIso: values.now || undefined,
     csvPath: values.csv || undefined,
     harvestedLeads,
@@ -1861,6 +1957,7 @@ async function main() {
               deEuLeadCount: report.discovery.deEuLeadCount,
               enqueuedCnHkCount: report.discovery.enqueuedCnHkCount,
               enqueuedDeEuCount: report.discovery.enqueuedDeEuCount,
+              replenishment: report.discovery.replenishment ?? null,
               organicScorecardsCount: report.discovery.organicScorecardDomains.length,
               indexNow: {
                 sent: report.discovery.indexNow.sent,
