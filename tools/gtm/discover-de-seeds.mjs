@@ -495,30 +495,24 @@ function orderCandidatesByVerticalWeights(entries, weights) {
  * >2kWh LiFePO4 solar/balcony storage, and portable power stations while excluding giants.
  */
 export const LIVE_WEB_DISCOVERY_QUERIES = Object.freeze([
-  { query: '"EU warehouse" "LiFePO4" "battery" shopify -ecoflow -anker -bluetti -jackery', subVertical: "BALCONY_STORAGE" },
-  { query: '"DE Lager" "LiFePO4" "Batterie" shopify -ecoflow -anker -bluetti', subVertical: "BALCONY_STORAGE" },
-  { query: '"Balkonkraftwerk" "Speicher" "LiFePO4" "2048Wh" OR "2560Wh" shopify -ecoflow -anker -zendure', subVertical: "BALCONY_STORAGE" },
-  { query: '"51.2V" "100Ah" "LiFePO4" "EU warehouse" OR "DE stock" -byd -pylontech', subVertical: "BALCONY_STORAGE" },
-  { query: '"48V" "LiFePO4" "solar battery" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
-  { query: '"balcony solar" "battery storage" "LiFePO4" "EU" shopify -ecoflow -anker -zendure', subVertical: "BALCONY_STORAGE" },
-  { query: '"Shenzhen" "LiFePO4" "battery" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
-  { query: '"LiFePO4" "home energy storage" "5kWh" "EU warehouse" shopify', subVertical: "BALCONY_STORAGE" },
-  { query: '"electric bike" "EU warehouse" "48V" shopify -bosch -giant -specialized', subVertical: "EBIKE" },
-  { query: '"fat tire e-bike" "EU warehouse" shopify', subVertical: "EBIKE" },
-  { query: '"folding e-bike" "EU warehouse" OR "EU stock" shopify', subVertical: "EBIKE" },
-  { query: '"E-Bike" "48V" "EU Lager" OR "EU warehouse" shopify -bosch -shimano', subVertical: "EBIKE" },
-  { query: '"e-bike battery" "EU warehouse" "48V" shopify', subVertical: "EBIKE" },
-  { query: '"electric scooter" "EU warehouse" "48V" OR "60V" shopify', subVertical: "EBIKE" },
-  { query: '"cargo e-bike" "EU warehouse" "48V" shopify', subVertical: "EBIKE" },
-  { query: '"commuter e-bike" "EU warehouse" "250W" shopify', subVertical: "EBIKE" },
-  { query: '"Shenzhen" "electric bike" "EU warehouse" shopify', subVertical: "EBIKE" },
-  { query: '"portable power station" "LiFePO4" "EU warehouse" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
-  { query: '"tragbare Powerstation" "LiFePO4" "EU" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
-  { query: '"solar generator" "LiFePO4" "EU warehouse" shopify -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
-  { query: '"1024Wh" OR "2048Wh" "portable power station" "EU" shopify -ecoflow -anker -bluetti', subVertical: "PORTABLE_POWER" },
-  { query: '"LiFePO4" "camping battery" "12V 100Ah" "EU" shopify', subVertical: "PORTABLE_POWER" },
-  { query: '"off-grid" "LiFePO4" "power station" "EU shipping" shopify -ecoflow -bluetti', subVertical: "PORTABLE_POWER" },
-  { query: '"dual motor" "e-scooter" "EU warehouse" shopify', subVertical: "EBIKE" },
+  { query: '"/collections/" "LiFePO4" "100Ah" "EU" -ecoflow -anker -bluetti -jackery', subVertical: "BALCONY_STORAGE" },
+  { query: '"/collections/" "LiFePO4" "48V" OR "51.2V" "solar" -byd -pylontech', subVertical: "BALCONY_STORAGE" },
+  { query: '"/collections/" "Balkonkraftwerk" "Speicher" "LiFePO4" -ecoflow -anker -zendure', subVertical: "BALCONY_STORAGE" },
+  { query: '"/products/" "51.2V" "100Ah" "LiFePO4" "BMS" -byd -pylontech', subVertical: "BALCONY_STORAGE" },
+  { query: '"/products/" "LiFePO4" "200Ah" OR "300Ah" "EU warehouse"', subVertical: "BALCONY_STORAGE" },
+  { query: '"/product-category/" "LiFePO4" "48V" OR "51.2V" "solar"', subVertical: "BALCONY_STORAGE" },
+  { query: '"/collections/" "e-bike" "48V" "EU warehouse" -bosch -giant -specialized', subVertical: "EBIKE" },
+  { query: '"/collections/" "fat tire" "electric bike" "48V" "EU"', subVertical: "EBIKE" },
+  { query: '"/collections/" "folding" "e-bike" "250W" "EU warehouse"', subVertical: "EBIKE" },
+  { query: '"/collections/" "e-bike battery" "48V" OR "36V" "EU warehouse"', subVertical: "EBIKE" },
+  { query: '"/collections/" "electric scooter" "48V" OR "60V" "EU warehouse"', subVertical: "EBIKE" },
+  { query: '"/products/" "48V" "15Ah" OR "20Ah" "e-bike" "EU warehouse"', subVertical: "EBIKE" },
+  { query: '"/collections/" "cargo e-bike" "48V" "EU"', subVertical: "EBIKE" },
+  { query: '"/product-category/" "e-bike" "48V" "battery" "EU"', subVertical: "EBIKE" },
+  { query: '"/collections/" "portable power station" "LiFePO4" "EU" -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"/collections/" "Powerstation" "LiFePO4" "Wh" -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"/products/" "portable power station" "2048Wh" OR "1024Wh" "LiFePO4" -ecoflow -anker -bluetti', subVertical: "PORTABLE_POWER" },
+  { query: '"/collections/" "solar generator" "LiFePO4" "EU warehouse" -ecoflow -anker -jackery -bluetti', subVertical: "PORTABLE_POWER" },
 ]);
 
 const LIVE_WEB_REDDIT_FEEDS = Object.freeze([
@@ -597,6 +591,7 @@ export const NON_STOREFRONT_DISCOVERY_DOMAINS = Object.freeze(
     "quora.com",
     "wikipedia.org",
     "wikimedia.org",
+    "wiktionary.org",
     "trustpilot.com",
     "github.com",
     "medium.com",
@@ -658,6 +653,16 @@ export const NON_STOREFRONT_DISCOVERY_DOMAINS = Object.freeze(
     "googleusercontent.com",
     "ytimg.com",
     "imgur.com",
+    "rust-lang.org",
+    "eonline.com",
+    "bizapedia.com",
+    "portableapps.com",
+    "portable.com.au",
+    "travelchinaguide.com",
+    "shenzhendecoded.com",
+    "electric.com",
+    "commutewithenterprise.com",
+    "iecommuter.org",
   ])
 );
 
@@ -688,13 +693,13 @@ function isNonStorefrontDiscoveryHost(host) {
   }
   // Reject obvious static asset CDNs, forums, docs, or tracking hosts
   if (
-    /^(?:cdn|static|assets|img|images|media|blog|news|forum|forums|wiki|docs|support|help|status|api|mail|smtp|track|click)\./i.test(
+    /^(?:cdn|static|assets|img|images|media|blog|news|forum|forums|wiki|docs|doc|support|help|status|api|mail|smtp|track|click)\./i.test(
       clean
     )
   ) {
     return true;
   }
-  if (/\.(?:gov|edu|mil|int)$/i.test(clean)) return true;
+  if (/\.(?:org|gov|edu|mil|int)$/i.test(clean)) return true;
   return false;
 }
 
@@ -1126,6 +1131,32 @@ export async function discoverDeSmbSeeds(options = {}) {
 
   const preflightByDomain = new Map();
 
+  const evaluateLiveWebIcpGate = (host, qual) => {
+    if (!liveWebCandidateHosts.has(host)) return null;
+    const hasBatteryVertical = Array.isArray(qual.verticals) && qual.verticals.length > 0;
+    const hasStorefrontPlatform =
+      qual.platform === "shopify" ||
+      qual.platform === "woocommerce" ||
+      qual.platform === "shoplazza";
+    if (!hasBatteryVertical) {
+      return {
+        reason: "live_web_no_battery_vertical",
+        matchedRule: `platform:${qual.platform || "none"}|verticals:0`,
+        detail: "Rejected live web candidate with zero E-bike/LiFePO4/Powerstation vertical signals.",
+        stage: "live_web_icp_gate",
+      };
+    }
+    if (!hasStorefrontPlatform && Number(qual.score ?? 0) < 55) {
+      return {
+        reason: "live_web_not_ecommerce_storefront",
+        matchedRule: `platform:${qual.platform || "none"}|score:${qual.score ?? 0}`,
+        detail: "Rejected live web candidate lacking Shopify/WooCommerce/Shoplazza e-commerce signals.",
+        stage: "live_web_icp_gate",
+      };
+    }
+    return null;
+  };
+
   if (preflightConcurrency === 1) {
     for (let i = 0; i < syncPassedHosts.length; i++) {
       if (qualifiedSeeds.length >= limit) break;
@@ -1143,6 +1174,14 @@ export async function discoverDeSmbSeeds(options = {}) {
           matchedRule: qual.matchedRule ?? null,
           detail: qual.detail,
           stage: "preflight_qualification",
+        });
+        continue;
+      }
+      const liveGateFail = evaluateLiveWebIcpGate(host, qual);
+      if (liveGateFail) {
+        rejected.push({
+          domain: qual.domain || host,
+          ...liveGateFail,
         });
         continue;
       }
@@ -1171,8 +1210,10 @@ export async function discoverDeSmbSeeds(options = {}) {
           skippedLogPath,
           timeoutMs: 4_000,
         });
-        qualOutcomesByIdx[idx] = { qual, host };
-        if (qual.qualified && !qual.skipped) {
+        const liveGateFail =
+          qual.qualified && !qual.skipped ? evaluateLiveWebIcpGate(host, qual) : null;
+        qualOutcomesByIdx[idx] = { qual, host, liveGateFail };
+        if (qual.qualified && !qual.skipped && !liveGateFail) {
           qualifiedSoFar++;
         }
       }
@@ -1181,7 +1222,7 @@ export async function discoverDeSmbSeeds(options = {}) {
 
     for (const item of qualOutcomesByIdx) {
       if (!item) continue;
-      const { qual, host } = item;
+      const { qual, host, liveGateFail } = item;
       if (!qual.qualified || qual.skipped) {
         rejected.push({
           domain: qual.domain || host,
@@ -1189,6 +1230,13 @@ export async function discoverDeSmbSeeds(options = {}) {
           matchedRule: qual.matchedRule ?? null,
           detail: qual.detail,
           stage: "preflight_qualification",
+        });
+        continue;
+      }
+      if (liveGateFail) {
+        rejected.push({
+          domain: qual.domain || host,
+          ...liveGateFail,
         });
         continue;
       }

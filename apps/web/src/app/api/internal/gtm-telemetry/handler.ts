@@ -1879,6 +1879,69 @@ async function handleGtmTelemetryActionPost(
     );
   }
 
+  if (action === "suppress_domains") {
+    const rawDomains = Array.isArray(obj.domains) ? obj.domains : [];
+    const reasonRaw = typeof obj.reason === "string" ? obj.reason.trim().toUpperCase() : "MANUAL";
+    const safeReason =
+      reasonRaw === "UNSUBSCRIBE" ||
+      reasonRaw === "HARD_BOUNCE" ||
+      reasonRaw === "COMPLAINT" ||
+      reasonRaw === "MANUAL"
+        ? reasonRaw
+        : "MANUAL";
+
+    const normalizedDomains = Array.from(
+      new Set(
+        rawDomains
+          .map((d) => normalizeDomainSlug(typeof d === "string" ? d : ""))
+          .filter((d): d is string => Boolean(d))
+      )
+    );
+
+    if (normalizedDomains.length === 0 || normalizedDomains.length > 200) {
+      return jsonNoCookie(
+        {
+          error: "suppress_domains requires 1..200 valid domain names.",
+          code: "INVALID_SUPPRESS_DOMAINS",
+        },
+        400
+      );
+    }
+
+    let cancelledQueueCount = 0;
+    for (const dom of normalizedDomains) {
+      await env.DB_EU.prepare(
+        "INSERT OR IGNORE INTO gtm_suppressions (email_or_domain, reason, created_at) VALUES (?, ?, ?)"
+      )
+        .bind(dom, safeReason, nowIso)
+        .run();
+
+      await env.DB_EU.prepare(
+        "UPDATE gtm_leads SET outreach_channel = 'BLOCKED', updated_at = ? WHERE domain = ?"
+      )
+        .bind(nowIso, dom)
+        .run();
+
+      const upd = await env.DB_EU.prepare(
+        "UPDATE gtm_send_queue SET status = 'SKIPPED_UNSUB' WHERE domain = ? AND status = 'QUEUED'"
+      )
+        .bind(dom)
+        .run();
+      cancelledQueueCount += Number(upd.meta?.changes ?? 0);
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action: "suppress_domains",
+        suppressedCount: normalizedDomains.length,
+        cancelledQueueCount,
+        domains: normalizedDomains,
+      },
+      200
+    );
+  }
+
   if (action === "requeue_sent_initial" || action === "enqueue_followup_geo_dpp") {
     let schemaMigrated = false;
     try {

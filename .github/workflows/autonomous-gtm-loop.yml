@@ -50,6 +50,11 @@ on:
         required: false
         type: string
         default: ""
+      suppress_domains:
+        description: "Optional comma-separated domains to mark MANUAL suppressed & cancel queued rows"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -135,6 +140,7 @@ jobs:
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '140' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_REQUEUE_HISTORICAL: ${{ inputs.requeue_historical_initial }}
+          INPUT_SUPPRESS_DOMAINS: ${{ inputs.suppress_domains }}
           GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota || vars.GTM_DAILY_QUOTA || '20' }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
           # Queue items already carry staggered 08:00-18:00 UTC+8 scheduled_for timestamps;
@@ -191,6 +197,27 @@ jobs:
           else
             echo "[autonomous-gtm-loop] GTM_ADMIN_TOKEN unset -> falling back safely to --dry-run"
             DRY_FLAG="--dry-run"
+          fi
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_SUPPRESS_DOMAINS}" ] && [ -z "${DRY_FLAG}" ]; then
+            echo "[autonomous-gtm-loop] Suppressing off-ICP domains & cancelling pending queue rows..."
+            node --input-type=module -e '
+              const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
+              const token = (process.env.GTM_ADMIN_TOKEN || "").trim();
+              const domains = String(process.env.INPUT_SUPPRESS_DOMAINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+              const res = await fetch(`${origin}/api/internal/gtm-telemetry`, {
+                method: "POST",
+                headers: {
+                  "Authorization": `Bearer ${token}`,
+                  "Content-Type": "application/json",
+                  "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutoDispatcher/1.0"
+                },
+                body: JSON.stringify({ action: "suppress_domains", domains, reason: "MANUAL" })
+              });
+              const body = await res.json().catch(() => ({}));
+              console.log(JSON.stringify({ status: res.status, ...body }, null, 2));
+              if (!res.ok) process.exit(1);
+            '
           fi
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_REQUEUE_HISTORICAL}" = "true" ] && [ -z "${DRY_FLAG}" ]; then

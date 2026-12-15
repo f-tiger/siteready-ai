@@ -147,6 +147,7 @@ describe("Autonomous GTM Seed Replenishment (Batch Expansion + Skip Known + Live
           `<?xml version="1.0"?><rss><channel>
             <item><link>https://auto-fresh-lifepo4.de/collections/solar</link></item>
             <item><link>https://auto-fresh-ebike.eu/collections/eu-warehouse</link></item>
+            <item><link>https://offtopic-tech-blog.com/articles/shenzhen-guide</link></item>
             <item><link>https://ecoflow.com/de</link></item>
             <item><link>https://amazon.de/dp/B0123</link></item>
           </channel></rss>`,
@@ -161,6 +162,12 @@ describe("Autonomous GTM Seed Replenishment (Batch Expansion + Skip Known + Live
 
     const mockStorefrontFetch = (async (input: RequestInfo | URL) => {
       const host = new URL(typeof input === "string" ? input : input.toString()).hostname;
+      if (host.includes("offtopic-tech-blog.com")) {
+        return new Response(
+          "<!doctype html><html lang='en'><head><title>Shenzhen Travel Blog</title></head><body><h1>Best noodles in Shenzhen</h1></body></html>",
+          { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+        );
+      }
       return new Response(
         `<!doctype html><html lang="de"><head><title>${host} — 48V LiFePO4 Speicher &amp; E-Bike Akku</title><link rel="stylesheet" href="https://cdn.shopify.com/s/files/1/01/base.css" /></head><body><h1>2.56 kWh LiFePO4 Balkonkraftwerk Speicher</h1></body></html>`,
         { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
@@ -181,15 +188,24 @@ describe("Autonomous GTM Seed Replenishment (Batch Expansion + Skip Known + Live
     expect(res.ok).toBe(true);
     expect(res.summary.skippedKnownCount).toBe(allCsvDomains.length);
     expect(res.summary.liveWebQueriesRun).toBeGreaterThan(0);
-    expect(res.summary.liveWebCandidateCount).toBe(2);
+    expect(res.summary.liveWebCandidateCount).toBe(3);
     expect(res.summary.liveWebQualifiedCount).toBe(2);
     expect(res.domains).toEqual(
       expect.arrayContaining(["auto-fresh-lifepo4.de", "auto-fresh-ebike.eu"])
     );
+    expect(res.domains).not.toContain("offtopic-tech-blog.com");
     expect(res.domains).not.toContain("ecoflow.com");
+    expect(res.rejected).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          domain: "offtopic-tech-blog.com",
+          reason: "live_web_no_battery_vertical",
+        }),
+      ])
+    );
   });
 
-  it("exposes known_domains via GET ?include_known_domains=1 and enforces min_age_hours + 08:00 UTC+8 Day 1+ anchoring on enqueue_followup_geo_dpp", async () => {
+  it("exposes known_domains via GET ?include_known_domains=1, enforces min_age_hours + 08:00 UTC+8 Day 1+ anchoring, and supports suppress_domains cleanup", async () => {
     const adminToken = "gtm_auto_replenish_test_token";
     const nowIso = "2026-12-15T10:30:00.000Z"; // 18:30 UTC+8
     const env = installSqlBackedDppTestEnv({
@@ -304,5 +320,29 @@ describe("Autonomous GTM Seed Replenishment (Batch Expansion + Skip Known + Live
       domain: "matured-c.de",
       scheduled_for: "2026-12-16T00:05:00.000Z", // 08:05 UTC+8!
     });
+
+    // Verify suppress_domains blocks domain & cancels any QUEUED rows cleanly
+    const supRes = await handleGtmTelemetryPost(
+      new Request("https://siteready.agiscorecard.com/api/internal/gtm-telemetry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: "suppress_domains",
+          domains: ["matured-c.de"],
+          reason: "MANUAL",
+        }),
+      }),
+      env
+    );
+    expect(supRes.status).toBe(200);
+    const supJson = (await supRes.json()) as {
+      suppressedCount: number;
+      cancelledQueueCount: number;
+    };
+    expect(supJson.suppressedCount).toBe(1);
+    expect(supJson.cancelledQueueCount).toBe(1);
   });
 });
