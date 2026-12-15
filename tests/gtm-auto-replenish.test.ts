@@ -1,10 +1,15 @@
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   handleGtmTelemetryGet,
   handleGtmTelemetryPost,
 } from "@/app/api/internal/gtm-telemetry/handler";
 import { clearDppTestEnv, installSqlBackedDppTestEnv } from "./helpers/dpp-sql-env";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WORKSPACE_ROOT = path.resolve(__dirname, "..");
 
 interface DiscoverAutoReplenishModule {
   DEFAULT_LIVE_SEEDS_CSV_PATH: string;
@@ -46,20 +51,24 @@ interface EuEnergyRunnerModule {
 
 async function loadDiscoverSeeds(): Promise<DiscoverAutoReplenishModule> {
   return (await import(
-    "../tools/gtm/discover-de-seeds.mjs"
-  )) as unknown as DiscoverAutoReplenishModule;
+    pathToFileURL(path.join(WORKSPACE_ROOT, "tools/gtm/discover-de-seeds.mjs")).href
+  )) as DiscoverAutoReplenishModule;
 }
 
 async function loadQualifySmb(): Promise<QualifySmbModule> {
   return (await import(
-    "../tools/siteready-lead-radar/qualify-smb-target.mjs"
-  )) as unknown as QualifySmbModule;
+    pathToFileURL(
+      path.join(WORKSPACE_ROOT, "tools/siteready-lead-radar/qualify-smb-target.mjs")
+    ).href
+  )) as QualifySmbModule;
 }
 
 async function loadEuEnergyRunner(): Promise<EuEnergyRunnerModule> {
   return (await import(
-    "../tools/siteready-lead-radar/eu-energy-runner.mjs"
-  )) as unknown as EuEnergyRunnerModule;
+    pathToFileURL(
+      path.join(WORKSPACE_ROOT, "tools/siteready-lead-radar/eu-energy-runner.mjs")
+    ).href
+  )) as EuEnergyRunnerModule;
 }
 
 afterEach(() => {
