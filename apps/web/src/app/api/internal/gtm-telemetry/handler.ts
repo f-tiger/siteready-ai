@@ -1856,6 +1856,77 @@ async function handleGtmTelemetryActionPost(
   }
 
   if (action === "requeue_sent_initial" || action === "enqueue_followup_geo_dpp") {
+    let schemaMigrated = false;
+    try {
+      const ddlRow = await env.DB_EU.prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gtm_send_queue'"
+      ).first<{ sql: string | null }>();
+      const tableSql = String(ddlRow?.sql ?? "");
+      if (tableSql && !tableSql.includes("FOLLOWUP_GEO_AND_DPP_UPGRADE")) {
+        await env.DB_EU.batch([
+          env.DB_EU.prepare("DROP TABLE IF EXISTS gtm_send_queue_v2"),
+          env.DB_EU.prepare(
+            `CREATE TABLE gtm_send_queue_v2 (
+              queue_id TEXT PRIMARY KEY NOT NULL,
+              domain TEXT NOT NULL,
+              recipient_email TEXT NOT NULL,
+              step_type TEXT NOT NULL CHECK (
+                step_type IN (
+                  'INITIAL_CNY_AUDIT',
+                  'WARM_NUDGE_DELAYED',
+                  'FOLLOWUP_GEO_AND_DPP_UPGRADE',
+                  'TRANSIT_UPGRADE_D3',
+                  'TRANSIT_UPGRADE_D14',
+                  'TRANSIT_UPGRADE_D25'
+                )
+              ),
+              subject TEXT NOT NULL,
+              text_body TEXT NOT NULL,
+              scheduled_for TEXT NOT NULL,
+              sent_at TEXT,
+              provider_msg_id TEXT,
+              status TEXT NOT NULL DEFAULT 'QUEUED' CHECK (
+                status IN (
+                  'QUEUED',
+                  'SENT',
+                  'SKIPPED_ALREADY_PAID',
+                  'SKIPPED_UNSUB',
+                  'SKIPPED_PAUSED',
+                  'FAILED_BOUNCE'
+                )
+              ),
+              created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+              UNIQUE (domain, step_type)
+            )`
+          ),
+          env.DB_EU.prepare(
+            `INSERT INTO gtm_send_queue_v2 (
+              queue_id, domain, recipient_email, step_type, subject, text_body,
+              scheduled_for, sent_at, provider_msg_id, status, created_at
+            )
+            SELECT
+              queue_id, domain, recipient_email, step_type, subject, text_body,
+              scheduled_for, sent_at, provider_msg_id, status, created_at
+            FROM gtm_send_queue`
+          ),
+          env.DB_EU.prepare("DROP TABLE gtm_send_queue"),
+          env.DB_EU.prepare("ALTER TABLE gtm_send_queue_v2 RENAME TO gtm_send_queue"),
+          env.DB_EU.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_gtm_send_queue_due ON gtm_send_queue(status, scheduled_for ASC)"
+          ),
+          env.DB_EU.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_gtm_send_queue_provider_msg ON gtm_send_queue(provider_msg_id)"
+          ),
+          env.DB_EU.prepare(
+            "CREATE INDEX IF NOT EXISTS idx_gtm_send_queue_recipient ON gtm_send_queue(recipient_email, status)"
+          ),
+        ]);
+        schemaMigrated = true;
+      }
+    } catch {
+      schemaMigrated = false;
+    }
+
     const rawNowOverride = obj.now_iso ?? obj.nowIso;
     const effectiveNowIso =
       typeof rawNowOverride === "string" && Number.isFinite(Date.parse(rawNowOverride))
@@ -1886,7 +1957,11 @@ async function handleGtmTelemetryActionPost(
       nowIso: effectiveNowIso,
       maxDailyCap: env.GTM_MAX_DAILY_CAP,
     });
-    const dailyQuota = Math.max(1, warmup.dailyQuota);
+    const rawDailyQuotaOverride = Number(obj.daily_quota ?? obj.dailyQuota);
+    const dailyQuota =
+      Number.isFinite(rawDailyQuotaOverride) && rawDailyQuotaOverride >= 1
+        ? Math.min(50, Math.trunc(rawDailyQuotaOverride))
+        : Math.max(1, warmup.dailyQuota);
 
     const rawStaggerMs = Number(obj.stagger_ms ?? obj.staggerMs);
     const staggerIntervalMs =
@@ -2072,11 +2147,34 @@ async function handleGtmTelemetryActionPost(
           alreadyEnqueuedCount += 1;
         }
       } else if (row.status === "QUEUED" && action === "requeue_sent_initial") {
-        const upgradedSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+        const rawBody = String(row.text_body ?? "");
+        const netBody = rawBody.replace(/&utm_(?:source|medium|campaign|content)=[^&\s]+/g, "");
+        const needsBodyRepair =
+          Array.from(netBody).length >= 180 || rawBody.length >= 320;
+        let nextSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+        let nextBody = rawBody;
+        if (needsBodyRepair) {
+          try {
+            const repairedTpl = await buildDripEmailTemplate({
+              stepType: "INITIAL_CNY_AUDIT",
+              domain: cleanDomain,
+              recipientEmail: normEmail,
+              entityRegion,
+              brandName,
+              flagshipSku: row.flagship_sku || "SKU",
+              wcagCriticalCount: wcagCount,
+              env,
+            });
+            nextSubject = repairedTpl.subject;
+            nextBody = repairedTpl.textBody;
+          } catch {
+            // Keep existing body if template build fails
+          }
+        }
         await env.DB_EU.prepare(
-          "UPDATE gtm_send_queue SET subject = ? WHERE queue_id = ?"
+          "UPDATE gtm_send_queue SET subject = ?, text_body = ? WHERE queue_id = ?"
         )
-          .bind(upgradedSubject, row.queue_id)
+          .bind(nextSubject, nextBody, row.queue_id)
           .run();
 
         upgradedQueuedCount += 1;
@@ -2087,6 +2185,7 @@ async function handleGtmTelemetryActionPost(
       {
         ok: true,
         action,
+        schemaMigrated,
         enqueuedFollowupCount,
         requeuedHistoricalCount: enqueuedFollowupCount,
         alreadyEnqueuedCount,

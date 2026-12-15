@@ -1,11 +1,11 @@
-name: Autonomous GTM Engine Loop (06:30 Discovery / 09:00-18:00 Dispatch / 22:00 Self-Pruning UTC+8)
+name: Autonomous GTM Engine Loop (06:30 Discovery / 08:00-18:00 Dispatch / 22:00 Self-Pruning UTC+8)
 
 on:
   schedule:
     # 06:37 UTC+8 (22:37 UTC previous day, off :30 peak) — SMB seed discovery, UWG § 7 partition, CN_HK queue build & IndexNow
     - cron: "37 22 * * *"
-    # 10:17, 14:17, 18:17, 22:17 UTC+8 (02:17, 06:17, 10:17, 14:17 UTC, off :00 peak) — Staggered warm-up & catch-up dispatcher
-    - cron: "17 2,6,10,14 * * *"
+    # 08:07, 09:07, 12:07, 16:07, 20:07 UTC+8 (00:07, 01:07, 04:07, 08:07, 12:07 UTC, off :00 peak) — 08:00 morning-first warm-up & catch-up dispatcher
+    - cron: "7 0,1,4,8,12 * * *"
     # 22:23 UTC+8 (14:23 UTC, off :00 peak) — Evening IC stop-loss governance & cohort self-pruning (weight -> 20)
     - cron: "23 14 * * *"
   workflow_dispatch:
@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       override_daily_quota:
-        description: "Optional one-time daily quota override for manual dispatch (1..50, blank uses normal ramp)"
+        description: "Optional one-time daily quota override for manual dispatch (1..50, blank uses GTM_DAILY_QUOTA / 20)"
         required: false
         type: string
         default: ""
@@ -135,9 +135,9 @@ jobs:
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '165' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_REQUEUE_HISTORICAL: ${{ inputs.requeue_historical_initial }}
-          GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota }}
+          GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota || vars.GTM_DAILY_QUOTA || '20' }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
-          # Queue items already carry staggered 09:00-18:00 UTC+8 scheduled_for timestamps;
+          # Queue items already carry staggered 08:00-18:00 UTC+8 scheduled_for timestamps;
           # default to false so GitHub Actions schedule delays (5-15h) catch up due quota instead of deadlocking at 0 sends.
           GTM_ENFORCE_WORKING_WINDOW: ${{ vars.GTM_ENFORCE_WORKING_WINDOW || 'false' }}
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || vars.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
@@ -162,7 +162,7 @@ jobs:
               "37 22 * * *"|"30 22 * * *")
                 SLOT="discovery"
                 ;;
-              "17 2,6,10,14 * * *"|"0 1-10 * * *")
+              "7 0,1,4,8,12 * * *"|"17 2,6,10,14 * * *"|"0 1-10 * * *")
                 SLOT="dispatch"
                 ;;
               "23 14 * * *"|"0 14 * * *")
@@ -185,7 +185,7 @@ jobs:
               echo "[autonomous-gtm-loop] GTM_LIVE_DISPATCH_ENABLED=false on dispatch slot -> running --dry-run"
               DRY_FLAG="--dry-run"
             else
-              echo "[autonomous-gtm-loop] Live execution active for slot=${SLOT} (warm-up daily quota ramp enforced)"
+              echo "[autonomous-gtm-loop] Live execution active for slot=${SLOT} (daily quota=${GTM_OVERRIDE_DAILY_QUOTA})"
               DRY_FLAG=""
             fi
           else
@@ -198,6 +198,7 @@ jobs:
             node --input-type=module -e '
               const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
               const token = (process.env.GTM_ADMIN_TOKEN || "").trim();
+              const quota = Number.parseInt(String(process.env.GTM_OVERRIDE_DAILY_QUOTA || "20"), 10) || 20;
               const res = await fetch(`${origin}/api/internal/gtm-telemetry`, {
                 method: "POST",
                 headers: {
@@ -205,7 +206,7 @@ jobs:
                   "Content-Type": "application/json",
                   "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutoDispatcher/1.0"
                 },
-                body: JSON.stringify({ action: "requeue_sent_initial" })
+                body: JSON.stringify({ action: "requeue_sent_initial", daily_quota: quota, stagger_ms: 0 })
               });
               const body = await res.json().catch(() => ({}));
               console.log(JSON.stringify({ status: res.status, ...body }, null, 2));

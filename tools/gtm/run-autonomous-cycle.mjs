@@ -321,8 +321,8 @@ export function buildStaggeredWorkingHoursSchedule({
   }
 
   const getWindowBoundsUtcMs = (y, m, d) => {
-    // 09:00 UTC+8 === 01:00 UTC; 18:00 UTC+8 === 10:00 UTC
-    const startUtcMs = Date.UTC(y, m, d, 1, 0, 0, 0);
+    // 08:00 UTC+8 === 00:00 UTC; 18:00 UTC+8 === 10:00 UTC
+    const startUtcMs = Date.UTC(y, m, d, 0, 0, 0, 0);
     const endUtcMs = Date.UTC(y, m, d, 10, 0, 0, 0);
     return { startUtcMs, endUtcMs };
   };
@@ -330,8 +330,8 @@ export function buildStaggeredWorkingHoursSchedule({
   let { startUtcMs, endUtcMs } = getWindowBoundsUtcMs(year, month, day);
   let cursorMs = Math.max(startUtcMs, baseNowMs);
 
-  // Initial offset 5..15 min if starting cleanly at window boundary; clamp if rolling past 18:00 UTC+8
-  const firstJitterMs = Math.round((5 + randomFn() * 10) * 60_000);
+  // Initial offset 1..6 min at window boundary so the 08:07 UTC+8 dispatch picks up immediately; clamp if rolling past 18:00 UTC+8
+  const firstJitterMs = Math.round((1 + randomFn() * 5) * 60_000);
   if (cursorMs + firstJitterMs > endUtcMs) {
     day += 1;
     ({ startUtcMs, endUtcMs } = getWindowBoundsUtcMs(year, month, day));
@@ -349,7 +349,7 @@ export function buildStaggeredWorkingHoursSchedule({
       if (cursorMs + spacingMs > endUtcMs) {
         day += 1;
         ({ startUtcMs, endUtcMs } = getWindowBoundsUtcMs(year, month, day));
-        cursorMs = startUtcMs + Math.round((5 + randomFn() * 10) * 60_000);
+        cursorMs = startUtcMs + Math.round((1 + randomFn() * 5) * 60_000);
       } else {
         cursorMs += spacingMs;
       }

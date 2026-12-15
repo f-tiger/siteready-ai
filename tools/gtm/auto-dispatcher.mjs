@@ -1574,8 +1574,8 @@ export async function runAutoDispatcher(options = {}) {
       (Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now()) + 8 * 3600_000
     );
     const utc8Minutes = utc8Date.getUTCHours() * 60 + utc8Date.getUTCMinutes();
-    // 09:00 UTC+8 (540m) .. 18:15 UTC+8 (1095m, allowing 15m CI runner start jitter for the 18:00 UTC+8 cron)
-    if (utc8Minutes < 9 * 60 || utc8Minutes > 18 * 60 + 15) {
+    // 08:00 UTC+8 (480m) .. 18:15 UTC+8 (1095m, allowing 15m CI runner start jitter for the 18:00 UTC+8 cron)
+    if (utc8Minutes < 8 * 60 || utc8Minutes > 18 * 60 + 15) {
       return {
         ok: true,
         dryRun,
@@ -1586,7 +1586,7 @@ export async function runAutoDispatcher(options = {}) {
         paused: false,
         pauseReason: null,
         outsideWorkingWindow: true,
-        windowGuardReason: "outside_0900_1800_utc8",
+        windowGuardReason: "outside_0800_1800_utc8",
         dailyQuota: computedDailyQuota,
         sentTodayCount,
         remainingQuota,

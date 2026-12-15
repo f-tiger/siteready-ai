@@ -379,7 +379,7 @@ describe("Track A3 — UWG-Safe German Organic Sitemap/IndexNow & Master Autonom
     expect(queuedDomains).not.toContain("anker.com");
     expect(queuedDomains).not.toContain("sigenergy.com");
 
-    // Verify < 180 chars, single link with ?domain=&sku=&lock_mode=pre_cny, and 09:00-18:00 UTC+8 (01:00-10:00 UTC) 5-22 min spacing
+    // Verify < 180 chars, single link with ?domain=&sku=&lock_mode=pre_cny, and 08:00-18:00 UTC+8 (00:00-10:00 UTC) 5-22 min spacing
     const scheduledTimestampsMs: number[] = [];
     for (const row of allQueuedRes.results) {
       expect(row.step_type).toBe("INITIAL_CNY_AUDIT");
@@ -398,7 +398,7 @@ describe("Track A3 — UWG-Safe German Organic Sitemap/IndexNow & Master Autonom
       scheduledTimestampsMs.push(ms);
       const utc8Date = new Date(ms + 8 * 3600_000);
       const utc8HourFloat = utc8Date.getUTCHours() + utc8Date.getUTCMinutes() / 60;
-      expect(utc8HourFloat).toBeGreaterThanOrEqual(9);
+      expect(utc8HourFloat).toBeGreaterThanOrEqual(8);
       expect(utc8HourFloat).toBeLessThanOrEqual(18);
     }
 
