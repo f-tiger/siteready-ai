@@ -1,30 +1,15 @@
 {
-  "generatedAt": "2026-12-16T06:37:51.286Z",
+  "generatedAt": "2026-12-16T21:47:48.912Z",
   "siteOrigin": "https://siteready.agiscorecard.com",
   "disclaimer": "Disclaimer: Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.",
   "summary": {
-    "totalAudited": 12,
-    "perfectWcagCount": 5,
-    "nativeLlmsTxtCount": 6,
+    "totalAudited": 11,
+    "perfectWcagCount": 4,
+    "nativeLlmsTxtCount": 5,
     "totalErrors": 23,
     "totalWarnings": 9
   },
   "entries": [
-    {
-      "domain": "siteready.agiscorecard.com",
-      "url": "https://siteready.agiscorecard.com/",
-      "origin": "https://siteready.agiscorecard.com",
-      "title": "SiteReady AI \\(by AGI Scorecard\\) — Check Your Site's AI-Agent, llms.txt v2.1 & WCAG 2.2 Readiness",
-      "passedChecks": 6,
-      "totalChecks": 6,
-      "errors": 0,
-      "warnings": 0,
-      "verifiedLinks": 20,
-      "sectionsCount": 3,
-      "hasNativeLlmsTxt": true,
-      "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:47.617Z"
-    },
     {
       "domain": "example.com",
       "url": "https://example.com/",
@@ -38,7 +23,7 @@
       "sectionsCount": 0,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:48.013Z"
+      "auditedAt": "2026-12-16T21:47:46.667Z"
     },
     {
       "domain": "www.iana.org",
@@ -53,7 +38,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:48.146Z"
+      "auditedAt": "2026-12-16T21:47:46.743Z"
     },
     {
       "domain": "www.w3.org",
@@ -68,7 +53,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:48.407Z"
+      "auditedAt": "2026-12-16T21:47:46.927Z"
     },
     {
       "domain": "developer.mozilla.org",
@@ -83,7 +68,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:48.681Z"
+      "auditedAt": "2026-12-16T21:47:47.213Z"
     },
     {
       "domain": "nodejs.org",
@@ -98,7 +83,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:49.258Z"
+      "auditedAt": "2026-12-16T21:47:47.533Z"
     },
     {
       "domain": "www.python.org",
@@ -113,7 +98,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:49.511Z"
+      "auditedAt": "2026-12-16T21:47:47.632Z"
     },
     {
       "domain": "astro.build",
@@ -128,7 +113,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": false,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:49.666Z"
+      "auditedAt": "2026-12-16T21:47:47.828Z"
     },
     {
       "domain": "vite.dev",
@@ -143,7 +128,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:50.034Z"
+      "auditedAt": "2026-12-16T21:47:48.074Z"
     },
     {
       "domain": "react.dev",
@@ -158,7 +143,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:50.453Z"
+      "auditedAt": "2026-12-16T21:47:48.331Z"
     },
     {
       "domain": "svelte.dev",
@@ -173,7 +158,7 @@
       "sectionsCount": 3,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": false,
-      "auditedAt": "2026-12-16T06:37:50.815Z"
+      "auditedAt": "2026-12-16T21:47:48.527Z"
     },
     {
       "domain": "hono.dev",
@@ -188,7 +173,7 @@
       "sectionsCount": 2,
       "hasNativeLlmsTxt": true,
       "hasDeprecatedOptional": true,
-      "auditedAt": "2026-12-16T06:37:51.144Z"
+      "auditedAt": "2026-12-16T21:47:48.746Z"
     }
   ]
 }
