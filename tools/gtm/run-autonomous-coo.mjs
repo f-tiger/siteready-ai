@@ -36,6 +36,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkEnterpriseDenylistSync } from "../siteready-lead-radar/qualify-smb-target.mjs";
+import { sendReliableTelegram } from "./telegram-reliable.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(__dirname, "../..");
@@ -2353,50 +2354,34 @@ export async function sendCooTelegramFyi({
   chatId,
   dryRun = false,
   fetchFn,
+  ledgerFetchFn,
+  prodBaseUrl = "",
+  gtmAdminToken = "",
+  slot = "coo-daily",
+  force = false,
+  enableLedger = false,
 }) {
   if (dryRun) {
     return { sent: false, reason: "dry_run_mode" };
   }
-  const token = typeof botToken === "string" ? botToken.trim() : "";
-  const targetChat = typeof chatId === "string" ? chatId.trim() : "";
-  if (!token || !targetChat) {
-    return { sent: false, reason: "missing_telegram_credentials" };
-  }
-  const fetchImpl = fetchFn || globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    return { sent: false, reason: "fetch_unavailable" };
-  }
-
   const combinedText = netFunnelText
     ? `${receipt.text}\n\n${netFunnelText}`
     : receipt.text;
 
-  const payload = {
-    chat_id: targetChat,
+  return sendReliableTelegram({
     text: combinedText,
-    disable_web_page_preview: true,
-  };
-  if (receipt.replyMarkup) {
-    payload.reply_markup = receipt.replyMarkup;
-  }
-
-  try {
-    const res = await fetchImpl(
-      `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(6000),
-      }
-    );
-    return { sent: res.ok, status: res.status };
-  } catch (err) {
-    return {
-      sent: false,
-      reason: err instanceof Error ? err.message : String(err),
-    };
-  }
+    botToken,
+    chatId,
+    replyMarkup: receipt.replyMarkup || null,
+    fetchFn,
+    ledgerFetchFn,
+    prodBaseUrl,
+    gtmAdminToken,
+    slot,
+    source: `gh_coo_${slot}`,
+    force,
+    enableLedger,
+  });
 }
 
 /**
@@ -2808,6 +2793,15 @@ export async function runAutonomousCoo(options = {}) {
     chatId: telegramChatId,
     dryRun,
     fetchFn: options.telegramFetchFn || fetchImpl,
+    ledgerFetchFn: fetchImpl,
+    prodBaseUrl,
+    gtmAdminToken,
+    slot: mode === "sunday" ? "coo-sunday" : "coo-daily",
+    force: Boolean(options.forceTelegram),
+    enableLedger: Boolean(
+      options.enableLedger ??
+        (!dryRun && gtmAdminToken && !options.telegramFetchFn && !options.fetchFn && !options.db)
+    ),
   });
 
   const report = {
@@ -2890,6 +2884,7 @@ export function parseCliArgs(argv) {
   const opts = {
     mode: "daily",
     dryRun: false,
+    forceTelegram: false,
     nowIso: undefined,
     outPath: undefined,
     prodBaseUrl: undefined,
@@ -2904,6 +2899,8 @@ export function parseCliArgs(argv) {
       opts.mode = arg.slice("--mode=".length);
     } else if (arg === "--dry-run") {
       opts.dryRun = true;
+    } else if (arg === "--force-telegram") {
+      opts.forceTelegram = true;
     } else if (arg === "--now" && argv[i + 1]) {
       opts.nowIso = argv[i + 1];
       i += 1;
@@ -2951,6 +2948,21 @@ async function runCli() {
         2
       )}\n`
     );
+    const hasTgEnv = Boolean(
+      String(process.env.TELEGRAM_BOT_TOKEN || "").trim() &&
+        String(process.env.TELEGRAM_CRO_CHAT_ID || process.env.TELEGRAM_CHAT_ID || "").trim()
+    );
+    if (
+      !report.dryRun &&
+      hasTgEnv &&
+      !report.telegram?.sent &&
+      !report.telegram?.skipped
+    ) {
+      process.stderr.write(
+        `::error::[run-autonomous-coo] Telegram delivery failed for mode=${report.mode}: ${JSON.stringify(report.telegram)}\n`
+      );
+      process.exitCode = 1;
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     process.stderr.write(`[run-autonomous-coo] ABORT: ${msg}\n`);

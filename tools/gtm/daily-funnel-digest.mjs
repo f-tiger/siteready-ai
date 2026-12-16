@@ -33,6 +33,7 @@ import {
   DEFAULT_PROD_BASE_URL,
   compileOutreachPack,
 } from "./compile-outreach-pack.mjs";
+import { sendReliableTelegram } from "./telegram-reliable.mjs";
 
 export const GTM_SUB_VERTICALS = Object.freeze([
   "EBIKE",
@@ -572,9 +573,10 @@ export function formatMorningCroDigestText(report) {
     }
   }
 
+  const dailyQuotaLabel = Number.parseInt(String(process.env.GTM_DAILY_QUOTA || "20"), 10) || 20;
   const autoSendModeLabel =
     report.dispatchReadiness?.effective_mode === "LIVE_RESEND_ACTIVE"
-      ? "auto-send=ACTIVE · 09:00-18:00 UTC+8 <=10/day"
+      ? `auto-send=ACTIVE · 08:00-18:00 UTC+8 <=${dailyQuotaLabel}/day`
       : `auto-send=${report.dispatchReadiness?.effective_mode || "DRY_RUN"}`;
   lines.push(
     "",
@@ -628,34 +630,31 @@ export function formatEveningIcDigestText(report) {
   return lines.join("\n");
 }
 
-async function sendFounderTelegramDigest({ text, botToken, chatId, fetchFn }) {
-  const token = String(botToken || "").trim();
-  const chat = String(chatId || "").trim();
-  if (!token || !chat) {
-    return { sent: false, reason: "missing_telegram_credentials" };
-  }
-
-  const effectiveFetch = fetchFn ?? globalThis.fetch;
-  try {
-    const res = await effectiveFetch(
-      `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chat,
-          text,
-          disable_web_page_preview: true,
-        }),
-      }
-    );
-    return { sent: res.ok, status: res.status };
-  } catch (err) {
-    return {
-      sent: false,
-      reason: err instanceof Error ? err.message : String(err),
-    };
-  }
+async function sendFounderTelegramDigest({
+  text,
+  botToken,
+  chatId,
+  fetchFn,
+  ledgerFetchFn,
+  prodBaseUrl,
+  gtmAdminToken,
+  slot,
+  force = false,
+  enableLedger = false,
+}) {
+  return sendReliableTelegram({
+    text,
+    botToken,
+    chatId,
+    fetchFn,
+    ledgerFetchFn,
+    prodBaseUrl,
+    gtmAdminToken,
+    slot,
+    source: `gh_digest_${slot || "unknown"}`,
+    force,
+    enableLedger,
+  });
 }
 
 function buildEffectiveDispatchReadiness(telemetryDispatchReadiness, dryRun) {
@@ -884,6 +883,15 @@ export async function runDailyFunnelDigest(options = {}) {
         process.env.TELEGRAM_CRO_CHAT_ID ||
         process.env.TELEGRAM_CHAT_ID,
       fetchFn: options.telegramFetchFn ?? options.fetchFn,
+      ledgerFetchFn: options.telemetryFetchFn ?? options.fetchFn,
+      prodBaseUrl,
+      gtmAdminToken,
+      slot,
+      force: Boolean(options.forceTelegram),
+      enableLedger: Boolean(
+        options.enableLedger ??
+          (!dryRun && gtmAdminToken && !options.telegramFetchFn && !options.fetchFn)
+      ),
     });
 
     if (
@@ -922,6 +930,7 @@ function parseCliArgs(argv) {
   const opts = {
     slot: "morning-cro",
     dryRun: false,
+    forceTelegram: false,
     leadsInPath: undefined,
     outPath: undefined,
     prodBaseUrl: undefined,
@@ -936,6 +945,8 @@ function parseCliArgs(argv) {
       opts.slot = arg.slice("--slot=".length);
     } else if (arg === "--dry-run") {
       opts.dryRun = true;
+    } else if (arg === "--force-telegram") {
+      opts.forceTelegram = true;
     } else if (arg === "--leads-in" && argv[i + 1]) {
       opts.leadsInPath = argv[i + 1];
       i += 1;
@@ -977,6 +988,21 @@ async function runCli() {
         2
       )}\n`
     );
+    const hasTgEnv = Boolean(
+      String(process.env.TELEGRAM_BOT_TOKEN || "").trim() &&
+        String(process.env.TELEGRAM_CRO_CHAT_ID || process.env.TELEGRAM_CHAT_ID || "").trim()
+    );
+    if (
+      !report.dryRun &&
+      hasTgEnv &&
+      !report.telegram?.sent &&
+      !report.telegram?.skipped
+    ) {
+      process.stderr.write(
+        `::error::[daily-funnel-digest] Telegram delivery failed for slot=${report.slot}: ${JSON.stringify(report.telegram)}\n`
+      );
+      process.exitCode = 1;
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     process.stderr.write(`[daily-funnel-digest] ABORT: ${message}\n`);

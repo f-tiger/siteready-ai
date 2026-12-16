@@ -19,6 +19,12 @@ import {
   undoCooConfigMutation,
 } from "@/lib/gtm/ops-mutation-bounds";
 
+import {
+  type ScheduledTelegramSlot,
+  deliverEdgeScheduledSlot,
+  getBeijingClock,
+} from "@/lib/gtm/telegram-delivery-ledger";
+
 function jsonNoCookie(body: unknown, status: number): Response {
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
@@ -92,6 +98,7 @@ export type TelegramOpsCommandName =
   | "pause"
   | "resume"
   | "status"
+  | "digest"
   | "undo"
   | "lock"
   | "unlock";
@@ -113,6 +120,7 @@ export function parseTelegramOpsCommand(rawText: string): {
     cmd === "pause" ||
     cmd === "resume" ||
     cmd === "status" ||
+    cmd === "digest" ||
     cmd === "undo" ||
     cmd === "lock" ||
     cmd === "unlock"
@@ -601,6 +609,39 @@ export async function handleTelegramOpsPost(
     );
   }
 
+  if (parsed.command === "digest") {
+    const arg = parsed.args.trim().toLowerCase();
+    const clock = getBeijingClock();
+    const slot: ScheduledTelegramSlot =
+      arg === "evening" || arg === "evening-ic" || arg === "ic"
+        ? "evening-ic"
+        : arg === "coo"
+          ? clock.bjtDayOfWeek === 0
+            ? "coo-sunday"
+            : "coo-daily"
+          : arg === "morning" || arg === "morning-cro" || arg === "cro"
+            ? "morning-cro"
+            : clock.bjtHour >= 21
+              ? "evening-ic"
+              : "morning-cro";
+
+    const result = await deliverEdgeScheduledSlot(env, {
+      slot,
+      source: "founder_telegram_digest_cmd",
+      force: true,
+      fetchFn: options.fetchFn,
+    });
+    return jsonNoCookie(
+      {
+        ok: result.action === "sent",
+        command: "digest",
+        slot,
+        result,
+      },
+      result.action === "sent" ? 200 : 502
+    );
+  }
+
   return jsonNoCookie(
     {
       ok: true,
@@ -609,6 +650,7 @@ export async function handleTelegramOpsPost(
         "/pause [reason]",
         "/resume",
         "/status",
+        "/digest [morning|evening|coo]",
         "/undo [decision_id]",
         "/lock <cny_print|bfsg_risk|ecoback_de>",
         "/unlock",

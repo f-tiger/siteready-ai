@@ -72,6 +72,7 @@ import {
   enforceSeasonalHookWeightCaps,
   readOpsConfigFromDb,
 } from "./run-autonomous-coo.mjs";
+import { sendReliableTelegram } from "./telegram-reliable.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.resolve(__dirname, "../../migrations");
@@ -1784,6 +1785,52 @@ export async function runAutonomousCycle(options = {}) {
         maxDailyCap: options.maxDailyCap ?? Number(process.env.GTM_MAX_DAILY_CAP || 40),
       });
     }
+
+    // Send a concise Telegram completion receipt whenever real outreach emails are dispatched
+    // (deduped by Beijing day + sentTodayCount so empty catch-up runs never spam).
+    const sentNow = Number(cycleReport.dispatch?.sentCount ?? 0);
+    if (!dryRun && sentNow > 0 && !options.disableDispatchTelegram) {
+      const botToken = String(options.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+      const chatId = String(
+        options.telegramChatId ??
+          process.env.TELEGRAM_CRO_CHAT_ID ??
+          process.env.TELEGRAM_CHAT_ID ??
+          ""
+      ).trim();
+      const sentToday = Number(cycleReport.dispatch?.sentTodayCount ?? sentNow);
+      const dailyQuota = Number(cycleReport.dispatch?.dailyQuota ?? sentToday);
+      const failedNow = Number(cycleReport.dispatch?.failedCount ?? 0);
+      const sampleDomains = Array.isArray(cycleReport.dispatch?.dispatched)
+        ? cycleReport.dispatch.dispatched
+            .slice(0, 6)
+            .map((d) => String(d?.domain || "").trim())
+            .filter(Boolean)
+        : [];
+      const dispatchLines = [
+        `[SiteReady GTM · 外发完成回执]`,
+        `本轮成功发出: ${sentNow} 封 | 今日累计: ${sentToday}/${dailyQuota} | 失败: ${failedNow}`,
+        `发件域: ${validatedSender.senderDomain}`,
+      ];
+      if (sampleDomains.length > 0) {
+        dispatchLines.push(`首批送达样本: ${sampleDomains.join(", ")}${sentNow > sampleDomains.length ? ` (+${sentNow - sampleDomains.length} 家)` : ""}`);
+      }
+      dispatchLines.push(`回复 /status 或 /digest 可随时拉取最新 7 日净漏斗`);
+      cycleReport.dispatch.telegram = await sendReliableTelegram({
+        text: dispatchLines.join("\n"),
+        botToken,
+        chatId,
+        fetchFn: options.telegramFetchFn ?? options.fetchFn,
+        ledgerFetchFn: options.telemetryFetchFn ?? options.fetchFn,
+        prodBaseUrl,
+        gtmAdminToken,
+        slot: `dispatch-${sentToday}`,
+        source: "gh_gtm_loop_dispatch",
+        force: false,
+        enableLedger: Boolean(
+          options.enableLedger ?? (!dryRun && gtmAdminToken && !options.telegramFetchFn && !options.fetchFn)
+        ),
+      });
+    }
   }
 
   // ============================================================================
@@ -1842,29 +1889,22 @@ export async function runAutonomousCycle(options = {}) {
         ""
     ).trim();
 
-    if (!dryRun && botToken && chatId) {
-      const tgFetch = options.telegramFetchFn ?? options.fetchFn ?? globalThis.fetch;
-      try {
-        const res = await tgFetch(
-          `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: chatId,
-              text: statusCardText,
-              disable_web_page_preview: true,
-            }),
-            signal: AbortSignal.timeout(8_000),
-          }
-        );
-        telegramStatus = { sent: res.ok, status: res.status };
-      } catch (err) {
-        telegramStatus = {
-          sent: false,
-          reason: err instanceof Error ? err.message : String(err),
-        };
-      }
+    if (!dryRun && (botToken && chatId || gtmAdminToken)) {
+      telegramStatus = await sendReliableTelegram({
+        text: statusCardText,
+        botToken,
+        chatId,
+        fetchFn: options.telegramFetchFn ?? options.fetchFn,
+        ledgerFetchFn: options.telemetryFetchFn ?? options.fetchFn,
+        prodBaseUrl,
+        gtmAdminToken,
+        slot: "evening-ic",
+        source: "gh_gtm_loop_governance",
+        force: Boolean(options.forceTelegram),
+        enableLedger: Boolean(
+          options.enableLedger ?? (!dryRun && gtmAdminToken && !options.telegramFetchFn && !options.fetchFn)
+        ),
+      });
     }
 
     cycleReport.governance = {

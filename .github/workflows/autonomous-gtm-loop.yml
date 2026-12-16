@@ -113,7 +113,7 @@ jobs:
                 url: targetUrl,
                 secret_token: secret,
                 drop_pending_updates: false,
-                allowed_updates: ["message", "edited_message"]
+                allowed_updates: ["message", "edited_message", "callback_query"]
               })
             });
             const setJson = await setRes.json().catch(() => ({}));
@@ -277,6 +277,32 @@ jobs:
             node tools/gtm/run-autonomous-cycle.mjs \
               --slot dispatch \
               --out "/tmp/autonomous-gtm-artifacts/catchup-dispatch-report.json"
+          fi
+
+          # Idempotent cross-workflow Telegram digest catch-up:
+          # if GitHub Actions dropped or delayed gtm-governance-cron / autonomous-coo-cron, trigger Edge to deliver any overdue UTC+8 digest slot once.
+          if [ "${EVENT_NAME}" = "schedule" ] && [ -z "${DRY_FLAG}" ] && [ -n "${GTM_ADMIN_TOKEN}" ]; then
+            echo "[autonomous-gtm-loop] Checking Edge Telegram digest catch-up for overdue UTC+8 slots..."
+            node --input-type=module -e '
+              const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
+              const token = (process.env.GTM_ADMIN_TOKEN || "").trim();
+              try {
+                const res = await fetch(`${origin}/api/internal/telegram-digest`, {
+                  method: "POST",
+                  headers: {
+                    "Authorization": `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                    "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-GtmLoopCatchup/1.0"
+                  },
+                  body: JSON.stringify({ action: "catchup_due_slots", source: "gh_gtm_loop_catchup" }),
+                  signal: AbortSignal.timeout(15000)
+                });
+                const body = await res.json().catch(() => ({}));
+                console.log("[telegram-catchup]", JSON.stringify({ status: res.status, ...body }));
+              } catch (err) {
+                console.log("[telegram-catchup] non-fatal warning:", err instanceof Error ? err.message : String(err));
+              }
+            '
           fi
 
       - name: Upload Autonomous GTM Cycle Report

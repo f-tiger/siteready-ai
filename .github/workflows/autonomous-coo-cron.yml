@@ -4,8 +4,12 @@ on:
   schedule:
     # 22:05 UTC+8 Monday–Saturday (14:05 UTC) — Daily Autonomous COO bounded tuning & regression watchdog
     - cron: "5 14 * * 1-6"
+    # 22:37 UTC+8 Monday–Saturday (14:37 UTC, off-peak backup) — Idempotent catch-up if 14:05 UTC is delayed/dropped
+    - cron: "37 14 * * 1-6"
     # 21:00 UTC+8 Sunday (13:00 UTC) — Sunday Deep Strategic COO vertical quota rebalance & seasonal pivot
     - cron: "0 13 * * 0"
+    # 21:37 UTC+8 Sunday (13:37 UTC, off-peak backup) — Idempotent catch-up if 13:00 UTC is delayed/dropped
+    - cron: "37 13 * * 0"
   workflow_dispatch:
     inputs:
       mode:
@@ -56,6 +60,8 @@ jobs:
 
       - name: Execute Unattended Autonomous COO Cycle
         env:
+          NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
+          EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
@@ -75,7 +81,7 @@ jobs:
         run: |
           mkdir -p /tmp/autonomous-coo-artifacts
           MODE="daily"
-          if [ "${EVENT_SCHEDULE}" = "0 13 * * 0" ]; then
+          if [ "${EVENT_SCHEDULE}" = "0 13 * * 0" ] || [ "${EVENT_SCHEDULE}" = "37 13 * * 0" ]; then
             MODE="sunday"
           elif [ -n "${INPUT_MODE}" ]; then
             MODE="${INPUT_MODE}"
@@ -87,9 +93,15 @@ jobs:
             DRY_FLAG="--dry-run"
           fi
 
+          FORCE_TG_FLAG=""
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -z "${DRY_FLAG}" ]; then
+            FORCE_TG_FLAG="--force-telegram"
+          fi
+
           node tools/gtm/run-autonomous-coo.mjs \
             --mode "${MODE}" \
             ${DRY_FLAG} \
+            ${FORCE_TG_FLAG} \
             --out "/tmp/autonomous-coo-artifacts/coo-${MODE}-decision.json"
 
       - name: Upload Autonomous COO Decision Report Artifact

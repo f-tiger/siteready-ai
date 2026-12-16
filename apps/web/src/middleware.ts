@@ -1,5 +1,6 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { type NextFetchEvent, type NextRequest, NextResponse } from "next/server";
 import { resolveDppEnv } from "@/lib/dpp/runtime";
+import { maybeScheduleEdgeTelegramWatchdog } from "@/lib/gtm/telegram-delivery-ledger";
 import {
   buildCookieFreeDppHeaders,
   extractEffectiveRequestHost,
@@ -138,7 +139,10 @@ function applyDppHeadersToNextResponse(
   return res;
 }
 
-export async function middleware(req: NextRequest): Promise<Response> {
+export async function middleware(
+  req: NextRequest,
+  event?: NextFetchEvent
+): Promise<Response> {
   const { pathname, searchParams } = req.nextUrl;
 
   // Never intercept Next.js static chunks
@@ -292,6 +296,10 @@ export async function middleware(req: NextRequest): Promise<Response> {
 
   // Non-GS1 public marketing, guide, micro-tool, core API, and fleet-account routes
   if (!isGs1Path) {
+    maybeScheduleEdgeTelegramWatchdog({
+      pathname,
+      waitUntil: event ? (promise) => event.waitUntil(promise) : null,
+    });
     await maybeCaptureMiddlewarePreScanFunnelHit(req);
     const referer = req.headers.get("referer");
     const utmSource = searchParams.get("utm_source");
