@@ -19,7 +19,6 @@ import dns from "node:dns";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  PRIORITY_INSPECTION_PATHS,
   runAutoGscVerifyAndSubmit,
   validateSitemapXmlPurity,
 } from "./auto-gsc-verify-and-submit.mjs";
@@ -255,17 +254,8 @@ export async function runFleetPostDeployIndexSync(options = {}) {
     gscSummary = { status: "SKIPPED_CUSTOM_FETCH", detail: "skipped_under_mock_fetch" };
   } else {
     try {
-      const expandedPriorityPaths = [
-        "/",
-        "/ai-agent-readiness-checker",
-        "/eu-battery-passport-qr-generator",
-        "/bfsg-accessibility-checker",
-        ...PRIORITY_INSPECTION_PATHS,
-      ].slice(0, 12);
-
       const gscOut = await runAutoGscVerifyAndSubmit({
         dryRun: false,
-        inspectionPaths: expandedPriorityPaths,
       });
       gscSummary = {
         status: String(gscOut?.status || (gscOut?.ok ? "OK" : "DEGRADED")),
