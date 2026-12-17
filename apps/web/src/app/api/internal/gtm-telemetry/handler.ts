@@ -2321,6 +2321,181 @@ async function handleGtmTelemetryActionPost(
     );
   }
 
+  if (action === "enqueue_ready_cn_hk") {
+    const rawNowOverride = obj.now_iso ?? obj.nowIso;
+    const effectiveNowIso =
+      typeof rawNowOverride === "string" && Number.isFinite(Date.parse(rawNowOverride))
+        ? new Date(Date.parse(rawNowOverride)).toISOString()
+        : nowIso;
+    const baseNowMs = Date.parse(effectiveNowIso);
+    const refDate = new Date(baseNowMs);
+    const dayStartMs = Date.UTC(
+      refDate.getUTCFullYear(),
+      refDate.getUTCMonth(),
+      refDate.getUTCDate(),
+      0,
+      0,
+      0,
+      0
+    );
+    const dayStartIso = new Date(dayStartMs).toISOString();
+    const dayEndIso = new Date(dayStartMs + 86_400_000).toISOString();
+
+    const autonomyState = await getOrInitAutonomyState(env.DB_EU, env, effectiveNowIso);
+    const warmup = computeDailyWarmupQuota({
+      warmupStartedAt: autonomyState.warmup_started_at,
+      nowIso: effectiveNowIso,
+      maxDailyCap: env.GTM_MAX_DAILY_CAP,
+    });
+    const rawDailyQuotaOverride = Number(obj.daily_quota ?? obj.dailyQuota);
+    const dailyQuota =
+      Number.isFinite(rawDailyQuotaOverride) && rawDailyQuotaOverride >= 1
+        ? Math.min(50, Math.trunc(rawDailyQuotaOverride))
+        : Math.max(1, warmup.dailyQuota);
+
+    const rawStaggerMs = Number(obj.stagger_ms ?? obj.staggerMs);
+    const staggerIntervalMs =
+      Number.isFinite(rawStaggerMs) && rawStaggerMs >= 0
+        ? Math.min(3_600_000, Math.trunc(rawStaggerMs))
+        : 5 * 60_000;
+
+    const [readyRes, sentTodayRow] = await Promise.all([
+      env.DB_EU.prepare(
+        `SELECT
+          l.domain,
+          l.brand_name,
+          l.entity_region,
+          l.contact_email,
+          l.flagship_sku,
+          l.wcag_critical_count,
+          l.mx_valid,
+          l.outreach_channel,
+          l.outreach_status
+        FROM gtm_leads l
+        WHERE l.entity_region = 'CN_HK'
+          AND l.mx_valid = 1
+          AND l.outreach_channel = 'EMAIL_AND_LINKEDIN'
+          AND l.outreach_status IN ('READY', 'NEW')
+          AND l.contact_email IS NOT NULL
+          AND TRIM(l.contact_email) != ''
+          AND NOT EXISTS (
+            SELECT 1 FROM gtm_send_queue q
+            WHERE q.domain = l.domain AND q.step_type = 'INITIAL_CNY_AUDIT'
+          )
+        ORDER BY l.updated_at ASC, l.domain ASC
+        LIMIT 100`
+      ).all<{
+        domain: string;
+        brand_name: string | null;
+        entity_region: string | null;
+        contact_email: string | null;
+        flagship_sku: string | null;
+        wcag_critical_count: number | null;
+        mx_valid: number;
+        outreach_channel: string | null;
+        outreach_status: string | null;
+      }>(),
+      env.DB_EU.prepare(
+        "SELECT COUNT(*) AS cnt FROM gtm_send_queue WHERE status = 'SENT' AND sent_at >= ? AND sent_at < ?"
+      )
+        .bind(dayStartIso, dayEndIso)
+        .first<{ cnt: number }>(),
+    ]);
+
+    const sentTodayCount = Number(sentTodayRow?.cnt ?? 0);
+    const day0Capacity = Math.max(0, dailyQuota - sentTodayCount);
+
+    let enqueuedCount = 0;
+    let skippedCount = 0;
+
+    for (const row of readyRes.results ?? []) {
+      const cleanDomain = normalizeDomainSlug(row.domain) ?? "";
+      const normEmail = String(row.contact_email ?? "").trim().toLowerCase();
+      const brandName = typeof row.brand_name === "string" ? row.brand_name : null;
+
+      if (
+        !cleanDomain ||
+        !normEmail ||
+        String(row.entity_region ?? "").trim().toUpperCase() !== "CN_HK" ||
+        String(row.outreach_channel ?? "").trim().toUpperCase() !== "EMAIL_AND_LINKEDIN" ||
+        Number(row.mx_valid ?? 0) !== 1 ||
+        Boolean(brandName && brandName.includes("思格"))
+      ) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const wcagCount = Math.max(1, Number(row.wcag_critical_count ?? 3) || 3);
+      let tpl;
+      try {
+        tpl = await buildDripEmailTemplate({
+          stepType: "INITIAL_CNY_AUDIT",
+          domain: cleanDomain,
+          recipientEmail: normEmail,
+          entityRegion: "CN_HK",
+          brandName,
+          flagshipSku: row.flagship_sku || "SKU",
+          wcagCriticalCount: wcagCount,
+          env,
+        });
+      } catch {
+        skippedCount += 1;
+        continue;
+      }
+
+      const slotCursor = enqueuedCount;
+      let dayOffset = 0;
+      let slotInDay = 0;
+      if (slotCursor < day0Capacity) {
+        dayOffset = 0;
+        slotInDay = slotCursor;
+      } else {
+        const overflowIdx = slotCursor - day0Capacity;
+        dayOffset = 1 + Math.floor(overflowIdx / dailyQuota);
+        slotInDay = overflowIdx % dailyQuota;
+      }
+      const scheduledBaseMs =
+        dayOffset === 0 ? baseNowMs : dayStartMs + dayOffset * 86_400_000;
+      const scheduledForIso = new Date(
+        scheduledBaseMs + slotInDay * staggerIntervalMs
+      ).toISOString();
+
+      const enqueueRes = await enqueueStepIfEligible(
+        env.DB_EU,
+        {
+          queueId: `q_init_ready_${cleanDomain}`,
+          domain: cleanDomain,
+          recipientEmail: tpl.recipientEmail,
+          stepType: "INITIAL_CNY_AUDIT",
+          subject: tpl.subject,
+          textBody: tpl.textBody,
+          scheduledFor: scheduledForIso,
+          nowIso: effectiveNowIso,
+          allowWithoutLeadRow: false,
+        },
+        env
+      );
+
+      if (enqueueRes.enqueued) {
+        enqueuedCount += 1;
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    return jsonNoCookie(
+      {
+        ok: true,
+        action,
+        candidateCount: (readyRes.results ?? []).length,
+        enqueuedCount,
+        skippedCount,
+        dailyWarmupQuota: dailyQuota,
+      },
+      200
+    );
+  }
+
   if (action === "update_weights") {
     const current = await getOrInitAutonomyState(env.DB_EU, env, nowIso);
     const nestedWeights =

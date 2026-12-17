@@ -315,6 +315,66 @@ export default function HomePage() {
             </p>
           </Link>
         </section>
+
+        <section
+          aria-labelledby="eu-dpp-bfsg-hub-heading"
+          className="mt-12 rounded-2xl border border-emerald-500/30 bg-slate-900/70 p-6 sm:p-8 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 id="eu-dpp-bfsg-hub-heading" className="text-xl font-bold text-white">
+                EU Battery Passport (Regulation 2023/1542) &amp; German § 14 BFSG Suite
+              </h2>
+              <p className="text-sm text-slate-300 mt-1">
+                Direct entry points to pre-press GS1 QR validators, German Art. 41 supplier BOM checks, and WCAG 2.2 / BFSG tools.
+              </p>
+            </div>
+            <Link
+              href="/eu-battery"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 transition"
+            >
+              Open EU Battery Hub ($79 Pre-Lock / $499 Live)
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+            <Link href="/eu-battery" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-emerald-400 transition">
+              <div className="font-semibold text-white">EU Battery DPP Pricing &amp; Live Host</div>
+              <div className="text-xs text-slate-400 mt-1">GS1 Digital Link /01/ passport + BYOC / Cloudflare Worker export</div>
+            </Link>
+            <Link href="/eu-battery-passport-qr-generator" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-emerald-400 transition">
+              <div className="font-semibold text-white">EU Battery Passport QR Generator</div>
+              <div className="text-xs text-slate-400 mt-1">Create Annex XIII GTIN-14 GS1 Digital Link labels &amp; CMYK K100 EPS</div>
+            </Link>
+            <Link href="/eu-battery/tools/gs1-battery-qr-checker" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-emerald-400 transition">
+              <div className="font-semibold text-white">GS1 Battery QR &amp; CMYK Checker</div>
+              <div className="text-xs text-slate-400 mt-1">Free Modulo-10 check digit, &gt;=12mm print &amp; K100 pre-press validation</div>
+            </Link>
+            <Link href="/bfsg-accessibility-checker" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-indigo-400 transition">
+              <div className="font-semibold text-white">German § 14 BFSG Accessibility Checker</div>
+              <div className="text-xs text-slate-400 mt-1">Audit e-commerce storefronts against EAA &amp; WCAG 2.2 AA rules</div>
+            </Link>
+            <Link href="/eu-battery/tools/bfsg-statement-generator" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-indigo-400 transition">
+              <div className="font-semibold text-white">§ 14 BFSG Barrierefreiheitserklärung</div>
+              <div className="text-xs text-slate-400 mt-1">Free bilingual DE/EN statutory accessibility declaration builder</div>
+            </Link>
+            <Link href="/de/lieferanten-batteriepass-check" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-emerald-400 transition">
+              <div className="font-semibold text-white">DE Art. 41 Lieferanten-Batteriepass Check</div>
+              <div className="text-xs text-slate-400 mt-1">German importer BOM readiness check for LMT &amp; &gt;2kWh batteries</div>
+            </Link>
+            <Link href="/eu-battery/guides/de/lmt-ebike-battery-passport-2027" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-slate-600 transition">
+              <div className="font-semibold text-white">DE Guide: LMT E-Bike Batteriepass 2027</div>
+              <div className="text-xs text-slate-400 mt-1">Annex XIII mandatory fields &amp; 2027-02-18 customs readiness</div>
+            </Link>
+            <Link href="/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-slate-600 transition">
+              <div className="font-semibold text-white">DE Guide: Heimspeicher &gt;2kWh DPP Checkliste</div>
+              <div className="text-xs text-slate-400 mt-1">Stationary residential storage passport &amp; QR carrier obligations</div>
+            </Link>
+            <Link href="/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense" className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 hover:border-slate-600 transition">
+              <div className="font-semibold text-white">DE Guide: Shop § 14 BFSG Abmahnschutz</div>
+              <div className="text-xs text-slate-400 mt-1">Remediation priorities for German Shopify &amp; WooCommerce D2C</div>
+            </Link>
+          </div>
+        </section>
       </main>
 
       <SiteFooter />

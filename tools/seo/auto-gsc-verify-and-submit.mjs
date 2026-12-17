@@ -52,6 +52,19 @@ export const PRIORITY_INSPECTION_PATHS = Object.freeze([
   "/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense",
 ]);
 
+export const GETECOBACK_PRIORITY_INSPECTION_PATHS = Object.freeze([
+  "/",
+  "/waeschetrockner-oder-luftentfeuchter.html",
+  "/stromtarif-werkstatt.html",
+  "/guide/smarte-heizkoerperthermostate-lohnen-sich.html",
+  "/guide/schmidbauer-infrarotheizung-test.html",
+  "/guide/koenighaus-p600-eco-infrarotheizung-test.html",
+  "/guide/meaco-dd8l-junior-test.html",
+  "/guide/meacodry-arete-one-test.html",
+  "/guide/luftbefeuchter-ratgeber.html",
+  "/guide/heizung-20-qm.html",
+]);
+
 const NEGATIVE_ICP_DOMAINS = Object.freeze([
   "ecoflow.com",
   "anker.com",
@@ -821,7 +834,9 @@ function buildDefaultDomainTargets(env, prodBaseUrl) {
           propertyId: "sc-domain:getecoback.com",
           sitemapUrl: "https://getecoback.com/sitemap.xml",
           enableIndexNow: false,
-          runUrlInspection: false,
+          runUrlInspection: true,
+          inspectionBaseUrl: "https://getecoback.com",
+          inspectionPaths: GETECOBACK_PRIORITY_INSPECTION_PATHS,
         },
       ],
     },
@@ -897,7 +912,13 @@ export async function runAutoGscVerifyAndSubmit(options = {}) {
           inspection_summary_json: JSON.stringify({
             mode: "dry_run",
             purityChecked: dryPurity.pure,
-            plannedInspectionCount: sm.runUrlInspection ? inspectionPaths.length : 0,
+            plannedInspectionCount: sm.runUrlInspection
+              ? (Array.isArray(options.inspectionPaths)
+                  ? options.inspectionPaths.length
+                  : Array.isArray(sm.inspectionPaths)
+                    ? sm.inspectionPaths.length
+                    : inspectionPaths.length)
+              : 0,
           }),
           created_at: nowIso,
         });
@@ -1304,10 +1325,19 @@ export async function runAutoGscVerifyAndSubmit(options = {}) {
 
       // Step C: Quota-Safe Top-10 Priority Commercial URL Inspection
       if (ownershipVerified && sm.runUrlInspection) {
-        for (const relOrAbsPath of inspectionPaths.slice(0, 10)) {
+        const smInspectionPaths = Array.isArray(options.inspectionPaths)
+          ? options.inspectionPaths
+          : Array.isArray(sm.inspectionPaths)
+            ? sm.inspectionPaths
+            : inspectionPaths;
+        const smInspectionBaseUrl = String(sm.inspectionBaseUrl || prodBaseUrl)
+          .trim()
+          .replace(/\/+$/, "");
+
+        for (const relOrAbsPath of smInspectionPaths.slice(0, 10)) {
           const inspectionUrl = /^https?:\/\//i.test(relOrAbsPath)
             ? relOrAbsPath
-            : `${prodBaseUrl}${relOrAbsPath.startsWith("/") ? relOrAbsPath : `/${relOrAbsPath}`}`;
+            : `${smInspectionBaseUrl}${relOrAbsPath.startsWith("/") ? relOrAbsPath : `/${relOrAbsPath}`}`;
 
           if (isNegativeIcpLeak(inspectionUrl)) {
             continue;

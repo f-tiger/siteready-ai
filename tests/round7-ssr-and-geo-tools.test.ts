@@ -474,4 +474,15 @@ describe("Round-7 Track 2: Trilingual SSR Micro-Tools, 80-Word Citation Capsules
       }
     }
   });
+
+  it("renders instant live GS1 QR & CMYK preview on /eu-battery/tools/gs1-battery-qr-checker even without query params", async () => {
+    const defaultEl = await Gs1BatteryQrCheckerPage({
+      searchParams: Promise.resolve({}),
+    });
+    const html = renderToStaticMarkup(defaultEl);
+    expect(html).toContain('data-gs1-preview-mode="instant_demo"');
+    expect(html).toContain('data-gs1-check-result="PASS"');
+    expect(html).toContain("/01/06291041500213/21/SN-2027-001");
+    expect(html).toContain("/eu-battery?lock_mode=pre_cny");
+  });
 });
