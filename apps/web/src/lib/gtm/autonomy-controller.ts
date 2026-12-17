@@ -1102,6 +1102,18 @@ export async function enqueueStepIfEligible(
     };
   }
 
+  const recipientLocalPart = (normalizedEmail.split("@")[0] ?? "").toLowerCase();
+  if (
+    /^(?:no-?reply|do-?not-?reply|postmaster|mailer-daemon|bounces?|abuse)$/.test(
+      recipientLocalPart
+    )
+  ) {
+    return {
+      enqueued: false,
+      reason: "invalid_recipient_email",
+    };
+  }
+
   const recipientEmailDomain = normalizedEmail.split("@")[1] ?? "";
   if (checkGtmNegativeIcp(recipientEmailDomain).outOfScope) {
     return {
@@ -1180,6 +1192,22 @@ export async function enqueueStepIfEligible(
   }
 
   if (await isSuppressed(db, normalizedDomain, normalizedEmail)) {
+    return {
+      enqueued: false,
+      domain: normalizedDomain,
+      stepType: job.stepType,
+      reason: "suppressed",
+    };
+  }
+
+  const priorBounce = await db
+    .prepare(
+      "SELECT queue_id FROM gtm_send_queue WHERE status = 'FAILED_BOUNCE' AND (domain = ? OR LOWER(recipient_email) = ?) LIMIT 1"
+    )
+    .bind(normalizedDomain, normalizedEmail)
+    .first<{ queue_id: string }>()
+    .catch(() => null);
+  if (priorBounce?.queue_id) {
     return {
       enqueued: false,
       domain: normalizedDomain,

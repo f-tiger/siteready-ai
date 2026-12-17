@@ -921,8 +921,17 @@ export async function handleGtmTelemetryGet(
     env.DB_EU.prepare("SELECT domain FROM gtm_public_optouts LIMIT 5000")
       .all<{ domain: string }>()
       .catch(() => ({ results: [] })),
-    env.DB_EU.prepare("SELECT system_paused, pause_reason, warmup_started_at FROM gtm_autonomy_state WHERE singleton_id = 1")
-      .first<{ system_paused: number; pause_reason: string | null; warmup_started_at: string | null }>()
+    env.DB_EU.prepare(
+      "SELECT system_paused, pause_reason, warmup_started_at, sent_rolling_50, bounced_rolling_50, complaints_total FROM gtm_autonomy_state WHERE singleton_id = 1"
+    )
+      .first<{
+        system_paused: number;
+        pause_reason: string | null;
+        warmup_started_at: string | null;
+        sent_rolling_50?: number;
+        bounced_rolling_50?: number;
+        complaints_total?: number;
+      }>()
       .catch(() => null),
     env.DB_EU.prepare(
       `SELECT
@@ -950,6 +959,11 @@ export async function handleGtmTelemetryGet(
   const liveDispatchDisabledByFlag =
     rawLiveDispatchFlag === "false" || rawLiveDispatchFlag === "0" || rawLiveDispatchFlag === "off";
   const systemPaused = Number(autonomyPausedRow?.system_paused ?? 0) === 1;
+  const sentRolling50 = Number(autonomyPausedRow?.sent_rolling_50 ?? 0);
+  const bouncedRolling50 = Number(autonomyPausedRow?.bounced_rolling_50 ?? 0);
+  const complaintsTotal = Number(autonomyPausedRow?.complaints_total ?? 0);
+  const rolling50BounceRatePct =
+    sentRolling50 > 0 ? Number(((bouncedRolling50 / sentRolling50) * 100).toFixed(2)) : 0;
   const liveProviderSentCount = Number(queueDeliveryModeRow?.live_provider_sent ?? 0);
   const dryRunProviderSentCount = Number(queueDeliveryModeRow?.dryrun_provider_sent ?? 0);
 
@@ -961,6 +975,10 @@ export async function handleGtmTelemetryGet(
     system_paused: systemPaused,
     pause_reason: autonomyPausedRow?.pause_reason ?? null,
     warmup_started_at: autonomyPausedRow?.warmup_started_at ?? null,
+    sent_rolling_50: sentRolling50,
+    bounced_rolling_50: bouncedRolling50,
+    rolling_50_bounce_rate_pct: rolling50BounceRatePct,
+    complaints_total: complaintsTotal,
     outreach_from_email: env.OUTREACH_FROM_EMAIL?.trim() || null,
     observed_live_resend_deliveries: liveProviderSentCount,
     observed_dry_run_deliveries: dryRunProviderSentCount,

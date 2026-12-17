@@ -430,6 +430,125 @@ export default function EuBatteryLandingPage() {
           <EuBatteryCheckoutForm />
         </section>
 
+        {/* Internal SEO Authority Hub: Free Interactive Pre-Checks & Importer Tools */}
+        <section
+          id="free-compliance-tools"
+          aria-labelledby="free-tools-heading"
+          className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/50 p-6 sm:p-8"
+        >
+          <div className="space-y-1.5">
+            <h2 id="free-tools-heading" className="text-2xl font-bold text-white">
+              Free EU Battery Passport, German § 14 BFSG &amp; Importer Pre-Check Tools
+            </h2>
+            <p className="text-sm text-slate-300">
+              Verify your GTIN-14 check digit, print-house CMYK K100 QR sizing, German{" "}
+              <em>Barrierefreiheitsstärkungsgesetz</em> (BFSG) storefront readiness, and supplier
+              compliance before locking your carton die-line.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
+            <Link
+              href="/eu-battery-passport-qr-generator"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-indigo-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-indigo-300 block">
+                CMYK K100 Battery QR Generator →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Preview pure-black <code>0 0 0 1 setcmykcolor</code> GS1 Digital Link QR geometry
+                (&ge;12 mm) for cartons and laser plates.
+              </span>
+            </Link>
+            <Link
+              href="/eu-battery/tools/gs1-battery-qr-checker"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-indigo-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-indigo-300 block">
+                GS1 GTIN-14 &amp; Digital Link Checker →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Validate Mod-10 check digits and <code>/01/GTIN/21/SN</code> or{" "}
+                <code>/10/BATCH</code> syntax under Art. 77.
+              </span>
+            </Link>
+            <Link
+              href="/de/lieferanten-batteriepass-check"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-emerald-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-emerald-300 block">
+                DE Händler &amp; Importeur Lieferanten-Check →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Für deutsche E-Bike- &amp; Speicher-Händler: OEM-Lieferanten vor dem 18.02.2027 auf
+                EU-Batteriepass- &amp; BFSG-Pflichten prüfen.
+              </span>
+            </Link>
+            <Link
+              href="/bfsg-accessibility-checker"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-indigo-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-indigo-300 block">
+                German BFSG &amp; WCAG 2.2 AA Storefront Checker →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Scan Shopify, WooCommerce, or Shoplazza D2C storefronts for machine-testable WCAG
+                2.2 AA &amp; § 14 BFSG gaps.
+              </span>
+            </Link>
+            <Link
+              href="/eu-battery/tools/bfsg-statement-generator"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-indigo-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-indigo-300 block">
+                Free § 14 BFSG Statement Generator (DE/EN) →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Compile a bilingual German &amp; English accessibility statement draft with market
+                surveillance authority references.
+              </span>
+            </Link>
+            <Link
+              href="/ai-agent-readiness-checker"
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 hover:border-sky-400/60 transition space-y-1.5"
+            >
+              <span className="font-bold text-sky-300 block">
+                AI Agent &amp; llms.txt v2.1 Readiness Checker →
+              </span>
+              <span className="text-xs text-slate-300 block leading-relaxed">
+                Audit whether European B2B procurement agents can parse your technical battery and
+                storefront specs.
+              </span>
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 pt-2 border-t border-slate-800/80 text-xs text-slate-300">
+            <span className="font-semibold text-slate-200">Deep-Dive Implementation Guides:</span>
+            <Link
+              href="/eu-battery/guides/de/lmt-ebike-battery-passport-2027"
+              className="underline hover:text-white"
+            >
+              LMT E-Bike Battery Passport 2027 (DE)
+            </Link>
+            <Link
+              href="/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist"
+              className="underline hover:text-white"
+            >
+              &gt;2kWh Balcony Storage DPP Checklist (DE)
+            </Link>
+            <Link
+              href="/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense"
+              className="underline hover:text-white"
+            >
+              Shopify/WooCommerce BFSG Abmahnung Defense (DE)
+            </Link>
+            <Link
+              href="/eu-battery/guides/en/eu-battery-dpp-cost-comparison-matrix"
+              className="underline hover:text-white"
+            >
+              EU Battery DPP Cost Matrix (EN)
+            </Link>
+          </div>
+        </section>
+
         {/* FAQ */}
         <section aria-labelledby="eu-dpp-faq-heading" className="max-w-4xl mx-auto space-y-4">
           <h2 id="eu-dpp-faq-heading" className="text-2xl font-bold text-white text-center">

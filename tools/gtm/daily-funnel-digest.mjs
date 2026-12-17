@@ -527,9 +527,18 @@ export function formatMorningCroDigestText(report) {
   }
   if (report.dispatchReadiness) {
     const dr = report.dispatchReadiness;
+    const bounceMeta =
+      typeof dr.rolling_50_bounce_rate_pct === "number"
+        ? ` | bounce_50=${dr.rolling_50_bounce_rate_pct}% (${dr.bounced_rolling_50 ?? 0}/${dr.sent_rolling_50 ?? 0})`
+        : "";
     lines.push(
-      `Dispatch Readiness: ${dr.effective_mode} (RESEND_API_KEY=${dr.resend_api_key_ready ? "ACTIVE" : "DRY_RUN_UNSET"} | GTM_LIVE_DISPATCH_ENABLED=${dr.live_dispatch_flag_active ? "ACTIVE" : "OFF"} | paused=${dr.system_paused ? "YES" : "NO"})`
+      `Dispatch Readiness: ${dr.effective_mode} (RESEND_API_KEY=${dr.resend_api_key_ready ? "ACTIVE" : "DRY_RUN_UNSET"} | GTM_LIVE_DISPATCH_ENABLED=${dr.live_dispatch_flag_active ? "ACTIVE" : "OFF"} | paused=${dr.system_paused ? "YES" : "NO"}${bounceMeta})`
     );
+    if (dr.system_paused) {
+      lines.push(
+        `[ALERT][CIRCUIT BREAKER PAUSED] Outbound GTM queue is HALTED: ${dr.pause_reason || "system_paused=1"}. Run bounce hygiene before unpausing.`
+      );
+    }
   }
   if (report.queueSummary) {
     const qs = report.queueSummary;
@@ -602,6 +611,12 @@ export function formatEveningIcDigestText(report) {
     `Thresholds: sends>=${report.thresholds.stopLossSends} (0 dwell) | views>=${report.thresholds.stopLossViews} (0 sample/checkout)`,
     "",
   ];
+  if (report.dispatchReadiness?.system_paused) {
+    lines.push(
+      `[ALERT][CIRCUIT BREAKER PAUSED] ${report.dispatchReadiness.pause_reason || "system_paused=1"}`,
+      ""
+    );
+  }
   if (report.netFunnelSixLines?.text) {
     lines.push(report.netFunnelSixLines.text, "");
   }

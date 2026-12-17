@@ -494,7 +494,9 @@ describe("Round 8 Track 2 — Zero-UI GSC Self-Verification, Sitemap Purity Gate
         method === "POST"
       ) {
         const body = JSON.parse(String(init?.body || "{}"));
-        const isIndexed = !String(body.inspectionUrl).endsWith("/llms-full.txt");
+        const lastPriorityPath =
+          PRIORITY_INSPECTION_PATHS[PRIORITY_INSPECTION_PATHS.length - 1]!;
+        const isIndexed = !String(body.inspectionUrl).endsWith(lastPriorityPath);
         return makeJsonResponse({
           inspectionResult: {
             indexStatusResult: {

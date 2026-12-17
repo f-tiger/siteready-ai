@@ -41,15 +41,15 @@ export const GSC_SCOPES = Object.freeze([
 
 export const PRIORITY_INSPECTION_PATHS = Object.freeze([
   "/eu-battery",
-  "/api/mcp",
+  "/eu-battery-passport-qr-generator",
+  "/bfsg-accessibility-checker",
+  "/ai-agent-readiness-checker",
+  "/de/lieferanten-batteriepass-check",
   "/eu-battery/tools/gs1-battery-qr-checker",
   "/eu-battery/tools/bfsg-statement-generator",
-  "/llms.txt",
-  "/llms-full.txt",
   "/eu-battery/guides/de/lmt-ebike-battery-passport-2027",
   "/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist",
   "/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense",
-  "/eu-battery/guides/en/eu-battery-dpp-cost-comparison-matrix",
 ]);
 
 const NEGATIVE_ICP_DOMAINS = Object.freeze([

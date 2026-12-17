@@ -1203,7 +1203,7 @@ function createDbBackend(db, nowIso, env) {
 
       const leadRow = await db
         .prepare(
-          "SELECT entity_region, sub_vertical, outreach_status, audit_live_verified FROM gtm_leads WHERE domain = ?"
+          "SELECT entity_region, sub_vertical, outreach_status, audit_live_verified, mx_valid FROM gtm_leads WHERE domain = ?"
         )
         .bind(job.domain)
         .first();
@@ -1221,9 +1221,23 @@ function createDbBackend(db, nowIso, env) {
         .bind(normalizedDomain, normalizedEmail, emailDomain)
         .first();
 
+      const priorBounceRow = await db
+        .prepare(
+          "SELECT queue_id FROM gtm_send_queue WHERE status = 'FAILED_BOUNCE' AND (domain = ? OR LOWER(recipient_email) = ?) LIMIT 1"
+        )
+        .bind(normalizedDomain, normalizedEmail)
+        .first()
+        .catch(() => null);
+
       return {
         systemPaused: Number(stateRow?.system_paused ?? 0) === 1,
         pauseReason: stateRow?.pause_reason ?? null,
+        hasLeadRow: Boolean(leadRow),
+        mxValid:
+          leadRow?.mx_valid !== undefined && leadRow?.mx_valid !== null
+            ? Number(leadRow.mx_valid)
+            : 1,
+        priorBounce: Boolean(priorBounceRow?.queue_id),
         entityRegion: leadRow?.entity_region ?? job.entity_region ?? "CN_HK",
         subVertical: leadRow?.sub_vertical ?? job.sub_vertical ?? null,
         outreachStatus: leadRow?.outreach_status ?? job.outreach_status ?? "NEW",
@@ -1761,6 +1775,39 @@ export async function runAutoDispatcher(options = {}) {
         step_type: job.step_type,
         outcome: "SKIPPED_UNSUB",
         reason: "suppressed",
+      });
+      continue;
+    }
+
+    // 4c2. Bounce-hygiene check: non-routable local-parts, prior hard bounce, or unverified MX on live sends
+    const recipientLocalPart = recipientEmailStr.includes("@")
+      ? recipientEmailStr.slice(0, recipientEmailStr.indexOf("@"))
+      : "";
+    const isNonRoutableTrap =
+      /^(?:no-?reply|do-?not-?reply|postmaster|mailer-daemon|bounces?|abuse)$/.test(
+        recipientLocalPart
+      );
+    const isPriorBounce = Boolean(live.priorBounce);
+    const isLiveInvalidMx = !useDryRunSimulation && Boolean(live.hasLeadRow) && live.mxValid === 0;
+    if (isNonRoutableTrap || isPriorBounce || isLiveInvalidMx) {
+      const bounceBlockReason = isNonRoutableTrap
+        ? "non_routable_bounce_trap_local_part"
+        : isPriorBounce
+          ? "prior_hard_bounce_on_domain_or_email"
+          : "mx_invalid_blocked_live_send";
+      skippedUnsubCount += 1;
+      await backend.recordOutcome({
+        job,
+        outcome: "SKIPPED_UNSUB",
+        providerMsgId: null,
+        sentAt: null,
+      });
+      skipped.push({
+        queue_id: job.queue_id,
+        domain: job.domain,
+        step_type: job.step_type,
+        outcome: "SKIPPED_UNSUB",
+        reason: bounceBlockReason,
       });
       continue;
     }
