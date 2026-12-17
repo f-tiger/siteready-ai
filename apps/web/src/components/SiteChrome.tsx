@@ -35,6 +35,12 @@ export function SiteHeader({ privatePage = false }: { privatePage?: boolean } = 
         </Link>
 
         <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-4 sm:gap-5 text-sm">
+          <Link href="/eu-battery" className="text-emerald-300 hover:text-white font-medium transition">
+            EU Battery DPP
+          </Link>
+          <Link href="/bfsg-accessibility-checker" className="text-slate-300 hover:text-white transition">
+            BFSG Checker
+          </Link>
           <Link href="/ai-agent-readiness-checker" className="text-slate-300 hover:text-white transition">
             AI Readiness
           </Link>

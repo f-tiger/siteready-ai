@@ -574,6 +574,15 @@ describe("Round 8 Track 2 — Zero-UI GSC Self-Verification, Sitemap Purity Gate
     const parsedSummary = JSON.parse(sitereadyRow!.inspection_summary_json);
     expect(parsedSummary.inspectedCount).toBe(10);
     expect(parsedSummary.dnsAction).toBe("CREATED_ADDITIVE_TXT");
+
+    const ecobackRow = dbRows.results.find(
+      (r) => r.sitemap_url === "https://getecoback.com/sitemap.xml"
+    );
+    expect(ecobackRow).toBeDefined();
+    expect(ecobackRow!.ownership_verified).toBe(1);
+    const ecobackSummary = JSON.parse(ecobackRow!.inspection_summary_json);
+    expect(ecobackSummary.inspectedCount).toBe(10);
+    expect(ecobackSummary.inspections[0]?.url).toBe("https://getecoback.com/");
   });
 
   it("detects Cloudflare Managed robots.txt hijacks and persists live Edge SEO/GEO forensics into SQLite seo_forensic_runs", async () => {

@@ -345,4 +345,135 @@ describe("Autonomous GTM Seed Replenishment (Batch Expansion + Skip Known + Live
     expect(supJson.suppressedCount).toBe(1);
     expect(supJson.cancelledQueueCount).toBe(1);
   });
+
+  it("idempotently enqueues READY mx_valid CN_HK leads missing from gtm_send_queue while strictly blocking DE_EU, mx_valid=0, LINKEDIN_ONLY, and Negative ICP", async () => {
+    const env = installSqlBackedDppTestEnv();
+    const adminToken = "test_gtm_admin_token_ready_cnhk";
+    env.GTM_ADMIN_TOKEN = adminToken;
+    const nowIso = "2026-12-17T23:30:00.000Z";
+
+    const seedLeads = [
+      {
+        domain: "agile-ebike-sz.com",
+        brand: "Agile E-Bike Shenzhen",
+        region: "CN_HK",
+        email: "export@agile-ebike-sz.com",
+        mx: 1,
+        channel: "EMAIL_AND_LINKEDIN",
+        status: "READY",
+      },
+      {
+        domain: "de-bike-importer.de",
+        brand: "DE Bike GmbH",
+        region: "DE_EU",
+        email: "info@de-bike-importer.de",
+        mx: 1,
+        channel: "EMAIL_AND_LINKEDIN",
+        status: "READY",
+      },
+      {
+        domain: "no-mx-storage.com",
+        brand: "NoMX Storage",
+        region: "CN_HK",
+        email: "sales@no-mx-storage.com",
+        mx: 0,
+        channel: "EMAIL_AND_LINKEDIN",
+        status: "READY",
+      },
+      {
+        domain: "linkedin-only-pack.com",
+        brand: "LinkedIn Only Pack",
+        region: "CN_HK",
+        email: "sales@linkedin-only-pack.com",
+        mx: 1,
+        channel: "LINKEDIN_ONLY",
+        status: "READY",
+      },
+      {
+        domain: "sigenergy.com",
+        brand: "Sigenergy",
+        region: "CN_HK",
+        email: "hello@sigenergy.com",
+        mx: 1,
+        channel: "EMAIL_AND_LINKEDIN",
+        status: "READY",
+      },
+    ];
+
+    for (const lead of seedLeads) {
+      await env.DB_EU.prepare(
+        `INSERT INTO gtm_leads (
+          domain, brand_name, entity_region, sub_vertical, contact_email, flagship_sku,
+          wcag_critical_count, mx_valid, outreach_channel, outreach_status, created_at, updated_at
+        ) VALUES (?, ?, ?, 'EBIKE', ?, 'LMT-500Wh', 3, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          lead.domain,
+          lead.brand,
+          lead.region,
+          lead.email,
+          lead.mx,
+          lead.channel,
+          lead.status,
+          nowIso,
+          nowIso
+        )
+        .run();
+    }
+
+    const res = await handleGtmTelemetryPost(
+      new Request("https://siteready.agiscorecard.com/api/internal/gtm-telemetry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: "enqueue_ready_cn_hk",
+          now_iso: nowIso,
+          daily_quota: 5,
+        }),
+      }),
+      env
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      ok: boolean;
+      enqueuedCount: number;
+      skippedCount: number;
+    };
+    expect(json.ok).toBe(true);
+    expect(json.enqueuedCount).toBe(1);
+    expect(json.skippedCount).toBe(1);
+
+    const queued = await env.DB_EU.prepare(
+      "SELECT domain, step_type, status FROM gtm_send_queue"
+    ).all<{ domain: string; step_type: string; status: string }>();
+    expect(queued.results).toEqual([
+      {
+        domain: "agile-ebike-sz.com",
+        step_type: "INITIAL_CNY_AUDIT",
+        status: "QUEUED",
+      },
+    ]);
+
+    // Idempotent second call must enqueue 0 duplicates
+    const res2 = await handleGtmTelemetryPost(
+      new Request("https://siteready.agiscorecard.com/api/internal/gtm-telemetry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          action: "enqueue_ready_cn_hk",
+          now_iso: nowIso,
+          daily_quota: 5,
+        }),
+      }),
+      env
+    );
+    const json2 = (await res2.json()) as { enqueuedCount: number };
+    expect(json2.enqueuedCount).toBe(0);
+  });
 });

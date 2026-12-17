@@ -1372,6 +1372,7 @@ export async function runAutonomousCycle(options = {}) {
       preDiscoveryQueuedCount: null,
       autoReplenishBoosted: false,
       autoFollowupReplenishedCount: 0,
+      autoReadyCnHkEnqueuedCount: 0,
     };
 
     const dailyQuotaTarget = Math.max(
@@ -1693,6 +1694,25 @@ export async function runAutonomousCycle(options = {}) {
         }
       } catch {
         // Non-fatal: follow-up replenishment retries cleanly on the next morning cycle
+      }
+    }
+
+    if (!dryRun && !db && gtmAdminToken && options.autoEnqueueReadyCnHk !== false) {
+      try {
+        const telemetryFetch = options.telemetryFetchFn ?? options.fetchFn ?? globalThis.fetch;
+        const rRes = await postTelemetryChunkWithRetry(telemetryFetch, {
+          action: "enqueue_ready_cn_hk",
+          daily_quota: dailyQuotaTarget,
+          stagger_ms: 5 * 60_000,
+        });
+        if (rRes.ok) {
+          const rBody = await rRes.json().catch(() => ({}));
+          discoveryReplenishStats.autoReadyCnHkEnqueuedCount = Number(
+            rBody?.enqueuedCount ?? 0
+          );
+        }
+      } catch {
+        // Non-fatal: ready CN_HK enrollment retries cleanly on the next morning cycle
       }
     }
 

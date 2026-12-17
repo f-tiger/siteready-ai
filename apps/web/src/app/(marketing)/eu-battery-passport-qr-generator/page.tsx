@@ -147,6 +147,52 @@ export default function EuBatteryPassportQrGeneratorPage() {
             exporting to Germany and the EU: compile CMYK K100 print-ready GS1 QR vectors,
             cookie-free <code>/01/GTIN</code> passport pages, and self-custody Escape Hatch bundles.
           </p>
+          <form
+            method="GET"
+            action="/eu-battery/tools/gs1-battery-qr-checker"
+            className="max-w-3xl mx-auto rounded-2xl border border-emerald-500/35 bg-slate-900/75 p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-12 gap-3 text-left"
+          >
+            <input type="hidden" name="mode" value="ITEM_DPP" />
+            <input type="hidden" name="id" value="SN-2027-001" />
+            <input type="hidden" name="size_mm" value="16" />
+            <input type="hidden" name="ink_mode" value="CMYK_K100" />
+            <div className="sm:col-span-5">
+              <label htmlFor="qr-gen-gtin" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                Battery GTIN (8 / 12 / 13 / 14)
+              </label>
+              <input
+                id="qr-gen-gtin"
+                name="gtin"
+                type="text"
+                inputMode="numeric"
+                defaultValue="06291041500213"
+                placeholder="e.g. 06291041500213"
+                required
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white font-mono focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <label htmlFor="qr-gen-domain" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1">
+                Brand Domain (Optional)
+              </label>
+              <input
+                id="qr-gen-domain"
+                name="domain"
+                type="text"
+                placeholder="e.g. your-brand.de"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div className="sm:col-span-3 flex items-end">
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition cursor-pointer"
+              >
+                Preview GS1 QR →
+              </button>
+            </div>
+          </form>
+
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <Link
               href="/eu-battery/tools/gs1-battery-qr-checker"

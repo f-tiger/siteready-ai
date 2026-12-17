@@ -54,6 +54,7 @@ jobs:
           CLOUDFLARE_ZONE_ID_SITEREADY: ${{ secrets.CLOUDFLARE_ZONE_ID_SITEREADY || vars.CLOUDFLARE_ZONE_ID_SITEREADY }}
           CLOUDFLARE_ZONE_ID_ECOBACK: ${{ secrets.CLOUDFLARE_ZONE_ID_ECOBACK || vars.CLOUDFLARE_ZONE_ID_ECOBACK }}
           INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY || vars.INDEXNOW_KEY || 'e8a4f92c1b7d4e6a9c3f0b2d5e7a8c1f' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ "${INPUT_DRY_RUN}" = "true" ]; then

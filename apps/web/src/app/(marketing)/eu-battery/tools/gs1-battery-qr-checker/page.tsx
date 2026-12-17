@@ -136,20 +136,20 @@ export default async function Gs1BatteryQrCheckerPage({
   const inkMode: "CMYK_K100" | "RGB_RICH_BLACK" =
     rawInkMode === "RGB_RICH_BLACK" ? "RGB_RICH_BLACK" : "CMYK_K100";
 
+  const DEFAULT_INSTANT_DEMO_GTIN = "06291041500213";
   const hasSubmittedCheck = rawGtin.length > 0;
-  const gtinResult = hasSubmittedCheck ? validateAndNormalizeGtin(rawGtin) : null;
-  const idResult = hasSubmittedCheck
-    ? validateGs1Identifier(effectiveIdentifier, { alreadyDecoded: true })
-    : null;
+  const effectiveGtin = hasSubmittedCheck ? rawGtin : DEFAULT_INSTANT_DEMO_GTIN;
+  const gtinResult = validateAndNormalizeGtin(effectiveGtin);
+  const idResult = validateGs1Identifier(effectiveIdentifier, { alreadyDecoded: true });
 
   let correctedGtin14Suggestion: string | null = null;
   if (
     gtinResult &&
     !gtinResult.valid &&
-    /^\d+$/.test(rawGtin) &&
-    [8, 12, 13, 14].includes(rawGtin.length)
+    /^\d+$/.test(effectiveGtin) &&
+    [8, 12, 13, 14].includes(effectiveGtin.length)
   ) {
-    const padded = rawGtin.padStart(14, "0");
+    const padded = effectiveGtin.padStart(14, "0");
     const prefix13 = padded.slice(0, 13);
     if (prefix13 !== "0000000000000") {
       const expected = computeGs1Mod10CheckDigit(prefix13);
@@ -190,7 +190,9 @@ export default async function Gs1BatteryQrCheckerPage({
         })
       : null;
 
-  const funnelGtinParam = gtinResult?.gtin14 ?? (correctedGtin14Suggestion || rawGtin);
+  const funnelGtinParam = hasSubmittedCheck
+    ? (gtinResult?.gtin14 ?? (correctedGtin14Suggestion || rawGtin))
+    : "";
   const lockCheckoutHref = funnelGtinParam
     ? `/eu-battery?gtin=${encodeURIComponent(funnelGtinParam)}&lock_mode=pre_cny`
     : "/eu-battery?lock_mode=pre_cny";
@@ -409,13 +411,19 @@ export default async function Gs1BatteryQrCheckerPage({
           </form>
 
           {/* SSR Diagnostic Output */}
-          {hasSubmittedCheck && gtinResult && idResult && (
+          {gtinResult && idResult && (
             <div
+              data-gs1-preview-mode={hasSubmittedCheck ? "submitted" : "instant_demo"}
               data-gs1-check-result={
                 gtinResult.valid && idResult.valid && sizePasses && inkPasses ? "PASS" : "FAIL"
               }
               className="mt-6 rounded-2xl border border-slate-700 bg-slate-950/90 p-6 space-y-6"
             >
+              {!hasSubmittedCheck && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2 text-xs text-emerald-200">
+                  Instant Live Sample Preview (<code>{DEFAULT_INSTANT_DEMO_GTIN}</code> · 16mm · CMYK K100) — enter your own battery GTIN above and click Run Audit to verify your SKU.
+                </div>
+              )}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 <div className="lg:col-span-8 space-y-4">
                   {/* 1. GTIN Modulo-10 Check */}
