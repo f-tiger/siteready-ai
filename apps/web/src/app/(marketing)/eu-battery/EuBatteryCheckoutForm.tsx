@@ -235,14 +235,41 @@ export function EuBatteryCheckoutForm() {
         </div>
       )}
 
-      <div className="space-y-1">
-        <h3 className="text-xl font-bold text-white">
-          Configure Your EU Battery DPP Plan &amp; Creem Checkout
-        </h3>
-        <p className="text-sm text-slate-300">
-          Select a direct plan or redeem your $79 Pre-Shipment QR Lock key for an automatic 100%
-          credit ($499 &rarr; $420/yr Single or $1,499 &rarr; $1,420/yr Pro).
-        </p>
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <h3 className="text-xl font-bold text-white">
+            Configure Your EU Battery DPP Plan &amp; Creem Checkout
+          </h3>
+          <p className="text-sm text-slate-300">
+            First-time buyer? Start with the <strong>$79 Pre-Shipment QR Lock</strong> (or choose
+            direct $499/yr Single / $1,499/yr Pro). Already hold a $79 Lock key? Redeem it below
+            for an automatic 100% credit ($420/yr Single or $1,420/yr Pro).
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <span className="text-emerald-100 font-medium">
+            Inspect live deliverables before checkout (zero sign-up):
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="/eu-battery/tools/gs1-battery-qr-checker"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border border-emerald-400/40 bg-emerald-900/40 hover:bg-emerald-800/50 px-2.5 py-1.5 font-semibold text-emerald-100 transition"
+            >
+              Preview GS1 QR &amp; CMYK Check &rarr;
+            </a>
+            <a
+              href="/01/04260000000011/21/RV2027001"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-lg border border-slate-700 bg-slate-900/80 hover:border-slate-500 px-2.5 py-1.5 font-semibold text-slate-100 transition"
+            >
+              Live Statutory DPP Sample &rarr;
+            </a>
+          </div>
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
@@ -306,7 +333,7 @@ export function EuBatteryCheckoutForm() {
         </fieldset>
 
         {activeOption.requiresLock79Key && (
-          <div className="rounded-xl border border-amber-400/40 bg-amber-950/40 p-4 space-y-2">
+          <div className="rounded-xl border border-amber-400/40 bg-amber-950/40 p-4 space-y-3">
             <label
               htmlFor={`${formIdPrefix}-license-key`}
               className="flex items-center gap-2 text-sm font-semibold text-amber-100"
@@ -328,6 +355,35 @@ export function EuBatteryCheckoutForm() {
               Verified server-side via SHA-256 against Western Europe D1 &amp; KV. Each $79 credit
               can only be redeemed once.
             </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-400/20">
+              <span className="text-xs text-amber-100 font-medium">
+                Don&apos;t have a $79 Lock Key yet?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSku("LOCK_79");
+                  setErrorMessage(null);
+                }}
+                className="rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-bold text-xs px-3 py-1.5 transition"
+              >
+                Start with $79 Lock (100% credited later)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSku(
+                    selectedSku === "PRO_UPGRADE_1420" ? "PRO_1499" : "SINGLE_499"
+                  );
+                  setErrorMessage(null);
+                }}
+                className="rounded-lg border border-amber-300/40 bg-slate-950/70 hover:bg-slate-900 text-amber-100 font-semibold text-xs px-3 py-1.5 transition"
+              >
+                {selectedSku === "PRO_UPGRADE_1420"
+                  ? "Or buy $1,499/yr Pro directly"
+                  : "Or buy $499/yr Single directly"}
+              </button>
+            </div>
           </div>
         )}
 

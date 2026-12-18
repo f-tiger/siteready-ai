@@ -166,6 +166,33 @@ export function SiteFooter() {
         </div>
 
         <nav
+          aria-label="EU Battery DPP and BFSG Compliance Guides"
+          className="pt-5 border-t border-slate-900 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400"
+        >
+          <span className="text-[11px] uppercase tracking-wider text-emerald-400/90 font-medium">
+            EU Tools &amp; DE Guides
+          </span>
+          <Link href="/eu-battery/tools/gs1-battery-qr-checker" className="hover:text-slate-200 transition">
+            GS1 Battery QR Checker
+          </Link>
+          <Link href="/eu-battery/tools/bfsg-statement-generator" className="hover:text-slate-200 transition">
+            BFSG Statement Generator
+          </Link>
+          <Link href="/de/lieferanten-batteriepass-check" className="hover:text-slate-200 transition">
+            DE Lieferanten Batteriepass-Check
+          </Link>
+          <Link href="/eu-battery/guides/de/lmt-ebike-battery-passport-2027" className="hover:text-slate-200 transition">
+            LMT E-Bike Batteriepass 2027
+          </Link>
+          <Link href="/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist" className="hover:text-slate-200 transition">
+            Balkonkraftwerk &gt;2kWh DPP
+          </Link>
+          <Link href="/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense" className="hover:text-slate-200 transition">
+            BFSG Abmahn-Abwehr (Shopify/Woo)
+          </Link>
+        </nav>
+
+        <nav
           aria-label="Sister Products Ecosystem"
           className="pt-5 border-t border-slate-900 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-400"
         >

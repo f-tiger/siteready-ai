@@ -92,6 +92,31 @@ export const DEFAULT_SERP_FORUM_FEEDS = Object.freeze([
     subreddit_or_site: "hn/ai-shopping-llms",
     url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=llms.txt",
   },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/userway-overlay-breach",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=UserWay",
+  },
+  {
+    source: "SERP_FORUM",
+    subreddit_or_site: "hn/bfsg-accessibility",
+    url: "https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15&query=BFSG",
+  },
+  {
+    source: "REDDIT_RSS",
+    subreddit_or_site: "r/accessibility",
+    url: "https://www.reddit.com/r/accessibility/new.rss",
+  },
+  {
+    source: "REDDIT_RSS",
+    subreddit_or_site: "r/webdev",
+    url: "https://www.reddit.com/r/webdev/new.rss",
+  },
+  {
+    source: "REDDIT_RSS",
+    subreddit_or_site: "r/LegaladviceGerman",
+    url: "https://www.reddit.com/r/LegaladviceGerman/new.rss",
+  },
 ]);
 
 /**

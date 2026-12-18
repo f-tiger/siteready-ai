@@ -47,8 +47,23 @@ claude mcp add --transport http siteready https://siteready.agiscorecard.com/api
     [![SiteReady AI Audit](https://siteready.agiscorecard.com/api/badge?url=https://yourdomain.com)](https://siteready.agiscorecard.com/check/yourdomain.com)
     ```
 - **Model Context Protocol (Remote HTTP + Local Stdio / Docker)**:
-  - Remote Streamable-HTTP (`/api/mcp`): `audit_site_readiness`, `preview_llms_txt`, `get_fix_pack_options`.
+  - Remote Streamable-HTTP (`/api/mcp`): `audit_site_readiness`, `preview_llms_txt`, `get_fix_pack_options`, `verify_eu_battery_gs1_dpp`, `generate_german_bfsg_accessibility_statement`, `search_verified_eu_energy_skus`.
   - Local Stdio (`@siteready/mcp-server` & root `Dockerfile`): `audit_site` and `generate_llms_txt`.
+
+## EU Battery Passport (2027-02-18) & German BFSG Live Compliance Tools
+
+| Tool / Guide | Purpose | Live Route |
+| --- | --- | --- |
+| EU Battery Passport DPP ($79 Lock → $420/$1,420) | GS1 Digital Link + `0 0 0 1 setcmykcolor` CMYK K100 QR vectors + BYOC CNAME + Worker `.zip` self-custody | [`/eu-battery`](https://siteready.agiscorecard.com/eu-battery) |
+| GS1 Battery QR Checker (Free Preview) | Validate GS1 GTIN-14 / Digital Link AI (`01`/`21`/`10`) & preview pure-black CMYK K100 QR | [`/eu-battery/tools/gs1-battery-qr-checker`](https://siteready.agiscorecard.com/eu-battery/tools/gs1-battery-qr-checker) |
+| EU Battery Passport QR Generator | Generate pre-shipment GS1 Digital Link QR specifications for LMT E-bikes & >2kWh storage | [`/eu-battery-passport-qr-generator`](https://siteready.agiscorecard.com/eu-battery-passport-qr-generator) |
+| German BFSG / WCAG 2.2 Checker (Zero Overlay) | Detect missing DOM labels, focus traps & risky 3rd-party JS overlay widgets without adding runtime scripts | [`/bfsg-accessibility-checker`](https://siteready.agiscorecard.com/bfsg-accessibility-checker) |
+| BFSG Accessibility Statement Generator | Generate German statutory Barrierefreiheitserklärung draft for Shopify / WooCommerce | [`/eu-battery/tools/bfsg-statement-generator`](https://siteready.agiscorecard.com/eu-battery/tools/bfsg-statement-generator) |
+| DE Lieferanten Batteriepass-Check | German importer/distributor supplier readiness check for Regulation (EU) 2023/1542 | [`/de/lieferanten-batteriepass-check`](https://siteready.agiscorecard.com/de/lieferanten-batteriepass-check) |
+| LMT E-Bike Batteriepass 2027 Guide (DE) | Why LMT / E-bike batteries have zero 2 kWh exemption (100% mandatory by 2027-02-18) | [`/eu-battery/guides/de/lmt-ebike-battery-passport-2027`](https://siteready.agiscorecard.com/eu-battery/guides/de/lmt-ebike-battery-passport-2027) |
+| Balkonkraftwerk >2kWh DPP Checklist (DE) | Annex XIII Tier-1 field checklist (Nov 2026 EU v4 auto-filter) | [`/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist`](https://siteready.agiscorecard.com/eu-battery/guides/de/balcony-storage-over-2kwh-dpp-checklist) |
+| BFSG Abmahn-Abwehr (Shopify/WooCommerce) | Native theme DOM fixes vs risky JS accessibility overlays | [`/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense`](https://siteready.agiscorecard.com/eu-battery/guides/de/shopify-woocommerce-bfsg-warning-letter-defense) |
+| Live Statutory GS1 DPP Sample (Cookie-Free) | Example zero-cookie, zero-GA4 customer compliance document (`/01/gtin/21/serial`) | [`/01/04260000000011/21/RV2027001`](https://siteready.agiscorecard.com/01/04260000000011/21/RV2027001) |
 
 ---
 
