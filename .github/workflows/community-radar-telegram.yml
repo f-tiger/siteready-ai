@@ -1,0 +1,52 @@
+name: Community Intent Radar Telegram Push (6h Golden-Window Alert)
+
+on:
+  schedule:
+    # Every 6 hours off-peak UTC: read-only Reddit RSS + HN Algolia scan -> Telegram alert for human 20s manual reply
+    - cron: "15 2,8,14,20 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run offline deterministic dry-run without Telegram or remote API calls"
+        required: false
+        type: boolean
+        default: false
+      max_cards:
+        description: "Max golden-window cards to send per alert (1..5)"
+        required: false
+        type: string
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-radar-telegram
+  cancel-in-progress: false
+
+jobs:
+  scan-and-alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run read-only Reddit/HN radar & push golden-window Telegram alert
+        env:
+          PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
+          GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
+        run: |
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            node tools/gtm/push-community-radar-telegram.mjs --dry-run --max-cards "${{ github.event.inputs.max_cards || '3' }}"
+          else
+            node tools/gtm/push-community-radar-telegram.mjs --max-cards "${{ github.event.inputs.max_cards || '3' }}"
+          fi
