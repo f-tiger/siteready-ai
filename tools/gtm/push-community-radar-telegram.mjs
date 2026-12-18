@@ -105,7 +105,7 @@ export async function runCommunityRadarTelegramPush(options = {}) {
     method: "GET",
     headers: {
       Authorization: `Bearer ${gtmAdminToken}`,
-      "User-Agent": "SiteReadyAI-CommunityRadarPush/1.0",
+      "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-CommunityRadarPush/1.0",
     },
     signal: AbortSignal.timeout(15_000),
   });
@@ -160,7 +160,7 @@ export async function runCommunityRadarTelegramPush(options = {}) {
       headers: {
         Authorization: `Bearer ${gtmAdminToken}`,
         "Content-Type": "application/json",
-        "User-Agent": "SiteReadyAI-CommunityRadarPush/1.0",
+        "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-CommunityRadarPush/1.0",
       },
       body: JSON.stringify({ action: "mark_community_surfaced", thread_ids: ids }),
       signal: AbortSignal.timeout(15_000),

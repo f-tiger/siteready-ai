@@ -38,6 +38,15 @@ jobs:
       - name: Run TypeScript typecheck
         run: pnpm typecheck
 
+      - name: Smoke test reusable GitHub Action (siteready-audit)
+        uses: ./
+        with:
+          url: "https://siteready.agiscorecard.com"
+          html_file: "tools/ci-action/smoke-fixture.html"
+          dpp_gtin: "4006381333931"
+          dpp_serial: "BAT2026DE01"
+          fail_on_wcag_errors: "true"
+
       # 13 checkout / unlock / license / webhook regression tests against a real
       # `next dev` in Creem NON-PRODUCTION MOCK MODE. Uses only hard-coded
       # sentinel credentials from tests/e2e/global-setup.ts — no repository

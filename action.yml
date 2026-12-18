@@ -1,0 +1,108 @@
+name: "SiteReady AI — AI-Agent Readiness, WCAG 2.2 AA & EU DPP Audit"
+description: "Check live llms.txt v2.1 discoverability, 6 deterministic WCAG 2.2 AA DOM criteria (~35% automated coverage), and EU Battery DPP GS1 Digital Links in CI."
+author: "AGI Scorecard"
+branding:
+  icon: "shield"
+  color: "indigo"
+
+inputs:
+  url:
+    description: "Public target URL to audit (or canonical origin URL when html_file is set)"
+    required: true
+  html_file:
+    description: "Optional path to a local built HTML file for offline/pre-deploy CI fixture checks"
+    required: false
+    default: ""
+  dpp_gtin:
+    description: "Optional 8/12/13/14-digit GTIN to validate Modulo-10 check digit and normalize to GTIN-14 for EU Battery DPP"
+    required: false
+    default: ""
+  dpp_serial:
+    description: "Optional GS1 AI (21) serial identifier validated against Character Set 82"
+    required: false
+    default: ""
+  dpp_batch:
+    description: "Optional GS1 AI (10) batch/lot identifier validated against Character Set 82"
+    required: false
+    default: ""
+  require_llms_txt:
+    description: "Fail the workflow step if /llms.txt is missing or fails Nov 2026 llmstxt.org v2.1 checks"
+    required: false
+    default: "false"
+  fail_on_wcag_errors:
+    description: "Fail the workflow step when deterministic WCAG 2.2 AA DOM errors exceed 0"
+    required: false
+    default: "false"
+  max_wcag_errors:
+    description: "Optional maximum allowed deterministic WCAG 2.2 AA DOM error count"
+    required: false
+    default: ""
+
+outputs:
+  audited_url:
+    description: "Normalized target URL audited by SiteReady AI"
+    value: ${{ steps.audit.outputs.audited_url }}
+  wcag_passed_checks:
+    description: "Number of passing deterministic WCAG 2.2 AA DOM checks (out of 6)"
+    value: ${{ steps.audit.outputs.wcag_passed_checks }}
+  wcag_total_checks:
+    description: "Total deterministic WCAG 2.2 AA DOM checks executed"
+    value: ${{ steps.audit.outputs.wcag_total_checks }}
+  wcag_errors:
+    description: "Deterministic WCAG 2.2 AA DOM error count"
+    value: ${{ steps.audit.outputs.wcag_errors }}
+  wcag_warnings:
+    description: "Deterministic WCAG 2.2 AA DOM warning count"
+    value: ${{ steps.audit.outputs.wcag_warnings }}
+  llms_txt_live_status:
+    description: "Live /llms.txt Nov 2026 v2.1 status (valid_v2_1, invalid_v2_1, missing, skipped_fixture)"
+    value: ${{ steps.audit.outputs.llms_txt_live_status }}
+  llms_txt_generated_links:
+    description: "Number of sanitized same-origin relative links generated in llms.txt v2.1 preview"
+    value: ${{ steps.audit.outputs.llms_txt_generated_links }}
+  dpp_digital_link:
+    description: "Canonical GS1 Digital Link path (/01/<gtin14>/...) when dpp_gtin is supplied"
+    value: ${{ steps.audit.outputs.dpp_digital_link }}
+  report_url:
+    description: "Interactive SiteReady AI-Agent Readiness report URL"
+    value: ${{ steps.audit.outputs.report_url }}
+  bfsg_report_url:
+    description: "Interactive German BFSG / WCAG Fix-Pack URL"
+    value: ${{ steps.audit.outputs.bfsg_report_url }}
+  passed:
+    description: "Whether all configured CI quality gates passed (true or false)"
+    value: ${{ steps.audit.outputs.passed }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js 22
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Build @siteready/core-audit workspace runtime
+      shell: bash
+      run: |
+        ACTION_DIR="${{ github.action_path }}"
+        if [ ! -f "$ACTION_DIR/packages/core-audit/dist/index.js" ]; then
+          if ! command -v pnpm >/dev/null 2>&1; then
+            npm install -g pnpm@10.0.0
+          fi
+          pnpm --dir "$ACTION_DIR" install --filter @siteready/core-audit --filter . --frozen-lockfile --ignore-scripts
+          pnpm --dir "$ACTION_DIR" --filter @siteready/core-audit build
+        fi
+
+    - name: Run SiteReady AI Readiness & Compliance Audit
+      id: audit
+      shell: bash
+      env:
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_HTML_FILE: ${{ inputs.html_file }}
+        INPUT_DPP_GTIN: ${{ inputs.dpp_gtin }}
+        INPUT_DPP_SERIAL: ${{ inputs.dpp_serial }}
+        INPUT_DPP_BATCH: ${{ inputs.dpp_batch }}
+        INPUT_REQUIRE_LLMS_TXT: ${{ inputs.require_llms_txt }}
+        INPUT_FAIL_ON_WCAG_ERRORS: ${{ inputs.fail_on_wcag_errors }}
+        INPUT_MAX_WCAG_ERRORS: ${{ inputs.max_wcag_errors }}
+      run: node "${{ github.action_path }}/tools/ci-action/run-siteready-action.mjs"

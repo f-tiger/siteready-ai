@@ -131,3 +131,23 @@ pnpm license-check
 > Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and do not constitute legal advice or a complete accessibility conformance audit. Manual testing with assistive technologies is required for full compliance.
 
 <!-- mcp-name: io.github.f-tiger/siteready-ai -->
+
+## GitHub Action (CI/CD Compliance Gate · Zero Registration)
+
+Use **`f-tiger/siteready-ai@v1`** in any GitHub Actions workflow to audit deployed HTML (or local build artifacts via `html_file`) for Nov 2026 `llms.txt` v2.1 discoverability, 6 deterministic WCAG 2.2 AA DOM criteria (~35% automated coverage; not legal advice), and optional EU Battery Regulation (EU) 2023/1542 GS1 Digital Link identifiers:
+
+```yaml
+- name: SiteReady AI Readiness & Compliance Audit
+  uses: f-tiger/siteready-ai@v1
+  with:
+    url: https://your-store.example
+    require_llms_txt: "true"
+    fail_on_wcag_errors: "true"
+    # Optional EU Battery DPP GS1 check:
+    # dpp_gtin: "4006381333931"
+    # dpp_serial: "BAT2026DE01"
+```
+
+Outputs include `wcag_errors`, `wcag_passed_checks`, `llms_txt_live_status`, `dpp_digital_link`, `report_url`, and `bfsg_report_url`, plus a Markdown Job Summary with direct deep links into [SiteReady AI](https://siteready.agiscorecard.com/ai-agent-readiness-checker).
+
+[![SiteReady AI Agent Readiness](https://img.shields.io/badge/SiteReady_AI-llms.txt_%26_WCAG_2.2-4f46e5)](https://siteready.agiscorecard.com/ai-agent-readiness-checker?utm_source=github_readme&utm_medium=badge)

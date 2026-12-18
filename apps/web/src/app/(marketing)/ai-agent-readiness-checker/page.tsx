@@ -225,6 +225,35 @@ export default function AiAgentReadinessCheckerPage() {
             </Link>
           </div>
         </section>
+
+        <section
+          className="rounded-2xl bg-slate-900/50 border border-slate-800 p-6 sm:p-8 space-y-4"
+          aria-labelledby="github-action-heading"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="github-action-heading" className="text-xl font-bold text-white">
+              Automate Checks in GitHub Actions (Zero Registration)
+            </h2>
+            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+              MIT · SSRF-Guarded
+            </span>
+          </div>
+          <p className="text-sm text-slate-400">
+            Drop{" "}
+            <code className="text-indigo-300">f-tiger/siteready-ai@v1</code> into any workflow to
+            verify live <code className="text-indigo-300">/llms.txt</code> v2.1 manifests, 6
+            deterministic WCAG 2.2 AA DOM checks (~35% automated coverage), and optional EU Battery
+            DPP GS1 Digital Links on every deploy.
+          </p>
+          <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 overflow-x-auto leading-relaxed">
+{`- name: SiteReady AI Readiness & Compliance Audit
+  uses: f-tiger/siteready-ai@v1
+  with:
+    url: https://your-store.example
+    require_llms_txt: "true"
+    fail_on_wcag_errors: "true"`}
+          </pre>
+        </section>
       </main>
 
       <SiteFooter />
