@@ -479,7 +479,7 @@ export function buildInitialCnyAuditQueueItem(
       `${wcagCount}处德国BFSG与2/18电池QR缺陷；$79锁CMYK K100: `,
       `德国BFSG(${wcagCount}处缺陷)&2/18欧标QR($79锁版): `,
     ];
-    subject = `[${domain}] 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR (${skuSlug}) 合规预检`;
+    subject = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${skuSlug} · ${wcagCount} BFSG findings)`;
   } else if (resolvedHook === "ecoback_de") {
     candidatePrefixes = [
       `[${skuSlug}]测出${wcagCount}处BFSG缺陷；$79锁2/18欧标CMYK QR并预备EcoBack德国计算器导流: `,
@@ -487,7 +487,7 @@ export function buildInitialCnyAuditQueueItem(
       `${wcagCount}处BFSG缺陷；$79锁2/18欧标QR+EcoBack德国导流: `,
       `2/18欧标QR($79锁版)+EcoBack德国导流: `,
     ];
-    subject = `[${domain}] EU Battery DPP (${skuSlug}) $79 CMYK锁版 & EcoBack DE 德国导流预检`;
+    subject = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${skuSlug} · EcoBack DE)`;
   } else {
     candidatePrefixes = [
       `[${skuSlug}]测出${wcagCount}处BFSG缺陷；2/6春节印厂前$79锁2/18欧盟电池QR自有域CMYK K100: `,
@@ -496,7 +496,7 @@ export function buildInitialCnyAuditQueueItem(
       `2/6春节印厂前$79锁2/18欧标QR(${wcagCount}处缺陷): `,
       `2/6锁2/18欧标QR($79CMYK): `,
     ];
-    subject = `[${domain}] 2/6春节印厂前 EU Battery QR (${skuSlug}) & ${wcagCount}处BFSG预检`;
+    subject = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${skuSlug} · ${wcagCount} BFSG findings)`;
   }
 
   let textBody = "";
@@ -964,6 +964,30 @@ async function runBuiltinFallbackDispatcher({
     let providerMsgId = `dryrun_${job.queue_id}`;
     if (!dryRun && resendApiKey) {
       const effectiveFetch = fetchFn ?? globalThis.fetch;
+      const unsubSecret =
+        String(process.env.RESEND_WEBHOOK_SECRET ?? "").trim() ||
+        String(process.env.GTM_ADMIN_TOKEN ?? "").trim() ||
+        String(process.env.DPP_MAGIC_LINK_SECRET ?? "").trim() ||
+        "siteready-gtm-unsub-local-hmac-secret";
+      const normDom = normalizeCleanDomain(job.domain);
+      const normRecip = String(job.recipient_email ?? "").trim().toLowerCase();
+      const unsubKey = await globalThis.crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(unsubSecret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      );
+      const unsubSigBuf = await globalThis.crypto.subtle.sign(
+        "HMAC",
+        unsubKey,
+        new TextEncoder().encode(`gtm-unsub:v1:${normDom}:${normRecip}`)
+      );
+      const unsubSigHex = Array.from(new Uint8Array(unsubSigBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      const unsubUrl = `${String(prodBaseUrl || DEFAULT_PROD_BASE_URL).replace(/\/+$/, "")}/api/public/unsubscribe?domain=${encodeURIComponent(normDom)}&email=${encodeURIComponent(normRecip)}&sig=${unsubSigHex}`;
+
       const res = await effectiveFetch("https://api.resend.com/emails", {
         method: "POST",
         headers: {
@@ -975,6 +999,10 @@ async function runBuiltinFallbackDispatcher({
           to: [job.recipient_email],
           subject: job.subject,
           text: job.text_body,
+          headers: {
+            "List-Unsubscribe": `<${unsubUrl}>`,
+            "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+          },
         }),
       });
       if (!res.ok) {
@@ -1683,7 +1711,7 @@ export async function runAutonomousCycle(options = {}) {
         const fRes = await postTelemetryChunkWithRetry(telemetryFetch, {
           action: "enqueue_followup_geo_dpp",
           daily_quota: dailyQuotaTarget,
-          min_age_hours: 48,
+          min_age_hours: 168,
           stagger_ms: 5 * 60_000,
         });
         if (fRes.ok) {

@@ -8,93 +8,117 @@ import {
 } from "@/lib/seo/seed-clusters";
 import { getSiteOrigin } from "@/lib/site-config";
 
+export const STATIC_ROUTE_LASTMOD = {
+  "/": "2026-12-19",
+  "/ai-agent-readiness-checker": "2026-12-14",
+  "/eu-battery": "2026-12-19",
+  "/eu-battery-passport-qr-generator": "2026-12-14",
+  "/bfsg-accessibility-checker": "2026-12-14",
+  "/de/lieferanten-batteriepass-check": "2026-12-12",
+  "/llms-txt-generator": "2026-12-10",
+  "/wcag-checker": "2026-12-10",
+  "/benchmarks": "2026-12-19",
+  "/mcp": "2026-12-12",
+  "/llms.txt": "2026-12-19",
+  "/llms-full.txt": "2026-12-19",
+  "/pricing": "2026-12-19",
+  "/terms": "2026-11-15",
+  "/privacy": "2026-11-15",
+} as const;
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const origin = getSiteOrigin();
-  const now = new Date();
+  const benchmarkLastMod =
+    benchmarkSnapshot.generatedAt || STATIC_ROUTE_LASTMOD["/benchmarks"];
 
   const coreRoutes: MetadataRoute.Sitemap = [
-    { url: `${origin}/`, lastModified: now, changeFrequency: "daily", priority: 1.0 },
+    {
+      url: `${origin}/`,
+      lastModified: STATIC_ROUTE_LASTMOD["/"],
+      changeFrequency: "daily",
+      priority: 1.0,
+    },
     {
       url: `${origin}/ai-agent-readiness-checker`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/ai-agent-readiness-checker"],
       changeFrequency: "weekly",
       priority: 0.97,
     },
     {
       url: `${origin}/eu-battery`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/eu-battery"],
       changeFrequency: "weekly",
       priority: 0.95,
     },
     {
       url: `${origin}/eu-battery-passport-qr-generator`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/eu-battery-passport-qr-generator"],
       changeFrequency: "weekly",
       priority: 0.96,
     },
     {
       url: `${origin}/bfsg-accessibility-checker`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/bfsg-accessibility-checker"],
       changeFrequency: "weekly",
       priority: 0.96,
     },
     {
       url: `${origin}/de/lieferanten-batteriepass-check`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/de/lieferanten-batteriepass-check"],
       changeFrequency: "weekly",
       priority: 0.92,
     },
     {
       url: `${origin}/llms-txt-generator`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/llms-txt-generator"],
       changeFrequency: "weekly",
       priority: 0.95,
     },
     {
       url: `${origin}/wcag-checker`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/wcag-checker"],
       changeFrequency: "weekly",
       priority: 0.95,
     },
     {
       url: `${origin}/benchmarks`,
-      lastModified: new Date(benchmarkSnapshot.generatedAt || now),
+      lastModified: benchmarkLastMod,
       changeFrequency: "daily",
       priority: 0.9,
     },
     {
       url: `${origin}/mcp`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/mcp"],
       changeFrequency: "weekly",
       priority: 0.9,
     },
     {
       url: `${origin}/llms.txt`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/llms.txt"],
       changeFrequency: "weekly",
       priority: 0.8,
     },
     {
       url: `${origin}/llms-full.txt`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/llms-full.txt"],
       changeFrequency: "weekly",
       priority: 0.85,
     },
     {
       url: `${origin}/pricing`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/pricing"],
       changeFrequency: "weekly",
       priority: 0.9,
     },
     {
       url: `${origin}/terms`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/terms"],
       changeFrequency: "monthly",
       priority: 0.4,
     },
     {
       url: `${origin}/privacy`,
-      lastModified: now,
+      lastModified: STATIC_ROUTE_LASTMOD["/privacy"],
       changeFrequency: "monthly",
       priority: 0.4,
     },
@@ -102,7 +126,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   const microToolRoutes: MetadataRoute.Sitemap = listMicroToolDefinitions().map((tool) => ({
     url: `${origin}${tool.path}`,
-    lastModified: new Date(tool.updatedAt || now),
+    lastModified: tool.updatedAt || STATIC_ROUTE_LASTMOD["/eu-battery"],
     changeFrequency: "weekly",
     priority: 0.9,
   }));
@@ -111,7 +135,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     const alternates = buildReciprocalHreflangAlternates(guide.slug, guide.locale, origin);
     return {
       url: alternates.canonical,
-      lastModified: new Date(guide.updatedAt || now),
+      lastModified: guide.updatedAt || STATIC_ROUTE_LASTMOD["/eu-battery"],
       changeFrequency: "weekly",
       priority: 0.88,
       alternates: {
@@ -124,7 +148,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     .filter((entry) => !checkGtmNegativeIcp(entry.domain).outOfScope)
     .map((entry) => ({
       url: `${origin}/check/${encodeURIComponent(entry.domain)}`,
-      lastModified: new Date(entry.auditedAt || benchmarkSnapshot.generatedAt || now),
+      lastModified: entry.auditedAt || benchmarkLastMod,
       changeFrequency: "daily",
       priority: 0.8,
     }));

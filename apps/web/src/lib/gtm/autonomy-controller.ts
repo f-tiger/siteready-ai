@@ -59,6 +59,13 @@ export const DEFAULT_UNSUBSCRIBE_FALLBACK_SECRET =
   "siteready-gtm-unsub-local-hmac-secret";
 export const ROLLING_WINDOW_SIZE = 50;
 export const MIN_SENDS_FOR_BOUNCE_BREAKER = 20;
+export const COMPLAINT_WINDOW_DAYS = 14;
+export const COMPLAINT_COOLDOWN_HOURS = 72;
+export const COMPLAINT_BREAKER_RATE_14D = 0.003;
+export const MIN_SENDS_FOR_COMPLAINT_RATE_14D = 50;
+export const MIN_FOLLOWUP_AGE_HOURS = 168;
+
+const CIRCUIT_BREAKER_PAUSE_PREFIX = "Circuit breaker auto-paused:";
 
 const PRE_SALE_STEP_TYPES: ReadonlyArray<GtmDripStepType> = [
   "INITIAL_CNY_AUDIT",
@@ -517,21 +524,212 @@ export interface CircuitBreakerEvaluationOptions {
   fetchFn?: typeof fetch;
 }
 
+export interface RollingComplaintWindowSnapshot {
+  complaints_14d: number;
+  complaints_72h: number;
+  sent_14d: number;
+  complaintRate14d: number;
+  latestComplaintAt: string | null;
+  usedStateFallback: boolean;
+}
+
 export interface CircuitBreakerEvaluationResult {
   tripped: boolean;
   newlyPaused: boolean;
+  selfHealed?: boolean;
   trigger: "COMPLAINT" | "BOUNCE_RATE" | null;
   bounceRatePct: number;
   bounceBreakerPct: number;
+  complaints14d: number;
+  complaints72h: number;
+  sent14d: number;
+  complaintRate14d: number;
   pauseReason: string | null;
   telegramAlert: AutonomyTelegramAlertResult | null;
   state: GtmAutonomyStateRow;
 }
 
 /**
- * Evaluates rolling-50 bounce rate & spam complaint count and trips `system_paused = 1` + urgent Telegram alert if:
- * 1. `complaints_total >= 1` (or `recentComplaint24h === true`), OR
- * 2. `sent_rolling_50 >= 20` AND `(bounced_rolling_50 / sent_rolling_50) * 100 >= bounceBreakerPct` (default 6%).
+ * Queries `gtm_suppressions` (`reason = 'COMPLAINT'`) over a 14-day rolling window
+ * and 72-hour cooldown window, deduplicating `(domain, email)` pairs written together
+ * by `addSuppressionAndCancelQueued`. Safely falls back to `state` fields when unit-test
+ * D1 mocks do not expose `gtm_suppressions`.
+ */
+export async function inspectRollingComplaintWindow14d(
+  db: D1DatabaseLike,
+  state: GtmAutonomyStateRow,
+  options: { nowIso?: string; recentComplaint24h?: boolean } = {}
+): Promise<RollingComplaintWindowSnapshot> {
+  const effectiveNowIso = options.nowIso ?? new Date().toISOString();
+  const parsedNowMs = Date.parse(effectiveNowIso);
+  const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+  const cutoff14dMs = nowMs - COMPLAINT_WINDOW_DAYS * 86_400_000;
+  const cutoff72hMs = nowMs - COMPLAINT_COOLDOWN_HOURS * 3_600_000;
+
+  let sent14d = Math.max(0, state.sent_rolling_50);
+  try {
+    const sentRow = options.nowIso
+      ? await db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM gtm_send_queue
+             WHERE status IN ('SENT', 'FAILED_BOUNCE')
+               AND datetime(COALESCE(sent_at, created_at)) >= datetime(?, '-14 days')`
+          )
+          .bind(effectiveNowIso)
+          .first<{ cnt: number }>()
+      : await db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM gtm_send_queue
+             WHERE status IN ('SENT', 'FAILED_BOUNCE')
+               AND COALESCE(sent_at, created_at) >= datetime('now', '-14 days')`
+          )
+          .first<{ cnt: number }>();
+    const dbSent14d = Number(sentRow?.cnt ?? 0);
+    if (Number.isFinite(dbSent14d) && dbSent14d > sent14d) {
+      sent14d = dbSent14d;
+    }
+  } catch {
+    // Keep state.sent_rolling_50 fallback on partial D1 mocks lacking gtm_send_queue
+  }
+
+  try {
+    const supRes = options.nowIso
+      ? await db
+          .prepare(
+            `SELECT email_or_domain, created_at
+             FROM gtm_suppressions
+             WHERE reason = 'COMPLAINT'
+               AND datetime(created_at) >= datetime(?, '-14 days')
+             ORDER BY created_at DESC`
+          )
+          .bind(effectiveNowIso)
+          .all<{ email_or_domain: string; created_at: string }>()
+      : await db
+          .prepare(
+            `SELECT email_or_domain, created_at
+             FROM gtm_suppressions
+             WHERE reason = 'COMPLAINT' AND created_at >= datetime('now', '-14 days')
+             ORDER BY created_at DESC`
+          )
+          .all<{ email_or_domain: string; created_at: string }>();
+
+    const rawRows = supRes?.results ?? [];
+    const bareDomains = new Set<string>();
+    for (const r of rawRows) {
+      const key = String(r.email_or_domain ?? "").trim().toLowerCase();
+      if (key && !key.includes("@")) {
+        bareDomains.add(key);
+      }
+    }
+
+    const latestByEventKey = new Map<string, { createdAt: string; ms: number }>();
+    for (const r of rawRows) {
+      const key = String(r.email_or_domain ?? "").trim().toLowerCase();
+      if (!key) continue;
+      const rawCreated = String(r.created_at ?? "").trim();
+      const createdMs = rawCreated ? Date.parse(rawCreated) : nowMs;
+      const effectiveCreatedMs = Number.isFinite(createdMs) ? createdMs : nowMs;
+      if (effectiveCreatedMs < cutoff14dMs) continue;
+
+      let canonicalKey: string;
+      if (!key.includes("@")) {
+        canonicalKey = `domain:${key}`;
+      } else {
+        const emailDomain = key.slice(key.lastIndexOf("@") + 1);
+        canonicalKey = bareDomains.has(emailDomain)
+          ? `domain:${emailDomain}`
+          : `email:${key}`;
+      }
+
+      const prev = latestByEventKey.get(canonicalKey);
+      if (!prev || effectiveCreatedMs > prev.ms) {
+        latestByEventKey.set(canonicalKey, {
+          createdAt: rawCreated || effectiveNowIso,
+          ms: effectiveCreatedMs,
+        });
+      }
+    }
+
+    let complaints_14d = latestByEventKey.size;
+    let complaints_72h = 0;
+    let latestMs = Number.NEGATIVE_INFINITY;
+    let latestComplaintAt: string | null = null;
+
+    for (const entry of latestByEventKey.values()) {
+      if (entry.ms >= cutoff72hMs) {
+        complaints_72h += 1;
+      }
+      if (entry.ms > latestMs) {
+        latestMs = entry.ms;
+        latestComplaintAt = entry.createdAt;
+      }
+    }
+
+    if (options.recentComplaint24h === true && complaints_72h === 0) {
+      complaints_72h = 1;
+      complaints_14d = Math.max(1, complaints_14d);
+      latestComplaintAt = latestComplaintAt ?? effectiveNowIso;
+    }
+
+    const complaintRate14d =
+      sent14d >= MIN_SENDS_FOR_COMPLAINT_RATE_14D
+        ? complaints_14d / sent14d
+        : complaints_14d >= 2
+          ? complaints_14d / Math.max(1, sent14d)
+          : 0;
+
+    return {
+      complaints_14d,
+      complaints_72h,
+      sent_14d: sent14d,
+      complaintRate14d,
+      latestComplaintAt,
+      usedStateFallback: false,
+    };
+  } catch {
+    // Partial unit-test D1 mock without gtm_suppressions table: fall back safely to state fields
+    const updatedMs = state.updated_at ? Date.parse(state.updated_at) : Number.NaN;
+    const within72h =
+      options.recentComplaint24h === true ||
+      (state.complaints_total >= 1 &&
+        (!Number.isFinite(updatedMs) || updatedMs >= cutoff72hMs));
+    const within14d =
+      within72h ||
+      (state.complaints_total >= 1 &&
+        Number.isFinite(updatedMs) &&
+        updatedMs >= cutoff14dMs);
+
+    const complaints_14d = within14d ? state.complaints_total : 0;
+    const complaints_72h = within72h ? Math.max(1, state.complaints_total) : 0;
+    const complaintRate14d =
+      sent14d >= MIN_SENDS_FOR_COMPLAINT_RATE_14D
+        ? complaints_14d / sent14d
+        : complaints_14d >= 2
+          ? complaints_14d / Math.max(1, sent14d)
+          : 0;
+
+    return {
+      complaints_14d,
+      complaints_72h,
+      sent_14d: sent14d,
+      complaintRate14d,
+      latestComplaintAt: within14d ? state.updated_at : null,
+      usedStateFallback: true,
+    };
+  }
+}
+
+/**
+ * Evaluates rolling-50 bounce rate & 14-day rolling spam complaint window (`complaints_14d`)
+ * with 72-hour cooldown self-healing:
+ * 1. Pauses if `complaints_72h >= 1` (or `recentComplaint24h === true`) OR 14-day rolling complaint
+ *    rate `>= 0.003` (`0.3%` across 14d sent volume, minimum denominator 50 or `>= 2` complaints in 14d).
+ * 2. Pauses if `sent_rolling_50 >= 20` AND `(bounced_rolling_50 / sent_rolling_50) * 100 >= bounceBreakerPct` (default 6%).
+ * 3. Once `> 72h` have elapsed with `0` new complaints, 14d complaint rate `< 0.3%`, and rolling-50
+ *    bounce rate `< bounceBreakerPct`, autonomously self-heals circuit-breaker auto-pauses
+ *    instead of permanently bricking on historical `complaints_total === 1` (preserving manual `/pause`).
  */
 export async function evaluateAndTripCircuitBreaker(
   db: D1DatabaseLike,
@@ -548,19 +746,66 @@ export async function evaluateAndTripCircuitBreaker(
       ? (state.bounced_rolling_50 / state.sent_rolling_50) * 100
       : 0;
 
-  const hasComplaint =
-    state.complaints_total >= 1 || options.recentComplaint24h === true;
+  const rollingComplaints = await inspectRollingComplaintWindow14d(db, state, {
+    nowIso: options.nowIso,
+    recentComplaint24h: options.recentComplaint24h,
+  });
+
+  const hasRecentComplaint72h =
+    rollingComplaints.complaints_72h >= 1 || options.recentComplaint24h === true;
+  const hasExcessiveComplaintRate14d =
+    (rollingComplaints.sent_14d >= MIN_SENDS_FOR_COMPLAINT_RATE_14D &&
+      rollingComplaints.complaintRate14d >= COMPLAINT_BREAKER_RATE_14D) ||
+    (rollingComplaints.sent_14d < MIN_SENDS_FOR_COMPLAINT_RATE_14D &&
+      rollingComplaints.complaints_14d >= 2);
+  const hasComplaint = hasRecentComplaint72h || hasExcessiveComplaintRate14d;
+
   const hasExcessiveBounceRate =
     state.sent_rolling_50 >= MIN_SENDS_FOR_BOUNCE_BREAKER &&
     bounceRatePct >= bounceBreakerPct;
 
   if (!hasComplaint && !hasExcessiveBounceRate) {
+    const canSelfHealCircuitBreakerPause =
+      state.system_paused === 1 &&
+      typeof state.pause_reason === "string" &&
+      state.pause_reason.startsWith(CIRCUIT_BREAKER_PAUSE_PREFIX);
+
+    if (canSelfHealCircuitBreakerPause) {
+      await db
+        .prepare(
+          "UPDATE gtm_autonomy_state SET system_paused = 0, pause_reason = NULL, updated_at = ? WHERE singleton_id = 1"
+        )
+        .bind(ts)
+        .run();
+      const healedState = await getOrInitAutonomyState(db, options.env, ts);
+      return {
+        tripped: false,
+        newlyPaused: false,
+        selfHealed: true,
+        trigger: null,
+        bounceRatePct,
+        bounceBreakerPct,
+        complaints14d: rollingComplaints.complaints_14d,
+        complaints72h: rollingComplaints.complaints_72h,
+        sent14d: rollingComplaints.sent_14d,
+        complaintRate14d: rollingComplaints.complaintRate14d,
+        pauseReason: null,
+        telegramAlert: null,
+        state: healedState,
+      };
+    }
+
     return {
       tripped: false,
       newlyPaused: false,
+      selfHealed: false,
       trigger: null,
       bounceRatePct,
       bounceBreakerPct,
+      complaints14d: rollingComplaints.complaints_14d,
+      complaints72h: rollingComplaints.complaints_72h,
+      sent14d: rollingComplaints.sent_14d,
+      complaintRate14d: rollingComplaints.complaintRate14d,
       pauseReason: state.pause_reason,
       telegramAlert: null,
       state,
@@ -573,8 +818,10 @@ export async function evaluateAndTripCircuitBreaker(
 
   const pauseReason =
     trigger === "COMPLAINT"
-      ? `Circuit breaker auto-paused: spam complaint detected (complaints_total=${state.complaints_total}).`
-      : `Circuit breaker auto-paused: rolling-50 bounce rate ${bounceRatePct.toFixed(1)}% (${state.bounced_rolling_50}/${state.sent_rolling_50}) >= ${bounceBreakerPct}% threshold.`;
+      ? hasRecentComplaint72h
+        ? `${CIRCUIT_BREAKER_PAUSE_PREFIX} spam complaint detected within 72h cooldown (complaints_72h=${rollingComplaints.complaints_72h}, complaints_14d=${rollingComplaints.complaints_14d}, complaints_total=${state.complaints_total}).`
+        : `${CIRCUIT_BREAKER_PAUSE_PREFIX} 14d rolling spam complaint rate ${(rollingComplaints.complaintRate14d * 100).toFixed(2)}% (complaints_14d=${rollingComplaints.complaints_14d}/${rollingComplaints.sent_14d}) >= 0.30% threshold.`
+      : `${CIRCUIT_BREAKER_PAUSE_PREFIX} rolling-50 bounce rate ${bounceRatePct.toFixed(1)}% (${state.bounced_rolling_50}/${state.sent_rolling_50}) >= ${bounceBreakerPct}% threshold.`;
 
   const newlyPaused = state.system_paused !== 1;
 
@@ -593,8 +840,8 @@ export async function evaluateAndTripCircuitBreaker(
       `[URGENT][SiteReady GTM Circuit Breaker] SYSTEM PAUSED`,
       `Trigger: ${trigger}`,
       `Reason: ${pauseReason}`,
-      `Rolling-50: ${updatedState.bounced_rolling_50}/${updatedState.sent_rolling_50} bounced (${bounceRatePct.toFixed(1)}%) | Complaints: ${updatedState.complaints_total}`,
-      `Send /status or /resume after investigating deliverability.`,
+      `Rolling-50: ${updatedState.bounced_rolling_50}/${updatedState.sent_rolling_50} bounced (${bounceRatePct.toFixed(1)}%) | Complaints (72h/14d/total): ${rollingComplaints.complaints_72h}/${rollingComplaints.complaints_14d}/${updatedState.complaints_total}`,
+      `Auto-heals after 72h cooldown when 14d complaint rate < 0.3%, or send /status / /resume.`,
     ].join("\n");
 
     telegramAlert = await sendAutonomyTelegramMessage({
@@ -607,9 +854,14 @@ export async function evaluateAndTripCircuitBreaker(
   return {
     tripped: true,
     newlyPaused,
+    selfHealed: false,
     trigger,
     bounceRatePct,
     bounceBreakerPct,
+    complaints14d: rollingComplaints.complaints_14d,
+    complaints72h: rollingComplaints.complaints_72h,
+    sent14d: rollingComplaints.sent_14d,
+    complaintRate14d: rollingComplaints.complaintRate14d,
     pauseReason,
     telegramAlert,
     state: updatedState,
@@ -1043,7 +1295,8 @@ export interface GtmEnqueueJobResult {
     | "already_paid_annual"
     | "already_paid_79"
     | "suppressed"
-    | "duplicate_step";
+    | "duplicate_step"
+    | "cold_1touch_law_blocked";
 }
 
 /**
@@ -1219,6 +1472,59 @@ export async function enqueueStepIfEligible(
   const queueId = job.queueId?.trim() || `q_${crypto.randomUUID()}`;
   const createdAt = job.nowIso ?? new Date().toISOString();
 
+  // 1-Touch Cold Outbound Law: FOLLOWUP_* steps require >= 1 verified human_icp_buyer visit
+  // in sr_edge_funnel_events without purchase AND >= 168h elapsed since initial SENT email.
+  if (job.stepType.startsWith("FOLLOWUP_")) {
+    const nowMs = Number.isFinite(Date.parse(createdAt))
+      ? Date.parse(createdAt)
+      : Date.now();
+    const initialSentRow = await db
+      .prepare(
+        "SELECT sent_at FROM gtm_send_queue WHERE domain = ? AND step_type = 'INITIAL_CNY_AUDIT' AND status = 'SENT' LIMIT 1"
+      )
+      .bind(normalizedDomain)
+      .first<{ sent_at: string | null }>()
+      .catch(() => null);
+
+    const sentAtMs = initialSentRow?.sent_at
+      ? Date.parse(initialSentRow.sent_at)
+      : Number.NaN;
+    if (
+      !Number.isFinite(sentAtMs) ||
+      nowMs - sentAtMs < MIN_FOLLOWUP_AGE_HOURS * 3_600_000
+    ) {
+      return {
+        enqueued: false,
+        domain: normalizedDomain,
+        stepType: job.stepType,
+        reason: "cold_1touch_law_blocked",
+      };
+    }
+
+    const edgeEngagement = await db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN traffic_class = 'human_icp_buyer' AND event_name != 'sr_purchase_paid' THEN 1 ELSE 0 END), 0) AS human_visits,
+           COALESCE(SUM(CASE WHEN event_name = 'sr_purchase_paid' THEN 1 ELSE 0 END), 0) AS paid_events
+         FROM sr_edge_funnel_events
+         WHERE LOWER(TRIM(audited_domain)) = ?`
+      )
+      .bind(normalizedDomain)
+      .first<{ human_visits: number; paid_events: number }>()
+      .catch(() => null);
+
+    const humanVisits = Number(edgeEngagement?.human_visits ?? 0);
+    const paidEvents = Number(edgeEngagement?.paid_events ?? 0);
+    if (humanVisits < 1 || paidEvents > 0) {
+      return {
+        enqueued: false,
+        domain: normalizedDomain,
+        stepType: job.stepType,
+        reason: "cold_1touch_law_blocked",
+      };
+    }
+  }
+
   const insertRes = await db
     .prepare(
       `INSERT OR IGNORE INTO gtm_send_queue (
@@ -1334,7 +1640,15 @@ export async function getAutonomyStatusSummary(
   nowIso?: string
 ): Promise<GtmAutonomyStatusSummary> {
   const ts = nowIso ?? new Date().toISOString();
-  const state = await getOrInitAutonomyState(db, env, ts);
+  let state = await getOrInitAutonomyState(db, env, ts);
+  if (
+    state.system_paused === 1 &&
+    typeof state.pause_reason === "string" &&
+    state.pause_reason.startsWith(CIRCUIT_BREAKER_PAUSE_PREFIX)
+  ) {
+    const evalRes = await evaluateAndTripCircuitBreaker(db, { env, nowIso: ts });
+    state = evalRes.state;
+  }
   const warmup = computeDailyWarmupQuota({
     warmupStartedAt: state.warmup_started_at,
     nowIso: ts,

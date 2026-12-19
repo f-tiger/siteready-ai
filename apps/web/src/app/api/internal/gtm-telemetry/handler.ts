@@ -5,8 +5,10 @@ import {
   timingSafeStringEqual,
 } from "@/lib/dpp/runtime";
 import {
+  MIN_FOLLOWUP_AGE_HOURS,
   computeDailyWarmupQuota,
   enqueueStepIfEligible,
+  evaluateAndTripCircuitBreaker,
   getOrInitAutonomyState,
   isGtmDripStepType,
   isGtmQueueStatus,
@@ -681,11 +683,22 @@ export async function handleGtmTelemetryGet(
       ? new Date(parsedNowMs).toISOString()
       : generatedAt;
 
-    const autonomyState = await getOrInitAutonomyState(
+    let autonomyState = await getOrInitAutonomyState(
       env.DB_EU,
       env,
       effectiveNowIso
     );
+    if (
+      autonomyState.system_paused === 1 &&
+      typeof autonomyState.pause_reason === "string" &&
+      autonomyState.pause_reason.startsWith("Circuit breaker auto-paused:")
+    ) {
+      const evalRes = await evaluateAndTripCircuitBreaker(env.DB_EU, {
+        env,
+        nowIso: effectiveNowIso,
+      });
+      autonomyState = evalRes.state;
+    }
     const warmup = computeDailyWarmupQuota({
       warmupStartedAt: autonomyState.warmup_started_at,
       nowIso: effectiveNowIso,
@@ -2074,14 +2087,41 @@ async function handleGtmTelemetryActionPost(
         ? Math.min(3_600_000, Math.trunc(rawStaggerMs))
         : 5 * 60_000;
 
-    const rawMinAgeHours = Number(obj.min_age_hours ?? obj.minAgeHours);
-    const minAgeHours =
-      Number.isFinite(rawMinAgeHours) && rawMinAgeHours > 0
-        ? Math.min(720, rawMinAgeHours)
-        : 0;
-    const minAgeCutoffMs = minAgeHours > 0 ? baseNowMs - minAgeHours * 3_600_000 : null;
+    // 1-Touch Cold Outbound Law:
+    // - Never re-blast unengaged 0-visit cold leads (min_age_hours < 168 is rejected/clamped to 168h).
+    // - Follow-up (FOLLOWUP_*) is permitted ONLY when sr_edge_funnel_events records >= 1
+    //   verified `human_icp_buyer` visit/interaction for that domain without purchase AND
+    //   >= 168 hours have elapsed since the initial cold diagnostic email.
+    if (action === "requeue_sent_initial") {
+      return jsonNoCookie(
+        {
+          ok: true,
+          action,
+          disabledByOneTouchColdLaw: true,
+          schemaMigrated,
+          enqueuedFollowupCount: 0,
+          requeuedHistoricalCount: 0,
+          alreadyEnqueuedCount: 0,
+          upgradedQueuedCount: 0,
+          skippedProtectedCount: 0,
+          skippedTooRecentCount: 0,
+          skippedColdZeroVisitCount: 0,
+          dailyWarmupQuota: dailyQuota,
+        },
+        200
+      );
+    }
 
-    const [rowsRes, supRes, sentTodayRow] = await Promise.all([
+    const rawMinAgeHours = Number(obj.min_age_hours ?? obj.minAgeHours);
+    const minAgeHours = Math.max(
+      MIN_FOLLOWUP_AGE_HOURS,
+      Number.isFinite(rawMinAgeHours)
+        ? Math.min(720, rawMinAgeHours)
+        : MIN_FOLLOWUP_AGE_HOURS
+    );
+    const minAgeCutoffMs = baseNowMs - minAgeHours * 3_600_000;
+
+    const [rowsRes, supRes, sentTodayRow, edgeEngagementRes] = await Promise.all([
       env.DB_EU.prepare(
         `SELECT
           q.queue_id,
@@ -2101,7 +2141,7 @@ async function handleGtmTelemetryActionPost(
         FROM gtm_send_queue q
         LEFT JOIN gtm_leads l ON l.domain = q.domain
         WHERE q.step_type = 'INITIAL_CNY_AUDIT'
-          AND q.status IN ('SENT', 'QUEUED')
+          AND q.status = 'SENT'
         ORDER BY COALESCE(q.sent_at, q.scheduled_for, q.created_at) ASC, q.queue_id ASC`
       ).all<{
         queue_id: string;
@@ -2127,19 +2167,45 @@ async function handleGtmTelemetryActionPost(
       )
         .bind(dayStartIso, dayEndIso)
         .first<{ cnt: number }>(),
+      env.DB_EU.prepare(
+        `SELECT
+          LOWER(TRIM(audited_domain)) AS domain,
+          COALESCE(SUM(CASE WHEN traffic_class = 'human_icp_buyer' AND event_name != 'sr_purchase_paid' THEN 1 ELSE 0 END), 0) AS human_visits,
+          COALESCE(SUM(CASE WHEN event_name = 'sr_purchase_paid' THEN 1 ELSE 0 END), 0) AS paid_events
+        FROM sr_edge_funnel_events
+        WHERE audited_domain IS NOT NULL AND TRIM(audited_domain) != ''
+        GROUP BY LOWER(TRIM(audited_domain))`
+      )
+        .all<{ domain: string; human_visits: number; paid_events: number }>()
+        .catch(() => ({ results: [] as Array<{ domain: string; human_visits: number; paid_events: number }> })),
     ]);
 
     const supSet = new Set(
       (supRes.results ?? []).map((r) => String(r.email_or_domain ?? "").trim().toLowerCase())
     );
+    const edgeEngagementByDomain = new Map<
+      string,
+      { humanVisits: number; paidEvents: number }
+    >();
+    for (const evRow of edgeEngagementRes.results ?? []) {
+      const dom = normalizeDomainSlug(String(evRow.domain ?? ""));
+      if (dom) {
+        edgeEngagementByDomain.set(dom, {
+          humanVisits: Number(evRow.human_visits ?? 0),
+          paidEvents: Number(evRow.paid_events ?? 0),
+        });
+      }
+    }
+
     const sentTodayCount = Number(sentTodayRow?.cnt ?? 0);
     const day0Capacity = Math.max(0, dailyQuota - sentTodayCount);
 
     let enqueuedFollowupCount = 0;
     let alreadyEnqueuedCount = 0;
-    let upgradedQueuedCount = 0;
+    const upgradedQueuedCount = 0;
     let skippedProtectedCount = 0;
     let skippedTooRecentCount = 0;
+    let skippedColdZeroVisitCount = 0;
 
     for (const row of rowsRes.results ?? []) {
       const cleanDomain = normalizeDomainSlug(row.domain) ?? "";
@@ -2153,6 +2219,9 @@ async function handleGtmTelemetryActionPost(
         .toUpperCase();
       const leadStatus = String(row.outreach_status ?? "READY").trim().toUpperCase();
       const brandName = typeof row.brand_name === "string" ? row.brand_name : null;
+      const edgeEngagement = cleanDomain
+        ? edgeEngagementByDomain.get(cleanDomain)
+        : undefined;
 
       const isBlocked =
         !cleanDomain ||
@@ -2163,6 +2232,7 @@ async function handleGtmTelemetryActionPost(
         outreachChannel === "BLOCKED" ||
         leadStatus === "PAID_79" ||
         leadStatus === "PAID_ANNUAL" ||
+        Number(edgeEngagement?.paidEvents ?? 0) > 0 ||
         checkGtmNegativeIcp(cleanDomain).outOfScope ||
         checkGtmNegativeIcp(emailDomain).outOfScope ||
         Boolean(brandName && checkGtmNegativeIcp(brandName).outOfScope) ||
@@ -2176,131 +2246,102 @@ async function handleGtmTelemetryActionPost(
         continue;
       }
 
+      // Hard 1-Touch Cold Outbound Law: 0 verified human_icp_buyer visits -> NEVER follow up!
+      if (!edgeEngagement || edgeEngagement.humanVisits < 1) {
+        skippedColdZeroVisitCount += 1;
+        continue;
+      }
+
+      const sentAtMs = row.sent_at ? Date.parse(row.sent_at) : Number.NaN;
+      if (!Number.isFinite(sentAtMs) || sentAtMs > minAgeCutoffMs) {
+        skippedTooRecentCount += 1;
+        continue;
+      }
+
       const bodyWcagMatch = String(row.text_body ?? "").match(/(\d+)\s*处\s*BFSG/);
       const wcagCount = Math.max(
         1,
         Number(row.wcag_critical_count ?? (bodyWcagMatch ? bodyWcagMatch[1] : 3)) || 3
       );
 
-      if (row.status === "SENT") {
-        if (minAgeCutoffMs !== null) {
-          const sentAtMs = row.sent_at ? Date.parse(row.sent_at) : Number.NaN;
-          if (!Number.isFinite(sentAtMs) || sentAtMs > minAgeCutoffMs) {
-            skippedTooRecentCount += 1;
-            continue;
-          }
-        }
-        let extractedSku = "";
-        const urlMatch = String(row.text_body ?? "").match(/https?:\/\/[^\s<>"')]+/i);
-        if (urlMatch?.[0]) {
-          try {
-            extractedSku = new URL(urlMatch[0]).searchParams.get("sku") || "";
-          } catch {
-            extractedSku = "";
-          }
-        }
-        const cohortTrack = String(row.text_body ?? "").includes("cohort=pure_digital")
-          ? "PURE_DIGITAL_30"
-          : "BATTERY_LMT_70";
-
-        let followupTpl;
+      let extractedSku = "";
+      const urlMatch = String(row.text_body ?? "").match(/https?:\/\/[^\s<>"')]+/i);
+      if (urlMatch?.[0]) {
         try {
-          followupTpl = await buildDripEmailTemplate({
-            stepType: "FOLLOWUP_GEO_AND_DPP_UPGRADE",
-            domain: cleanDomain,
-            recipientEmail: normEmail,
-            entityRegion,
-            brandName,
-            flagshipSku: row.flagship_sku || extractedSku || null,
-            wcagCriticalCount: wcagCount,
-            cohortTrack,
-            env,
-          });
+          extractedSku = new URL(urlMatch[0]).searchParams.get("sku") || "";
         } catch {
-          skippedProtectedCount += 1;
-          continue;
+          extractedSku = "";
         }
+      }
+      const cohortTrack = String(row.text_body ?? "").includes("cohort=pure_digital")
+        ? "PURE_DIGITAL_30"
+        : "BATTERY_LMT_70";
 
-        const slotCursor = enqueuedFollowupCount;
-        let dayOffset = 0;
-        let slotInDay = 0;
-        if (slotCursor < day0Capacity) {
-          dayOffset = 0;
-          slotInDay = slotCursor;
-        } else {
-          const overflowIdx = slotCursor - day0Capacity;
-          dayOffset = 1 + Math.floor(overflowIdx / dailyQuota);
-          slotInDay = overflowIdx % dailyQuota;
-        }
-        // Day 0 keeps immediate catch-up from baseNowMs; Day 1+ anchors to 00:00 UTC (08:00 UTC+8)
-        const scheduledBaseMs =
-          dayOffset === 0 ? baseNowMs : dayStartMs + dayOffset * 86_400_000;
-        const scheduledForIso = new Date(
-          scheduledBaseMs + slotInDay * staggerIntervalMs
-        ).toISOString();
-        const followupQueueId = `q_followup_geo_dpp_${cleanDomain}`;
+      let followupTpl;
+      try {
+        followupTpl = await buildDripEmailTemplate({
+          stepType: "FOLLOWUP_GEO_AND_DPP_UPGRADE",
+          domain: cleanDomain,
+          recipientEmail: normEmail,
+          entityRegion,
+          brandName,
+          flagshipSku: row.flagship_sku || extractedSku || null,
+          wcagCriticalCount: wcagCount,
+          cohortTrack,
+          env,
+        });
+      } catch {
+        skippedProtectedCount += 1;
+        continue;
+      }
 
-        const insRes = await env.DB_EU.prepare(
-          `INSERT OR IGNORE INTO gtm_send_queue (
-             queue_id,
-             domain,
-             recipient_email,
-             step_type,
-             subject,
-             text_body,
-             status,
-             scheduled_for,
-             created_at
-           ) VALUES (?, ?, ?, 'FOLLOWUP_GEO_AND_DPP_UPGRADE', ?, ?, 'QUEUED', ?, ?)`
+      const slotCursor = enqueuedFollowupCount;
+      let dayOffset = 0;
+      let slotInDay = 0;
+      if (slotCursor < day0Capacity) {
+        dayOffset = 0;
+        slotInDay = slotCursor;
+      } else {
+        const overflowIdx = slotCursor - day0Capacity;
+        dayOffset = 1 + Math.floor(overflowIdx / dailyQuota);
+        slotInDay = overflowIdx % dailyQuota;
+      }
+      // Day 0 keeps immediate catch-up from baseNowMs; Day 1+ anchors to 00:00 UTC (08:00 UTC+8)
+      const scheduledBaseMs =
+        dayOffset === 0 ? baseNowMs : dayStartMs + dayOffset * 86_400_000;
+      const scheduledForIso = new Date(
+        scheduledBaseMs + slotInDay * staggerIntervalMs
+      ).toISOString();
+      const followupQueueId = `q_followup_geo_dpp_${cleanDomain}`;
+
+      const insRes = await env.DB_EU.prepare(
+        `INSERT OR IGNORE INTO gtm_send_queue (
+           queue_id,
+           domain,
+           recipient_email,
+           step_type,
+           subject,
+           text_body,
+           status,
+           scheduled_for,
+           created_at
+         ) VALUES (?, ?, ?, 'FOLLOWUP_GEO_AND_DPP_UPGRADE', ?, ?, 'QUEUED', ?, ?)`
+      )
+        .bind(
+          followupQueueId,
+          cleanDomain,
+          followupTpl.recipientEmail,
+          followupTpl.subject,
+          followupTpl.textBody,
+          scheduledForIso,
+          effectiveNowIso
         )
-          .bind(
-            followupQueueId,
-            cleanDomain,
-            followupTpl.recipientEmail,
-            followupTpl.subject,
-            followupTpl.textBody,
-            scheduledForIso,
-            effectiveNowIso
-          )
-          .run();
+        .run();
 
-        if (Number(insRes.meta?.changes ?? 0) > 0) {
-          enqueuedFollowupCount += 1;
-        } else {
-          alreadyEnqueuedCount += 1;
-        }
-      } else if (row.status === "QUEUED" && action === "requeue_sent_initial") {
-        const rawBody = String(row.text_body ?? "");
-        const netBody = rawBody.replace(/&utm_(?:source|medium|campaign|content)=[^&\s]+/g, "");
-        const needsBodyRepair =
-          Array.from(netBody).length >= 180 || rawBody.length >= 320;
-        let nextSubject = `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
-        let nextBody = rawBody;
-        if (needsBodyRepair) {
-          try {
-            const repairedTpl = await buildDripEmailTemplate({
-              stepType: "INITIAL_CNY_AUDIT",
-              domain: cleanDomain,
-              recipientEmail: normEmail,
-              entityRegion,
-              brandName,
-              flagshipSku: row.flagship_sku || "SKU",
-              wcagCriticalCount: wcagCount,
-              env,
-            });
-            nextSubject = repairedTpl.subject;
-            nextBody = repairedTpl.textBody;
-          } catch {
-            // Keep existing body if template build fails
-          }
-        }
-        await env.DB_EU.prepare(
-          "UPDATE gtm_send_queue SET subject = ?, text_body = ? WHERE queue_id = ?"
-        )
-          .bind(nextSubject, nextBody, row.queue_id)
-          .run();
-
-        upgradedQueuedCount += 1;
+      if (Number(insRes.meta?.changes ?? 0) > 0) {
+        enqueuedFollowupCount += 1;
+      } else {
+        alreadyEnqueuedCount += 1;
       }
     }
 
@@ -2309,12 +2350,14 @@ async function handleGtmTelemetryActionPost(
         ok: true,
         action,
         schemaMigrated,
+        minAgeHoursEnforced: minAgeHours,
         enqueuedFollowupCount,
         requeuedHistoricalCount: enqueuedFollowupCount,
         alreadyEnqueuedCount,
         upgradedQueuedCount,
         skippedProtectedCount,
         skippedTooRecentCount,
+        skippedColdZeroVisitCount,
         dailyWarmupQuota: dailyQuota,
       },
       200

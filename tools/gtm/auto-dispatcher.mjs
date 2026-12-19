@@ -492,24 +492,24 @@ export function buildPenaltyFirstVisualEmail({
     : "（叠加 § 14 BFSG 现行 EN 301 549 V3.2.1 / V4.1.1 前瞻基准与 EU 2023/1542 Art. 77 扫码履约缺口）";
 
   const subject = isWarmNudge
-    ? `[合规跟进] 德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} $79 印厂二维码锁版确认`
+    ? `[GS1 / EU 2023/1542] Pre-GTIN CMYK K100 QR Readiness Report for ${cleanDomain}`
     : isFollowupUpgrade
-      ? `[实测工具更新] 德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 新增 BFSG / EU 电池二维码在线核验（${wcagCount} 处违规）`
-      : `德国最高 €100,000 罚单与 2/18 禁售预警：${cleanDomain} 检出 ${wcagCount} 处违规`;
+      ? `[GS1 / EU 2023/1542] [实测工具更新] Technical Pre-Check & QR Readiness Report for ${cleanDomain} (${wcagCount} DOM findings)`
+      : `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${cleanDomain} (${wcagCount} DOM findings)`;
 
   const preheaderText = isFollowupUpgrade
-    ? `合规工具升级跟进：已为 ${safeDomainLabel} 开放 BFSG 无障碍（EN 301 549 V3.2.1 / V4.1.1）与 EU 2023/1542 电池二维码在线核验；2/6 印厂放假前 $79 锁定自有域 CMYK K100 合规码（100% 抵扣年费）。`
-    : `距 2/18 欧盟电池禁售红线仅剩约两个月；德国 BFSG (§ 37) 与 BattDG (§ 4/§ 60) 最高罚 €100,000。2/6 印厂放假前 $79 锁定自有域 CMYK K100 合规码（100% 抵扣年费）。`;
+    ? `工程预检工具更新：已为 ${safeDomainLabel} 开放 BFSG 无障碍（EN 301 549 V3.2.1 / V4.1.1）与 EU 2023/1542 电池二维码在线核验；印厂截单前 $79 锁定自有域 CMYK K100 矢量码（100% 抵扣年费）。`
+    : `GS1 Digital Link / EU 2023/1542 Art. 77 & BFSG 自动化技术预检报告：印厂截单前 $79 锁定自有域 CMYK K100 矢量码（100% 抵扣年费）。`;
 
   const bannerEyebrowHtml = isFollowupUpgrade
-    ? "合规工具升级跟进 · 新增 BFSG / EU 电池二维码在线实测 · 2027-02-18 强制拦截倒计时"
-    : "欧盟 &amp; 德国执法预警 · 2027-02-18 电池护照强制拦截倒计时";
+    ? "GS1 / EU 2023/1542 工程预检更新 · 新增 BFSG / EU 电池二维码在线实测"
+    : "GS1 Digital Link &amp; EU 2023/1542 Art. 77 · 自动化技术预检与印前就绪报告";
 
   const ctaButtonLabel = isWarmNudge
     ? `无需先备齐 GTIN · 立即用 $79 锁定 ${safeSkuHtml} 印厂矢量码 →`
     : isFollowupUpgrade
-      ? `在线核验 ${wcagCount} 处违规与二维码缺口 · $79 锁定 ${safeSkuHtml} 印厂矢量码 →`
-      : `查看 ${wcagCount} 处违规证据并锁定 $79 印厂合规码 →`;
+      ? `在线核验 ${wcagCount} 处 DOM 检测项与二维码缺口 · $79 锁定 ${safeSkuHtml} 印厂矢量码 →`
+      : `查看 ${wcagCount} 处 DOM 技术预检详情并锁定 $79 印厂矢量码 →`;
 
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -529,35 +529,35 @@ export function buildPenaltyFirstVisualEmail({
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background-color:#ffffff;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;">
 
           <tr>
-            <td style="background-color:#7f1d1d;padding:11px 16px;border-bottom:2px solid #dc2626;">
-              <div style="font-size:11px;font-weight:700;color:#fecaca;letter-spacing:0.4px;">
+            <td style="background-color:#0f172a;padding:11px 16px;border-bottom:2px solid #4f46e5;">
+              <div style="font-size:11px;font-weight:700;color:#c7d2fe;letter-spacing:0.4px;">
                 ${bannerEyebrowHtml}
               </div>
               <div style="padding-top:3px;font-size:16px;font-weight:800;color:#ffffff;line-height:1.3;">
-                最高 €100,000 行政罚款 + 海关清关禁售风险
+                Technical Pre-Check &amp; CMYK K100 QR Readiness Summary
               </div>
-              <div style="padding-top:3px;font-size:12px;color:#fee2e2;line-height:1.35;">
-                受检站：<strong style="color:#ffffff;">${safeDomainLabel}</strong>（型号 <strong style="color:#ffffff;">${safeSkuHtml}</strong>）实测检出公开违规敞口
+              <div style="padding-top:3px;font-size:12px;color:#e2e8f0;line-height:1.35;">
+                受检域名：<strong style="color:#ffffff;">${safeDomainLabel}</strong>（参考型号 <strong style="color:#ffffff;">${safeSkuHtml}</strong>）自动化 DOM 与扫码链路摘要
               </div>
             </td>
           </tr>
 
           <tr>
             <td style="padding:10px 14px 8px 14px;">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.45;color:#7f1d1d;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.45;color:#1e293b;">
                 <tr>
                   <td style="padding-bottom:6px;">
-                    <strong>1. 禁售与扣货（§ 4/§ 60 BattDG）：</strong>商品页缺 2/18 强制 <strong>GS1 电池护照二维码</strong> → 触发欧盟禁止投放市场、海关扣货及最高 <strong>€100,000</strong> 罚款。
+                    <strong>1. GS1 Digital Link 扫码解析（EU 2023/1542 Art. 77）：</strong>商品页尚未检出公开 <strong>/01/{GTIN-14}/21/{SN}</strong> 电池护照二维码路由；支持按欧盟 Nov 2026 v4 指南仅填一阶必填规格（自动豁免未定稿碳足迹项）。
                   </td>
                 </tr>
                 <tr>
                   <td style="padding-bottom:6px;">
-                    <strong>2. 独立站重罚（§ 37 BFSG / EN 301 549 V3.2.1 已生效）：</strong>检出 <strong>${wcagCount} 处无障碍违规</strong>（含 V4.1.1 前瞻基准） → 德国监管局最高罚 <strong>€100,000</strong> + 当地竞品发 Abmahnung 律师函禁售。
+                    <strong>2. 独立站前端无障碍检测（§ 14 BFSG / EN 301 549 V3.2.1）：</strong>自动化抽检发现 <strong>${wcagCount} 处可机测 DOM 待修复项</strong>（含 V4.1.1 前瞻基准），已生成对应修复建议清单。
                   </td>
                 </tr>
                 <tr>
                   <td>
-                    <strong>3. 春节海运撞线：</strong>2/6 印厂放假前出货到港即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧${bullet3GapClauseHtml}。
+                    <strong>3. 印前矢量与出货时序：</strong>支持在包装刀版定稿前预先绑定自有域 CNAME 并导出纯黑 <code>0 0 0 1 setcmykcolor</code> 矢量码，避免到港后重贴标${bullet3GapClauseHtml}。
                   </td>
                 </tr>
               </table>
@@ -570,18 +570,18 @@ export function buildPenaltyFirstVisualEmail({
                 <tr>
                   <td style="padding:11px 14px;text-align:center;">
                     <div style="font-size:13px;font-weight:700;color:#f8fafc;line-height:1.4;">
-                      2/6 印厂截单前仅 <span style="color:#38bdf8;font-size:15px;font-weight:800;">$79</span> 锁死自有域（id&#8203;.${safeDomainLabel}）印厂 CMYK K100 矢量码
+                      印厂截单前 <span style="color:#38bdf8;font-size:15px;font-weight:800;">$79</span> 预留自有域（id&#8203;.${safeDomainLabel}）印厂 CMYK K100 矢量码（另有 $9.90 单 SKU 快修包）
                     </div>
                     <div style="font-size:11.5px;color:#cbd5e1;margin-top:3px;">
-                      先行印箱发运、节后云端补填实验室数据 · <strong>$79 可 100% 全额抵扣年度方案</strong>
+                      先行印箱发运、在途云端补填一阶规格书 · <strong>已付金额可 100% 全额抵扣年度方案</strong>
                     </div>
                     <div style="margin-top:9px;">
-                      <a href="${safeTrackingHref}" target="_blank" rel="noopener" style="display:block;background-color:#dc2626;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;padding:11px 14px;border-radius:6px;">
+                      <a href="${safeTrackingHref}" target="_blank" rel="noopener" style="display:block;background-color:#4f46e5;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;padding:11px 14px;border-radius:6px;">
                         ${ctaButtonLabel}
                       </a>
                     </div>
                     <div style="font-size:11px;color:#94a3b8;margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
-                      直达短链：<a href="${safeTrackingHref}" style="color:#7dd3fc;text-decoration:underline;">${safeDisplayUrlHtml}</a>
+                      技术报告链接：<a href="${safeTrackingHref}" style="color:#7dd3fc;text-decoration:underline;">${safeDisplayUrlHtml}</a>
                     </div>
                   </td>
                 </tr>
@@ -592,15 +592,15 @@ export function buildPenaltyFirstVisualEmail({
           <tr>
             <td style="padding:0 14px 10px 14px;">
               <div style="background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:7px;padding:8px 11px;font-size:12px;line-height:1.45;color:#166534;">
-                <strong>🔒 防钓鱼免点链：</strong>如内网不便点外链，直接<strong>回复「样张」</strong>，工程师将 ${safeSkuHtml} 印厂 CMYK K100 矢量码样张（PDF/EPS）与 ${wcagCount} 处修复清单发<strong>邮件附件</strong>给您。
+                <strong>🔒 免外链样张获取：</strong>如内网不便访问外链，可直接<strong>回复「样张」</strong>获取 ${safeSkuHtml} 印厂 CMYK K100 矢量码样张（PDF/EPS）与 ${wcagCount} 处 DOM 修复参考附件。
               </div>
             </td>
           </tr>
 
           <tr>
             <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:10px 14px;font-size:11px;line-height:1.5;color:#64748b;">
-              <strong style="color:#334155;">SiteReady EU Compliance</strong> · audit@mail&#8203;.siteready-eu&#8203;.com<br>
-              <span style="color:#94a3b8;">依据 § 14/30/37 BFSG（现行 EN 301 549 V3.2.1 基准及 V4.1.1 前瞻）、§ 4/60 BattDG 及 EU 2023/1542 Art. 77；自动 DOM 抽检覆盖 ~35% 可机测 WCAG 2.2 AA 规则，非法律意见。<a href="${safeUnsubHref}" style="color:#64748b;text-decoration:underline;">一键退订</a>或回 TD。</span>
+              <strong style="color:#334155;">SiteReady Engineering Diagnostics</strong> · audit@mail&#8203;.siteready-eu&#8203;.com<br>
+              <span style="color:#94a3b8;">参考标准：§ 14 BFSG（现行 EN 301 549 V3.2.1 基准及 V4.1.1 前瞻）与 EU 2023/1542 Art. 77；自动 DOM 抽检覆盖 ~35% 可机测 WCAG 2.2 AA 规则，非法律意见。<a href="${safeUnsubHref}" style="color:#64748b;text-decoration:underline;">一键退订</a>或回 TD。</span>
             </td>
           </tr>
 
@@ -611,20 +611,20 @@ export function buildPenaltyFirstVisualEmail({
 </body>
 </html>`;
 
-  const text = `【${isFollowupUpgrade ? "合规工具升级跟进 · 新增 BFSG / EU 电池二维码在线实测" : "欧盟 & 德国执法预警"} · 2027-02-18 电池护照强制拦截倒计时】
-受检站：${cleanDomain}（型号 ${rawSku}）
+  const text = `【${isFollowupUpgrade ? "GS1 / EU 2023/1542 工程预检更新 · 新增 BFSG / EU 电池二维码在线实测" : "GS1 Digital Link & EU 2023/1542 Art. 77 技术预检报告"}】
+受检域名：${cleanDomain}（参考型号 ${rawSku}）
 
-1. 禁售与扣货（§ 4/§ 60 BattDG）：缺 2/18 法定 GS1 电池护照二维码 → 触发欧盟禁售令、海关扣货及最高 €100,000 罚款。
-2. 独立站重罚（§ 37 BFSG / EN 301 549 V3.2.1 已生效）：检出 ${wcagCount} 处无障碍违规（含 V4.1.1 前瞻基准） → 最高罚 €100,000 + 德国竞品发 Abmahnung 律师函禁售。
-3. 春节海运撞线：2/6 印厂放假前出货即撞 2/18 执法线，海外仓拆箱重贴标单柜损失数千欧${bullet3GapClauseText}。
+1. GS1 Digital Link 扫码解析（EU 2023/1542 Art. 77）：未检出公开 /01/{GTIN-14}/21/{SN} 电池护照路由；支持按 Nov 2026 欧盟 v4 指南仅填一阶必填规格。
+2. 前端无障碍检测（§ 14 BFSG / EN 301 549 V3.2.1）：自动化抽检发现 ${wcagCount} 处可机测 DOM 待修复项（含 V4.1.1 前瞻基准）。
+3. 印前矢量与出货时序：支持提前绑定自有域 CNAME 并导出纯黑 0 0 0 1 setcmykcolor 矢量码${bullet3GapClauseText}。
 
-【2/6 印厂截单前仅 $79 锁定自有域 CMYK K100 矢量码（100% 抵扣年费）】
-查看 ${wcagCount} 处违规证据与二维码样张预览：
+【$79 预留自有域 CMYK K100 矢量码（另有 $9.90 单 SKU 快修包 · 100% 抵扣升级）】
+查看 ${wcagCount} 处 DOM 技术预检详情与二维码样张预览：
 ${trackingUrl}
 
-🔒 如不便点外链，直接回复“样张”，我们将把 ${rawSku} 的 CMYK K100 矢量码 PDF/EPS 样张与修复清单发附件给您。
+🔒 如不便访问外链，直接回复“样张”，可获取 ${rawSku} 的 CMYK K100 矢量码 PDF/EPS 样张与修复清单附件。
 --
-SiteReady EU Compliance (audit@mail.siteready-eu.com) | 依据 BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻) 与 EU 2023/1542 Art. 77；自动抽检覆盖 ~35% WCAG 2.2 AA，非法律意见。退订：${unsubscribeUrl || cleanBase}`;
+SiteReady Engineering Diagnostics (audit@mail.siteready-eu.com) | 参考 BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻) 与 EU 2023/1542 Art. 77；自动抽检覆盖 ~35% WCAG 2.2 AA，非法律意见。退订：${unsubscribeUrl || cleanBase}`;
 
   return {
     subject,

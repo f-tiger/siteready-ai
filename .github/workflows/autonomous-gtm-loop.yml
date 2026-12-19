@@ -40,11 +40,6 @@ on:
         required: false
         type: boolean
         default: false
-      requeue_historical_initial:
-        description: "Re-queue historical SENT INITIAL_CNY_AUDIT CN_HK leads for upgraded template resend"
-        required: false
-        type: boolean
-        default: false
       override_daily_quota:
         description: "Optional one-time daily quota override for manual dispatch (1..50, blank uses GTM_DAILY_QUOTA / 20)"
         required: false
@@ -139,7 +134,6 @@ jobs:
           INPUT_PRIME_SEEDS: ${{ inputs.prime_initial_seeds }}
           INPUT_PRIME_LIMIT: ${{ inputs.prime_limit || '140' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_REQUEUE_HISTORICAL: ${{ inputs.requeue_historical_initial }}
           INPUT_SUPPRESS_DOMAINS: ${{ inputs.suppress_domains }}
           GTM_OVERRIDE_DAILY_QUOTA: ${{ inputs.override_daily_quota || vars.GTM_DAILY_QUOTA || '20' }}
           GTM_LIVE_DISPATCH_ENABLED: ${{ vars.GTM_LIVE_DISPATCH_ENABLED }}
@@ -219,28 +213,6 @@ jobs:
               if (!res.ok) process.exit(1);
             '
           fi
-
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_REQUEUE_HISTORICAL}" = "true" ] && [ -z "${DRY_FLAG}" ]; then
-            echo "[autonomous-gtm-loop] Re-queueing eligible historical SENT INITIAL_CNY_AUDIT CN_HK leads..."
-            node --input-type=module -e '
-              const origin = (process.env.PROD_BASE_URL || "https://siteready.agiscorecard.com").replace(/\/+$/, "");
-              const token = (process.env.GTM_ADMIN_TOKEN || "").trim();
-              const quota = Number.parseInt(String(process.env.GTM_OVERRIDE_DAILY_QUOTA || "20"), 10) || 20;
-              const res = await fetch(`${origin}/api/internal/gtm-telemetry`, {
-                method: "POST",
-                headers: {
-                  "Authorization": `Bearer ${token}`,
-                  "Content-Type": "application/json",
-                  "User-Agent": "FleetAnalyticsProbe/1.0 SiteReadyAI-AutoDispatcher/1.0"
-                },
-                body: JSON.stringify({ action: "requeue_sent_initial", daily_quota: quota, stagger_ms: 0 })
-              });
-              const body = await res.json().catch(() => ({}));
-              console.log(JSON.stringify({ status: res.status, ...body }, null, 2));
-              if (!res.ok) process.exit(1);
-            '
-          fi
-
           if [ -z "${DRY_FLAG}" ] && { [ "${SLOT}" = "discovery" ] || [ "${SLOT}" = "all" ]; }; then
             echo "[autonomous-gtm-loop] Scanning zero-API public community intent radar & syncing to DB_EU..."
             node tools/gtm/scan-community-intent.mjs \

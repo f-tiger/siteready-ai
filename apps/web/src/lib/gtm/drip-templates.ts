@@ -532,7 +532,7 @@ function buildInitialCnyAuditCopy(params: {
         `检出EU AI Act Art.50披露缺失+${wcagCount}处德国BFSG/WCAG2.5.8缺陷 `,
         `${wcagCount}处德国BFSG/WCAG2.5.8与EU AI Act Art.50缺陷 `,
       ];
-      subjectTemplate = `[${domain}] EU AI Act Art.50 (12/2到期) & 德国BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻 · ${wcagCount}处缺陷) 预检`;
+      subjectTemplate = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} — EU AI Act Art.50 & BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻 · ${wcagCount}处缺陷)`;
     } else if (hookAngle === "bfsg_risk") {
       candidatePrefixes = [
         `${sku}检出${wcagCount}处德国BFSG与2/18电池QR缺陷(LMT无2kWh豁免·v4免填碳足迹);$79锁自有域CMYK K100 `,
@@ -541,7 +541,7 @@ function buildInitialCnyAuditCopy(params: {
         `${wcagCount}处德国BFSG与2/18电池QR缺陷;$79锁自有域CMYK K100 `,
         `${wcagCount}处BFSG与2/18电池QR缺陷;$79锁CMYK K100 `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} 德国BFSG (${wcagCount}处缺陷) & 2/18 EU Battery QR (LMT零2kWh豁免·v4免填碳足迹)`;
+      subjectTemplate = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${subjectSku} · ${wcagCount} BFSG DOM findings)`;
     } else if (hookAngle === "ecoback_de") {
       candidatePrefixes = [
         `${sku}检出${wcagCount}处BFSG缺陷(LMT无2kWh豁免·v4免填碳足迹);$79锁2/18欧标CMYK QR+EcoBack德国导流 `,
@@ -550,7 +550,7 @@ function buildInitialCnyAuditCopy(params: {
         `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+EcoBack德国计算器列名 `,
         `${wcagCount}处BFSG缺陷;$79锁2/18欧标QR+德国导流 `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} EU Battery DPP (v4免填碳足迹·$79 CMYK锁版) & EcoBack DE 德国导流`;
+      subjectTemplate = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${subjectSku} · EU v4 Tier-1 & EcoBack DE)`;
     } else {
       candidatePrefixes = [
         `${sku}:${wcagCount}处BFSG缺陷;LMT无2kWh豁免,v4免填碳足迹,2/6春节印厂前$79锁2/18自有域CMYK QR `,
@@ -560,7 +560,7 @@ function buildInitialCnyAuditCopy(params: {
         `${wcagCount}处BFSG缺陷;2/6春节印厂前$79锁2/18自有域CMYK K100 QR `,
         `${wcagCount}处BFSG缺陷 2/6春节印厂前$79锁2/18CMYK K100QR `,
       ];
-      subjectTemplate = `[${domain}] ${subjectSku} 2/6春节印厂前 EU Battery QR (LMT零2kWh豁免·v4免填碳足迹·${wcagCount}处BFSG缺陷) CMYK K100锁版`;
+      subjectTemplate = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${subjectSku} · CMYK K100 & ${wcagCount} BFSG findings)`;
     }
 
     for (const prefix of candidatePrefixes) {
@@ -616,7 +616,7 @@ function buildWarmNudgeDelayedCopy(params: {
       if (netCandidate.length < 140 && Array.from(netCandidate).length < 140) {
         const subjectSku = compactDripSkuSlug(rawSku, 14);
         return {
-          subject: `[${domain}] ${subjectSku} 无GTIN可先锁版 (欧盟v4免填碳足迹) · 含HK/EU商业发票+离线.zip`,
+          subject: `[GS1 / EU 2023/1542] Pre-GTIN CMYK K100 QR Readiness Report for ${domain} (${subjectSku})`,
           textBody: `${prefix}${singleLinkUrl}`,
           singleLinkUrl,
         };
@@ -722,7 +722,7 @@ function buildFollowupGeoAndDppUpgradeCopy(params: {
     )}&lock_mode=pre_cny${cohortSuffix}`;
     const singleLinkUrl = `${baseAuditUrl}${utmSuffix}`;
     const subjectSku = compactDripSkuSlug(rawSku, 14);
-    const subject = `[${domain}] ${subjectSku} 新增 EU电池QR & BFSG / EN 301 549 V3.2.1 (含 V4.1.1 前瞻 · ${wcagCount}处缺陷) 在线实测与$79锁版`;
+    const subject = `[GS1 / EU 2023/1542] Technical Pre-Check & QR Readiness Report for ${domain} (${subjectSku} · EN 301 549 V3.2.1 / ${wcagCount} DOM findings)`;
 
     const candidatePrefixes = [
       `新增/eu-battery-passport-qr-generator与/bfsg-accessibility-checker实测(BFSG/EN 301 549 V3.2.1·${wcagCount}处缺陷);$79锁CMYK K100 `,
