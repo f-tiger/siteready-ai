@@ -851,11 +851,33 @@ export async function runDailyFunnelDigest(options = {}) {
     }
   }
 
+  const silentUnlessActionable = Boolean(options.silentUnlessActionable);
+  const hasPaidRevenue =
+    cumulativeRows.some(
+      (r) => Number(r?.paid_79 || 0) > 0 || Number(r?.paid_annual || 0) > 0
+    ) ||
+    cohortEvaluations.some(
+      (c) =>
+        Number(c?.paid_79 ?? c?.metrics?.paid_79 ?? 0) > 0 ||
+        Number(c?.paid_annual ?? c?.metrics?.paid_annual ?? 0) > 0
+    ) ||
+    Number(
+      netFunnel7d?.creem_revenue_usd ??
+        netFunnel7d?.verified_net_usd ??
+        netFunnel7d?.totals?.creem_revenue_usd ??
+        0
+    ) > 0;
+  const isPausedP0 = Boolean(dispatchReadiness?.system_paused);
+  const isActionableAlert =
+    Boolean(options.forceTelegram) || hasPaidRevenue || isPausedP0;
+
   const report = {
     ok: true,
     slot,
     generatedAt: new Date().toISOString(),
     dryRun,
+    silentUnlessActionable,
+    isActionableAlert,
     autoColdEmailSent: false,
     telemetrySource,
     prodBaseUrl,
@@ -865,8 +887,8 @@ export async function runDailyFunnelDigest(options = {}) {
     cohortEvaluations,
     queueSummary: telemetry.queue_summary ?? null,
     dispatchReadiness,
-    topDeEuLinkedinLeads,
-    topCommunityThreads,
+    topDeEuLinkedinLeads: silentUnlessActionable ? [] : topDeEuLinkedinLeads,
+    topCommunityThreads: silentUnlessActionable ? [] : topCommunityThreads,
     unpaidWarmLeads,
     top20OutreachQueue,
     netFunnel7d: netFunnel7d ?? null,
@@ -889,7 +911,13 @@ export async function runDailyFunnelDigest(options = {}) {
     }
   }
 
-  if (!dryRun || options.sendTelegram === true) {
+  if (silentUnlessActionable && !isActionableAlert) {
+    report.telegram = {
+      sent: false,
+      skipped: true,
+      reason: "silent_unless_paid_or_p0",
+    };
+  } else if (!dryRun || options.sendTelegram === true) {
     report.telegram = await sendFounderTelegramDigest({
       text: report.digestText,
       botToken: options.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN,
@@ -946,6 +974,7 @@ function parseCliArgs(argv) {
     slot: "morning-cro",
     dryRun: false,
     forceTelegram: false,
+    silentUnlessActionable: false,
     leadsInPath: undefined,
     outPath: undefined,
     prodBaseUrl: undefined,
@@ -962,6 +991,8 @@ function parseCliArgs(argv) {
       opts.dryRun = true;
     } else if (arg === "--force-telegram") {
       opts.forceTelegram = true;
+    } else if (arg === "--silent-unless-actionable") {
+      opts.silentUnlessActionable = true;
     } else if (arg === "--leads-in" && argv[i + 1]) {
       opts.leadsInPath = argv[i + 1];
       i += 1;

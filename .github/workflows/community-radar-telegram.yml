@@ -1,21 +1,21 @@
-name: Community Intent Radar Telegram Push (6h Golden-Window Alert)
+name: Community Intent Radar Autonomous Scorecard & Lead Pipeline (6h Silent Loop)
 
 on:
   schedule:
-    # Every 6 hours off-peak UTC: read-only Reddit RSS + HN Algolia scan -> Telegram alert for human 20s manual reply
+    # Every 6 hours off-peak UTC: read-only Reddit RSS + HN Algolia scan -> auto /check/<domain> pre-warm + IndexNow + UWG-safe lead harvest (ZERO Telegram manual-homework spam)
     - cron: "15 2,8,14,20 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Run offline deterministic dry-run without Telegram or remote API calls"
+        description: "Run offline deterministic dry-run without remote API calls"
         required: false
         type: boolean
         default: false
       max_cards:
-        description: "Max golden-window cards to send per alert (1..5)"
+        description: "Max candidate external domains/threads to auto-resolve per cycle (1..10)"
         required: false
         type: string
-        default: "3"
+        default: "5"
 
 permissions:
   contents: read
@@ -25,28 +25,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  scan-and-alert:
+  scan-and-auto-resolve:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: pnpm
 
-      - name: Run read-only Reddit/HN radar & push golden-window Telegram alert
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @siteready/core-audit for statutory UWG harvester
+        run: pnpm --filter @siteready/core-audit build
+
+      - name: Run silent autonomous community signal -> scorecard IndexNow & compliant lead pipeline
         env:
+          NODE_OPTIONS: "--dns-result-order=ipv4first --no-network-family-autoselection"
           PROD_BASE_URL: ${{ secrets.PROD_BASE_URL || 'https://siteready.agiscorecard.com' }}
           GTM_ADMIN_TOKEN: ${{ secrets.GTM_ADMIN_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          TELEGRAM_CRO_CHAT_ID: ${{ secrets.TELEGRAM_CRO_CHAT_ID }}
         run: |
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            node tools/gtm/push-community-radar-telegram.mjs --dry-run --max-cards "${{ github.event.inputs.max_cards || '3' }}"
+            node tools/gtm/push-community-radar-telegram.mjs --dry-run --max-cards "${{ github.event.inputs.max_cards || '5' }}"
           else
-            node tools/gtm/push-community-radar-telegram.mjs --max-cards "${{ github.event.inputs.max_cards || '3' }}"
+            node tools/gtm/push-community-radar-telegram.mjs --max-cards "${{ github.event.inputs.max_cards || '5' }}"
           fi

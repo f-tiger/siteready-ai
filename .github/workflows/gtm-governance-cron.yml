@@ -111,6 +111,7 @@ jobs:
 
           node tools/gtm/daily-funnel-digest.mjs \
             --slot "${SLOT}" \
+            --silent-unless-actionable \
             ${DRY_FLAG} \
             ${FORCE_TG_FLAG} \
             --out "/tmp/gtm-governance-artifacts/${SLOT}-digest.json"
