@@ -23,6 +23,7 @@ import {
   COOKIELESS_CONSENT_DEFAULTS,
   buildSiteReadyGa4Dimensions,
   installCookielessGtagQueue,
+  isAllowedProductionAnalyticsHost,
   resolveActiveGa4StreamForHost,
   resolveSiteReadyGaId,
 } from "@/lib/telemetry/siteready-analytics";
@@ -59,11 +60,12 @@ const PROBE_QUERY_KEYS = [
   "__qa",
   "ci",
   "__ci",
+  "ci_audit",
   "__probe",
   "dnt",
 ] as const;
 const BOT_OR_PROBE_UA_RE =
-  /SiteReadyInternalProbe|FleetAnalyticsProbe|agi-site-fleet-heartbeat|Googlebot|Bingbot|Chrome-Lighthouse|HeadlessChrome|Playwright/i;
+  /SiteReadyInternalProbe|FleetAnalyticsProbe|agi-site-fleet-heartbeat|Googlebot|Bingbot|Chrome-Lighthouse|HeadlessChrome|Playwright|Puppeteer|PhantomJS|Selenium|WebDriver/i;
 
 export function isPrivateAnalyticsPath(pathname: string | null | undefined): boolean {
   if (!pathname) return true;
@@ -75,15 +77,24 @@ export function isPrivateAnalyticsPath(pathname: string | null | undefined): boo
 
 export function shouldEnableFleetGa4(params: {
   pathname: string | null | undefined;
+  hostname?: string | null;
   search: string;
   storedChoice: string | null;
+  optOutFlag?: string | null;
   webdriver?: boolean;
   doNotTrack?: string | null;
   globalPrivacyControl?: boolean;
   userAgent?: string;
 }): boolean {
   if (isPrivateAnalyticsPath(params.pathname)) return false;
-  if (params.storedChoice === "denied") return false;
+  if (
+    params.hostname !== undefined &&
+    params.hostname !== null &&
+    !isAllowedProductionAnalyticsHost(params.hostname)
+  ) {
+    return false;
+  }
+  if (params.storedChoice === "denied" || params.optOutFlag === "1") return false;
   if (params.webdriver === true) return false;
   if (params.doNotTrack === "1") return false;
   if (params.globalPrivacyControl === true) return false;
@@ -136,11 +147,19 @@ export function FleetGa4Bridge() {
     }
 
     const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
+    let optOutFlag: string | null = null;
+    try {
+      optOutFlag = window.localStorage?.getItem("analytics_opt_out") ?? null;
+    } catch {
+      optOutFlag = null;
+    }
 
     const allowed = shouldEnableFleetGa4({
       pathname,
+      hostname: window.location.hostname,
       search: window.location.search,
       storedChoice: ephemeralFleetOptOutChoice,
+      optOutFlag,
       webdriver: nav.webdriver,
       doNotTrack: nav.doNotTrack,
       globalPrivacyControl: nav.globalPrivacyControl,
@@ -217,7 +236,7 @@ export function FleetAnalyticsToggle() {
       type="button"
       onClick={toggle}
       data-analytics-toggle=""
-      className="text-xs text-slate-400 hover:text-slate-200 transition underline underline-offset-2 cursor-pointer"
+      className="inline-flex items-center min-h-[44px] py-2 text-xs text-slate-400 hover:text-slate-200 transition underline underline-offset-2 cursor-pointer"
     >
       {optedOut ? "Analytics: Off (enable)" : "Analytics: On (opt out)"}
     </button>

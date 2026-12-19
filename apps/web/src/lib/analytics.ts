@@ -24,12 +24,19 @@ export type ConversionParams = Record<string, ConversionParamValue | undefined>;
 
 type GtagFn = (command: "event", eventName: string, params?: Record<string, unknown>) => void;
 
+import { isAllowedProductionAnalyticsHost } from "./telemetry/siteready-analytics";
+
 interface AnalyticsWindowLike {
   gtag?: unknown;
+  location?: { hostname?: string; search?: string };
+  localStorage?: { getItem?: (key: string) => string | null };
 }
 interface AnalyticsNavigatorLike {
   webdriver?: boolean;
+  userAgent?: string;
 }
+
+const HEADLESS_UA_RE = /HeadlessChrome|Playwright|Puppeteer|PhantomJS|Selenium|WebDriver/i;
 
 /** Only these parameter keys are ever forwarded to gtag. */
 export const ALLOWED_PARAM_KEYS: ReadonlySet<string> = new Set([
@@ -63,9 +70,12 @@ function getRuntime(): { win: AnalyticsWindowLike; nav: AnalyticsNavigatorLike |
   return { win: window as unknown as AnalyticsWindowLike, nav };
 }
 
-/** True for WebDriver-controlled (headless / automated) browsers. */
+/** True for WebDriver or headless/Playwright/Puppeteer/PhantomJS automated browsers. */
 export function isAutomatedBrowser(nav: AnalyticsNavigatorLike | undefined): boolean {
-  return Boolean(nav && nav.webdriver === true);
+  if (!nav) return false;
+  if (nav.webdriver === true) return true;
+  if (typeof nav.userAgent === "string" && HEADLESS_UA_RE.test(nav.userAgent)) return true;
+  return false;
 }
 
 export function sanitizeConversionParams(params: ConversionParams = {}): Record<string, ConversionParamValue> {
@@ -86,7 +96,8 @@ export function sanitizeConversionParams(params: ConversionParams = {}): Record<
 
 /**
  * Report a conversion event to `window.gtag` if (and only if) it exists and the
- * visitor is not an automated browser. Returns true when the event was sent.
+ * visitor is on an allowed production host and not an automated/opted-out browser.
+ * Returns true when the event was sent.
  * `dedupeKey` suppresses repeat sends within the same page lifetime.
  */
 export function trackConversion(
@@ -98,6 +109,25 @@ export function trackConversion(
     const runtime = getRuntime();
     if (!runtime) return false;
     if (isAutomatedBrowser(runtime.nav)) return false;
+    if (
+      runtime.win.location?.hostname &&
+      !isAllowedProductionAnalyticsHost(runtime.win.location.hostname)
+    ) {
+      return false;
+    }
+    if (runtime.win.location?.search) {
+      const q = new URLSearchParams(runtime.win.location.search);
+      if (["ci_audit", "ci", "__ci", "qa", "__qa", "__probe"].some((k) => q.has(k))) {
+        return false;
+      }
+    }
+    try {
+      if (runtime.win.localStorage?.getItem?.("analytics_opt_out") === "1") {
+        return false;
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
     if (typeof runtime.win.gtag !== "function") return false;
 
     if (options.dedupeKey) {

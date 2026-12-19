@@ -13,6 +13,7 @@ import {
   normalizeClientScanUrl,
   type UtmParams,
 } from "@/lib/deep-link";
+import { persistScannedUrl } from "@/lib/scanned-url-store";
 
 export type ScanSource = "form" | "sample" | "query";
 
@@ -90,6 +91,7 @@ export function AuditScannerWidget({
   const executeScan = useCallback(
     async (targetUrl: string, source: ScanSource = "form", utmOverride?: UtmParams) => {
       const utm = utmOverride ?? utmRef.current;
+      persistScannedUrl(targetUrl);
       setError(null);
       setPreview(null);
       setLoading(true);
@@ -107,6 +109,9 @@ export function AuditScannerWidget({
           return;
         }
         const nextPreview = data.preview as TruncatedAuditPreview;
+        if (nextPreview?.url) {
+          persistScannedUrl(nextPreview.url);
+        }
         setPreview(nextPreview);
         notifyScanCompleted();
         trackConversion("scan_preview_ready", {
@@ -145,6 +150,7 @@ export function AuditScannerWidget({
       },
       onPrefillUrl: (normalizedUrl) => {
         setUrl(normalizedUrl);
+        persistScannedUrl(normalizedUrl);
       },
       onValidationError: (message) => {
         setError(message);
@@ -154,6 +160,16 @@ export function AuditScannerWidget({
       },
     });
   }, [executeScan]);
+
+  function handleUrlBlur() {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    const check = normalizeClientScanUrl(trimmed);
+    if (check.ok) {
+      if (check.normalizedUrl !== url) setUrl(check.normalizedUrl);
+      persistScannedUrl(check.normalizedUrl);
+    }
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -165,12 +181,14 @@ export function AuditScannerWidget({
     if (check.normalizedUrl !== url) {
       setUrl(check.normalizedUrl);
     }
+    persistScannedUrl(check.normalizedUrl);
     void executeScan(check.normalizedUrl, "form");
   }
 
   function handleQuickSample(domain: string) {
     const fullUrl = `https://${domain}`;
     setUrl(fullUrl);
+    persistScannedUrl(fullUrl);
     void executeScan(fullUrl, "sample");
   }
 
@@ -197,16 +215,17 @@ export function AuditScannerWidget({
               autoCorrect="off"
               spellCheck={false}
               required
-              placeholder="https://example.com"
+              placeholder="yourdomain.com (auto-adds https://)"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onBlur={handleUrlBlur}
+              className="w-full min-h-[48px] pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-base text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
           <button
             type="submit"
             disabled={loading}
-            className="px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
+            className="min-h-[48px] px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
           >
             {loading ? "Scanning..." : buttonLabel}
           </button>
@@ -220,7 +239,7 @@ export function AuditScannerWidget({
               type="button"
               disabled={loading}
               onClick={() => handleQuickSample(domain)}
-              className="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] px-3.5 py-2 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition cursor-pointer disabled:opacity-50"
             >
               {domain}
             </button>

@@ -82,12 +82,67 @@ const INTERNAL_PROBE_QUERY_KEYS = [
   "__qa",
   "ci",
   "__ci",
+  "ci_audit",
   "__probe",
   "dnt",
 ] as const;
 
 const INTERNAL_PROBE_UA_RE =
-  /SiteReadyInternalProbe|FleetAnalyticsProbe|agi-site-fleet-heartbeat|Chrome-Lighthouse|HeadlessChrome|Playwright|Puppeteer/i;
+  /SiteReadyInternalProbe|FleetAnalyticsProbe|agi-site-fleet-heartbeat|Chrome-Lighthouse|HeadlessChrome|Playwright|Puppeteer|PhantomJS|Selenium|WebDriver/i;
+
+const PRODUCTION_ANALYTICS_HOSTS = new Set([
+  "siteready.agiscorecard.com",
+  "agiscorecard.com",
+  "www.agiscorecard.com",
+  "baipiaoji.com",
+]);
+
+/**
+ * Only allow GA4 loading and event emission on registered production hostnames.
+ * Explicitly blocks localhost, loopback IPs, *.pages.dev, and *.workers.dev previews.
+ */
+export function isAllowedProductionAnalyticsHost(
+  hostname: string | null | undefined
+): boolean {
+  if (typeof hostname !== "string" || !hostname.trim()) return false;
+  const clean = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, "")
+    .replace(/\.+$/, "");
+  if (
+    !clean ||
+    /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)$/.test(clean) ||
+    /\.(?:pages|workers)\.dev$/.test(clean)
+  ) {
+    return false;
+  }
+  return PRODUCTION_ANALYTICS_HOSTS.has(clean);
+}
+
+export function classifySiteReadyContentGroup(
+  pathname: string | null | undefined
+): string {
+  const p = (pathname || "/").trim().toLowerCase();
+  if (
+    p.startsWith("/eu-battery") ||
+    p.startsWith("/de/lieferanten-batteriepass-check")
+  ) {
+    return "siteready_eu_battery";
+  }
+  if (
+    p.startsWith("/bfsg-accessibility-checker") ||
+    p.startsWith("/wcag-checker") ||
+    p.startsWith("/scorecard/") ||
+    p.startsWith("/check/")
+  ) {
+    return "siteready_compliance_audit";
+  }
+  if (p.startsWith("/pricing")) {
+    return "siteready_pricing";
+  }
+  return "siteready_audit_hub";
+}
 
 const TEST_DOMAIN_EXACT_SET = new Set([
   "example.com",
@@ -466,14 +521,24 @@ export function classifyCohortBucket(params: {
 
 export function shouldEnableSiteReadyAnalytics(params: {
   pathname: string | null | undefined;
+  hostname?: string | null;
   search?: string | null;
   webdriver?: boolean;
   doNotTrack?: string | null;
   globalPrivacyControl?: boolean;
+  optOutFlag?: string | null;
   userAgent?: string | null;
   headers?: Headers | null;
 }): boolean {
   if (isExcludedAnalyticsPath(params.pathname)) return false;
+  if (
+    params.hostname !== undefined &&
+    params.hostname !== null &&
+    !isAllowedProductionAnalyticsHost(params.hostname)
+  ) {
+    return false;
+  }
+  if (params.optOutFlag === "1") return false;
   if (params.webdriver === true) return false;
   if (params.doNotTrack === "1") return false;
   if (params.globalPrivacyControl === true) return false;
@@ -525,6 +590,7 @@ export function shouldEnableSiteReadyAnalytics(params: {
 
 export interface SiteReadyOrthogonalDimensions {
   app_surface: "siteready";
+  content_group: string;
   page_hostname: string;
   cohort_bucket: SiteReadyCohortBucket;
   channel_origin: SiteReadyChannelOrigin;
@@ -553,6 +619,7 @@ export function buildSiteReadyGa4Dimensions(params: {
 
   return {
     app_surface: SITEREADY_APP_SURFACE,
+    content_group: classifySiteReadyContentGroup(params.pathname),
     page_hostname: cleanHostname,
     cohort_bucket: classifyCohortBucket({
       pathname: params.pathname,
@@ -670,12 +737,21 @@ export function emitSiteReadyPageViewBeacon(params?: {
       ? (navigator as Navigator & { globalPrivacyControl?: boolean })
       : undefined;
 
+  let optOutFlag: string | null = null;
+  try {
+    optOutFlag = window.localStorage?.getItem("analytics_opt_out") ?? null;
+  } catch {
+    optOutFlag = null;
+  }
+
   const allowed = shouldEnableSiteReadyAnalytics({
     pathname,
+    hostname,
     search,
     webdriver: nav?.webdriver,
     doNotTrack: nav?.doNotTrack ?? null,
     globalPrivacyControl: Boolean(nav?.globalPrivacyControl),
+    optOutFlag,
     userAgent: nav?.userAgent,
   });
   if (!allowed) {
@@ -876,13 +952,21 @@ export function emitSiteReadyClientFunnelEvent(
     }
   }
 
-  // 2. Cookieless GA4 client event (skipped automatically on bots/webdriver/probes)
+  // 2. Cookieless GA4 client event (skipped automatically on preview hosts/bots/webdriver/probes/opt-out)
+  let optOutFlag: string | null = null;
+  try {
+    optOutFlag = window.localStorage?.getItem("analytics_opt_out") ?? null;
+  } catch {
+    optOutFlag = null;
+  }
   const gaAllowed = shouldEnableSiteReadyAnalytics({
     pathname,
+    hostname,
     search,
     webdriver: nav?.webdriver,
     doNotTrack: dnt,
     globalPrivacyControl: gpc,
+    optOutFlag,
     userAgent: nav?.userAgent,
   });
 

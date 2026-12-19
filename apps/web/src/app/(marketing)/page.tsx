@@ -152,6 +152,25 @@ export default function HomePage() {
             preview, run 6 deterministic WCAG 2.2 AA DOM checks, and export a Cursor / Claude Code
             fix pack in seconds.
           </p>
+          <div
+            role="navigation"
+            aria-label="Choose your compliance track"
+            className="pt-2 flex flex-wrap items-center justify-center gap-3"
+          >
+            <a
+              href="#audit-form"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-full bg-indigo-500/20 border border-indigo-400/60 text-indigo-100 hover:bg-indigo-500/30 text-sm font-semibold transition"
+            >
+              <span>AI &amp; WCAG Dev Pack ($9.90+)</span>
+            </a>
+            <Link
+              href="/eu-battery"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-full bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/25 text-sm font-semibold transition"
+            >
+              <span>EU Battery DPP &amp; DE BFSG ($79+)</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </section>
 
         <section id="audit-form" className="scroll-mt-24" aria-label="Interactive Site Scanner">

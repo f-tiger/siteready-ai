@@ -5,11 +5,17 @@ import { Check, Globe, Lock, Sparkles } from "lucide-react";
 import { PRICING_PLANS, type PlanTier } from "@/lib/pricing";
 import { planConversionParams, trackConversion } from "@/lib/analytics";
 import { extractUtmParams, normalizeClientScanUrl, type UtmParams } from "@/lib/deep-link";
+import {
+  getPersistedScannedUrl,
+  persistScannedUrl,
+  subscribeScannedUrl,
+} from "@/lib/scanned-url-store";
 
 /**
  * Three-tier ($9.90 / $29 / $99) Creem checkout grid.
  * Starter requires a URL (single-site unlock); Pro / Agency can buy first and
  * activate domains later with their license key.
+ * Automatically syncs the Hero scanner URL so users never have to re-type it.
  */
 export function PricingPlans({
   defaultUrl = "",
@@ -21,6 +27,7 @@ export function PricingPlans({
   headingLevel?: "h2" | "h3";
 }) {
   const [url, setUrl] = useState(defaultUrl);
+  const [autoBoundFromScan, setAutoBoundFromScan] = useState(false);
   const [promoCode, setPromoCode] = useState("");
   const [utmParams, setUtmParams] = useState<UtmParams>({});
   const [loadingTier, setLoadingTier] = useState<PlanTier | null>(null);
@@ -31,18 +38,34 @@ export function PricingPlans({
     const code = (params.get("promo") || params.get("coupon") || "").trim().toUpperCase();
     if (/^[A-Z0-9_-]{2,32}$/.test(code)) setPromoCode(code);
     setUtmParams(extractUtmParams(params));
-    const qUrl = params.get("url")?.trim();
-    if (qUrl && !defaultUrl) {
-      const normalized = normalizeClientScanUrl(qUrl);
+    const initial = defaultUrl || getPersistedScannedUrl();
+    if (initial) {
+      const normalized = normalizeClientScanUrl(initial);
       if (normalized.ok) {
         setUrl(normalized.normalizedUrl);
+        if (!defaultUrl) setAutoBoundFromScan(true);
       }
     }
+    return subscribeScannedUrl((nextUrl) => {
+      setUrl(nextUrl);
+      setAutoBoundFromScan(true);
+      setError(null);
+    });
   }, [defaultUrl]);
+
+  function handleUrlBlur() {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    const check = normalizeClientScanUrl(trimmed);
+    if (check.ok) {
+      if (check.normalizedUrl !== url) setUrl(check.normalizedUrl);
+      persistScannedUrl(check.normalizedUrl);
+    }
+  }
 
   async function startCheckout(tier: PlanTier) {
     setError(null);
-    const rawTrimmed = url.trim();
+    const rawTrimmed = (url.trim() || getPersistedScannedUrl()).trim();
     if (tier === "starter" && !rawTrimmed) {
       setError("Enter the website URL you want to unlock for the $9.90 Starter Snapshot.");
       document.getElementById("pricing-url")?.focus();
@@ -61,6 +84,7 @@ export function PricingPlans({
       if (checkoutTargetUrl !== url) {
         setUrl(checkoutTargetUrl);
       }
+      persistScannedUrl(checkoutTargetUrl);
     }
 
     setLoadingTier(tier);
@@ -100,7 +124,7 @@ export function PricingPlans({
           <label htmlFor="pricing-url" className="block text-sm font-medium text-slate-200 text-center">
             Website to unlock{" "}
             <span className="text-slate-500 font-normal">
-              (required for Starter · optional for Pro &amp; Agency)
+              (auto-synced from your scan · optional for Pro &amp; Agency)
             </span>
           </label>
           <div className="relative">
@@ -115,12 +139,21 @@ export function PricingPlans({
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              placeholder="https://yourdomain.com"
+              placeholder="yourdomain.com (auto-adds https://)"
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              onChange={(e) => {
+                setUrl(e.target.value);
+                setAutoBoundFromScan(false);
+              }}
+              onBlur={handleUrlBlur}
+              className="w-full min-h-[48px] pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-base text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
+          {autoBoundFromScan && url && (
+            <p className="text-xs text-center text-emerald-300">
+              ✓ Auto-bound from your hero scan ({url}) — click any plan for 1-click Creem checkout.
+            </p>
+          )}
           {promoCode && (
             <p className="text-xs text-center text-emerald-300">
               Promo code applied at checkout: <code>{promoCode}</code>
@@ -178,7 +211,7 @@ export function PricingPlans({
               type="button"
               onClick={() => startCheckout(plan.tier)}
               disabled={loadingTier !== null}
-              className={`w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer disabled:opacity-50 ${
+              className={`w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold transition cursor-pointer disabled:opacity-50 ${
                 plan.highlighted
                   ? "bg-indigo-500 hover:bg-indigo-400 text-white"
                   : "bg-slate-800 hover:bg-slate-700 text-white"

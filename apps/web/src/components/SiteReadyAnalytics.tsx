@@ -62,12 +62,21 @@ export function SiteReadyAnalytics() {
       return;
     }
 
+    let optOutFlag: string | null = null;
+    try {
+      optOutFlag = window.localStorage?.getItem("analytics_opt_out") ?? null;
+    } catch {
+      optOutFlag = null;
+    }
+
     const allowed = shouldEnableSiteReadyAnalytics({
       pathname,
+      hostname,
       search,
       webdriver: nav.webdriver,
       doNotTrack: nav.doNotTrack,
       globalPrivacyControl: nav.globalPrivacyControl,
+      optOutFlag,
       userAgent: nav.userAgent,
     });
 

@@ -235,21 +235,22 @@ describe("Single-fire ?url= auto-scan controller & UTM preservation", () => {
 });
 
 describe("Ecosystem Return Bridge UI & WCAG 2.2 AA self-audit", () => {
-  it("renders AGI Scorecard and BPJ Quota Hub links in both SiteHeader and SiteFooter", () => {
+  it("keeps AGI Scorecard and BPJ Quota Hub out of SiteHeader (<=4 nav items + Run Free Audit) and renders them in SiteFooter ECOSYSTEM", () => {
     const headerHtml = renderToStaticMarkup(<SiteHeader />);
     const footerHtml = renderToStaticMarkup(<SiteFooter />);
 
+    expect(headerHtml).toContain("Run Free Audit");
     for (const link of ECOSYSTEM_NAV_LINKS) {
       const escapedHref = link.href.replace(/&/g, "&amp;");
-      expect(headerHtml).toContain(escapedHref);
-      expect(headerHtml).toContain(link.name);
+      expect(headerHtml).not.toContain(escapedHref);
+      expect(headerHtml).not.toContain(link.name);
       expect(footerHtml).toContain(escapedHref);
       expect(footerHtml).toContain(link.name);
       expect(footerHtml).toContain(link.descriptor.replace(/&/g, "&amp;"));
     }
   });
 
-  it("renders BuilderToolkitStrip with exact EN + ZH BPJ cards below PreviewResultView Unlock CTA", () => {
+  it("renders BuilderToolkitStrip with exact EN + ZH BPJ cards below PreviewResultView Unlock CTA and 1-click findings unlock button", () => {
     const previewHtml = renderToStaticMarkup(
       <PreviewResultView
         preview={SAMPLE_PREVIEW}
@@ -258,9 +259,12 @@ describe("Ecosystem Return Bridge UI & WCAG 2.2 AA self-audit", () => {
     );
 
     const unlockCtaIdx = previewHtml.indexOf("Unlock Full Report");
+    const directFindingsUnlockIdx = previewHtml.indexOf('data-testid="findings-direct-unlock"');
     const toolkitIdx = previewHtml.indexOf('data-testid="builder-toolkit-strip"');
     expect(unlockCtaIdx).toBeGreaterThan(-1);
-    expect(toolkitIdx).toBeGreaterThan(unlockCtaIdx);
+    expect(directFindingsUnlockIdx).toBeGreaterThan(unlockCtaIdx);
+    expect(previewHtml).toContain("Unlock Full Fix Pack for example.com — $9.90");
+    expect(toolkitIdx).toBeGreaterThan(directFindingsUnlockIdx);
 
     for (const card of BUILDER_TOOLKIT_CARDS) {
       expect(previewHtml).toContain(card.href.replace(/&/g, "&amp;"));
@@ -269,7 +273,7 @@ describe("Ecosystem Return Bridge UI & WCAG 2.2 AA self-audit", () => {
     expect(previewHtml).toContain("utm_source=baipiaoji&amp;utm_medium=pre_scan");
   });
 
-  it("hides BuilderToolkitStrip on initial HomePage SSR and passes 6/6 automated WCAG 2.2 AA DOM checks", () => {
+  it("renders dual-audience split pills, hides BuilderToolkitStrip on initial HomePage SSR, and passes 6/6 automated WCAG 2.2 AA DOM checks", () => {
     const initialHomeMarkup = renderToStaticMarkup(
       <html lang="en">
         <body>
@@ -277,6 +281,11 @@ describe("Ecosystem Return Bridge UI & WCAG 2.2 AA self-audit", () => {
         </body>
       </html>
     );
+
+    expect(initialHomeMarkup).toContain("AI &amp; WCAG Dev Pack ($9.90+)");
+    expect(initialHomeMarkup).toContain("EU Battery DPP &amp; DE BFSG ($79+)");
+    expect(initialHomeMarkup).toMatch(/inputmode="url"/i);
+    expect(initialHomeMarkup).toContain("text-base");
 
     // Before a scan completes on /, BuilderToolkitStrip is hidden so Pricing is never cannibalized
     expect(initialHomeMarkup).not.toContain('data-testid="builder-toolkit-strip"');

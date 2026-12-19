@@ -414,11 +414,21 @@ export function EuBatteryCheckoutForm() {
             </label>
             <input
               id={`${formIdPrefix}-impressum`}
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={euOperatorImpressumUrl}
               onChange={(e) => setEuOperatorImpressumUrl(e.target.value)}
-              placeholder="https://yourbrand.de/impressum"
-              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              onBlur={() => {
+                const raw = euOperatorImpressumUrl.trim();
+                if (raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw) && raw.includes(".")) {
+                  setEuOperatorImpressumUrl(`https://${raw}`);
+                }
+              }}
+              placeholder="yourbrand.de/impressum (auto-adds https://)"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-base text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             />
           </div>
 
@@ -432,10 +442,14 @@ export function EuBatteryCheckoutForm() {
             <input
               id={`${formIdPrefix}-cname`}
               type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={customHostname}
               onChange={(e) => setCustomHostname(e.target.value)}
               placeholder="id.yourbrand.de"
-              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              className="w-full min-h-11 rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-base text-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
             />
           </div>
 

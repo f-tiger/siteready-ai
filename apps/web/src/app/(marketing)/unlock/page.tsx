@@ -154,12 +154,22 @@ function UnlockContent() {
               />
               <input
                 id="license-url"
-                type="url"
+                type="text"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
-                placeholder="https://client-site.com"
+                placeholder="client-site.com (auto-adds https://)"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                onBlur={() => {
+                  const raw = url.trim();
+                  if (raw && !/^[a-z][a-z0-9+.-]*:/i.test(raw) && raw.includes(".")) {
+                    setUrl(`https://${raw}`);
+                  }
+                }}
+                className="w-full min-h-[48px] pl-10 pr-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-base text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
           </div>
@@ -167,7 +177,7 @@ function UnlockContent() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
+            className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-semibold transition cursor-pointer"
           >
             {loading ? "Verifying license & scanning..." : "Unlock Full Fix-Pack"}
           </button>

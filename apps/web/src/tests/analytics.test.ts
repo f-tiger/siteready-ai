@@ -90,4 +90,107 @@ describe("conversion analytics hooks", () => {
     expect(planConversionParams("enterprise")).toEqual({});
     expect(planConversionParams(null)).toEqual({});
   });
+
+  it("blocks preview/localhost hosts, HeadlessChrome/Playwright/Puppeteer/PhantomJS UAs, ?ci_audit=1, and analytics_opt_out=1", async () => {
+    const {
+      buildSiteReadyGa4Dimensions,
+      isAllowedProductionAnalyticsHost,
+      shouldEnableSiteReadyAnalytics,
+    } = await import("@/lib/telemetry/siteready-analytics");
+    const { shouldEnableFleetGa4 } = await import("@/components/FleetGa4Bridge");
+
+    for (const badHost of ["localhost", "127.0.0.1", "siteready.pages.dev", "preview.workers.dev"]) {
+      expect(isAllowedProductionAnalyticsHost(badHost)).toBe(false);
+      expect(shouldEnableSiteReadyAnalytics({ pathname: "/", hostname: badHost })).toBe(false);
+      expect(
+        shouldEnableFleetGa4({ pathname: "/", hostname: badHost, search: "", storedChoice: null })
+      ).toBe(false);
+    }
+
+    expect(isAllowedProductionAnalyticsHost("siteready.agiscorecard.com")).toBe(true);
+    expect(
+      shouldEnableSiteReadyAnalytics({
+        pathname: "/pricing",
+        hostname: "siteready.agiscorecard.com",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Chrome/131.0.0.0 Safari/537.36",
+      })
+    ).toBe(true);
+
+    for (const ua of ["HeadlessChrome/131", "Playwright/1.50", "Puppeteer/23", "PhantomJS/2.1"]) {
+      expect(
+        shouldEnableSiteReadyAnalytics({
+          pathname: "/",
+          hostname: "siteready.agiscorecard.com",
+          userAgent: ua,
+        })
+      ).toBe(false);
+      expect(isAutomatedBrowser({ webdriver: false, userAgent: ua })).toBe(true);
+    }
+
+    expect(
+      shouldEnableSiteReadyAnalytics({
+        pathname: "/",
+        hostname: "siteready.agiscorecard.com",
+        search: "?ci_audit=1",
+      })
+    ).toBe(false);
+    expect(
+      shouldEnableSiteReadyAnalytics({
+        pathname: "/",
+        hostname: "siteready.agiscorecard.com",
+        optOutFlag: "1",
+      })
+    ).toBe(false);
+
+    expect(buildSiteReadyGa4Dimensions({ pathname: "/eu-battery" }).content_group).toBe(
+      "siteready_eu_battery"
+    );
+    expect(buildSiteReadyGa4Dimensions({ pathname: "/" }).content_group).toBe(
+      "siteready_audit_hub"
+    );
+  });
+
+  it("persists normalized hero scan URL and broadcasts to PricingPlans subscribers without cookies or localStorage", async () => {
+    const {
+      __resetScannedUrlStoreForTests,
+      getPersistedScannedUrl,
+      persistScannedUrl,
+      subscribeScannedUrl,
+    } = await import("@/lib/scanned-url-store");
+
+    __resetScannedUrlStoreForTests();
+    const listeners = new Map<string, Set<(e: Event) => void>>();
+    const replaceState = vi.fn();
+    vi.stubGlobal("window", {
+      location: { pathname: "/", search: "?utm_source=bpj&utm_medium=prescan", hash: "" },
+      history: { state: null, replaceState },
+      addEventListener: (type: string, fn: (e: Event) => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: (e: Event) => void) => {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent: (event: Event) => {
+        listeners.get(event.type)?.forEach((fn) => fn(event));
+        return true;
+      },
+    });
+
+    const received: string[] = [];
+    const unsubscribe = subscribeScannedUrl((u) => received.push(u));
+
+    const persisted = persistScannedUrl("myshop.de/products");
+    expect(persisted).toBe("https://myshop.de/products");
+    expect(getPersistedScannedUrl()).toBe("https://myshop.de/products");
+    expect(received).toEqual(["https://myshop.de/products"]);
+    expect(replaceState).toHaveBeenCalledWith(
+      null,
+      "",
+      "/?utm_source=bpj&utm_medium=prescan&url=https%3A%2F%2Fmyshop.de%2Fproducts"
+    );
+
+    unsubscribe();
+    __resetScannedUrlStoreForTests();
+  });
 });

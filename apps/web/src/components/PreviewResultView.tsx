@@ -104,6 +104,12 @@ export function PreviewResultView({
 
   const totalFindings =
     preview.wcagPreview.issueCounts.errors + preview.wcagPreview.issueCounts.warnings;
+  let displayHost = preview.url;
+  try {
+    displayHost = new URL(preview.url).hostname.replace(/^www\./i, "");
+  } catch {
+    displayHost = preview.url;
+  }
   const statementSummary = buildLockedStatementSummary(preview);
   const pricingHref = appendUtmParams(
     `/pricing?url=${encodeURIComponent(preview.url)}${promoCode ? `&promo=${encodeURIComponent(promoCode)}` : ""}`,
@@ -168,7 +174,7 @@ export function PreviewResultView({
               type="button"
               onClick={handleUnlockCheckout}
               disabled={checkoutLoading}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-sm font-semibold transition cursor-pointer shadow-md shadow-indigo-950/50"
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white text-sm font-semibold transition cursor-pointer shadow-md shadow-indigo-950/50"
             >
               <Lock className="h-4 w-4" aria-hidden="true" />
               {checkoutLoading ? "Redirecting to Creem..." : `Unlock Full Report (${PRICE_LABEL})`}
@@ -245,6 +251,28 @@ export function PreviewResultView({
               AI auto-fix prompt available in the unlocked Fix-Pack.
             </p>
           )}
+
+          <div
+            data-testid="findings-direct-unlock"
+            className="pt-3 border-t border-slate-800 space-y-2"
+          >
+            <button
+              type="button"
+              onClick={handleUnlockCheckout}
+              disabled={checkoutLoading}
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-sm font-bold transition cursor-pointer shadow-md"
+            >
+              <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {checkoutLoading
+                  ? "Opening Creem checkout..."
+                  : `Unlock Full Fix Pack for ${displayHost} — $9.90`}
+              </span>
+            </button>
+            <p className="text-[11px] text-center text-slate-400">
+              Zero re-entry: pre-bound to <span className="text-slate-200 font-medium">{displayHost}</span> · Direct Creem checkout · 7-day refund guarantee
+            </p>
+          </div>
         </div>
       </div>
 

@@ -34,48 +34,34 @@ export function SiteHeader({ privatePage = false }: { privatePage?: boolean } = 
           </span>
         </Link>
 
-        <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-4 sm:gap-5 text-sm">
-          <Link href="/eu-battery" className="text-emerald-300 hover:text-white font-medium transition">
+        <nav aria-label="Primary Navigation" className="flex flex-wrap items-center gap-3 sm:gap-5 text-sm">
+          <Link
+            href="/eu-battery"
+            className="inline-flex items-center min-h-[44px] text-emerald-300 hover:text-white font-medium transition"
+          >
             EU Battery DPP
           </Link>
-          <Link href="/bfsg-accessibility-checker" className="text-slate-300 hover:text-white transition">
-            BFSG Checker
+          <Link
+            href="/bfsg-accessibility-checker"
+            className="inline-flex items-center min-h-[44px] text-slate-300 hover:text-white transition"
+          >
+            BFSG &amp; WCAG
           </Link>
-          <Link href="/ai-agent-readiness-checker" className="text-slate-300 hover:text-white transition">
-            AI Readiness
+          <Link
+            href="/benchmarks"
+            className="inline-flex items-center min-h-[44px] text-slate-300 hover:text-white transition"
+          >
+            Benchmarks
           </Link>
-          <Link href="/llms-txt-generator" className="text-slate-300 hover:text-white transition">
-            llms.txt Generator
-          </Link>
-          <Link href="/wcag-checker" className="text-slate-300 hover:text-white transition">
-            WCAG 2.2 Checker
-          </Link>
-          <Link href="/benchmarks" className="text-slate-300 hover:text-white transition">
-            Live Benchmarks
-          </Link>
-          <Link href="/pricing" className="text-slate-300 hover:text-white transition">
+          <Link
+            href="/pricing"
+            className="inline-flex items-center min-h-[44px] text-slate-300 hover:text-white transition"
+          >
             Pricing
           </Link>
-          <span
-            aria-hidden="true"
-            className="hidden lg:inline-block h-4 w-px bg-slate-800"
-          />
-          {ECOSYSTEM_NAV_LINKS.map((item) => (
-            <a
-              key={item.name}
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={`${item.name} — ${item.descriptor}`}
-              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200 transition"
-            >
-              <span>{item.name}</span>
-              <ExternalLink className="h-3 w-3 text-slate-500" aria-hidden="true" />
-            </a>
-          ))}
           <Link
             href="/#audit-form"
-            className="px-3 py-1.5 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-200 hover:bg-indigo-500/25 transition font-medium"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white transition font-semibold shadow-sm"
           >
             Run Free Audit
           </Link>
@@ -88,7 +74,7 @@ export function SiteHeader({ privatePage = false }: { privatePage?: boolean } = 
                 rel="nofollow noopener noreferrer"
                 title="Opens in a new tab"
                 aria-label="Free account, Opens in a new tab"
-                className="max-w-[160px] truncate px-3 py-1.5 rounded-lg border border-slate-700 text-slate-200 hover:border-slate-500 hover:text-white transition text-xs font-medium"
+                className="inline-flex items-center min-h-[44px] max-w-[160px] truncate px-3 py-1.5 rounded-lg border border-slate-700 text-slate-200 hover:border-slate-500 hover:text-white transition text-xs font-medium"
               >
                 Free account
               </a>
