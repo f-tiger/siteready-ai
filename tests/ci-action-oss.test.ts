@@ -137,10 +137,14 @@ describe("SiteReady AI <2s GitHub Marketplace Action", () => {
     expect(raw).toContain("https://github.com/f-tiger/shopify-woocommerce-eu-battery-dpp");
   });
 
-  it("ships two validated n8n JSON workflow templates with live endpoints and zero hardcoded secrets", () => {
+  it("ships three validated n8n JSON workflow templates with live endpoints, valid connection graphs, and zero hardcoded secrets", () => {
     const templates = [
       {
         relPath: "templates/n8n/competitor-llms-wcag-drift-monitor.json",
+        requiredUrl: "https://siteready.agiscorecard.com/api/public/audit-json",
+      },
+      {
+        relPath: "templates/n8n/woocommerce-ai-shopping-readiness-check.json",
         requiredUrl: "https://siteready.agiscorecard.com/api/public/audit-json",
       },
       {
@@ -153,19 +157,133 @@ describe("SiteReady AI <2s GitHub Marketplace Action", () => {
       const raw = fs.readFileSync(path.resolve(tpl.relPath), "utf8");
       const parsed = JSON.parse(raw) as {
         name?: string;
-        nodes?: unknown[];
-        connections?: Record<string, unknown>;
+        nodes?: Array<{ name?: string }>;
+        connections?: Record<string, { main?: Array<Array<{ node?: string }>> }>;
         active?: boolean;
       };
       expect(typeof parsed.name).toBe("string");
       expect(Array.isArray(parsed.nodes) && parsed.nodes.length >= 4).toBe(true);
       expect(typeof parsed.connections).toBe("object");
+      const nodeNames = new Set((parsed.nodes ?? []).map((n) => n.name));
+      for (const [src, edgeGroup] of Object.entries(parsed.connections ?? {})) {
+        expect(nodeNames.has(src)).toBe(true);
+        for (const branch of edgeGroup.main ?? []) {
+          for (const target of branch) {
+            expect(nodeNames.has(target.node)).toBe(true);
+          }
+        }
+      }
       expect(parsed.active).toBe(false);
       expect(raw).toContain(tpl.requiredUrl);
       expect(raw).toContain("$env.SLACK_WEBHOOK_URL");
       expect(raw).not.toMatch(/hooks\.slack\.com\/services\/T[A-Z0-9]+/i);
+      expect(raw).not.toMatch(/discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/i);
       expect(raw).not.toMatch(/Bearer\s+[A-Za-z0-9_\-.]{16,}/);
     }
+  });
+
+  it("executes sr-woo-evaluate across multi-storefront audit-json payloads with Slack/Discord formatting and ~35% disclaimer", () => {
+    const wf = JSON.parse(
+      fs.readFileSync(
+        path.resolve("templates/n8n/woocommerce-ai-shopping-readiness-check.json"),
+        "utf8"
+      )
+    ) as {
+      nodes: Array<{ id?: string; parameters?: { jsCode?: string } }>;
+    };
+    const evalNode = wf.nodes.find((n) => n.id === "sr-woo-evaluate");
+    expect(evalNode?.parameters?.jsCode).toBeTruthy();
+
+    const mockItems = [
+      {
+        json: {
+          ok: true,
+          domain: "ready-shop.example",
+          wcag: { passedChecks: 6, totalChecks: 6, issueCounts: { errors: 0, warnings: 0 } },
+          llms_txt: { specVersion: "2.1-nov-2026", linkCount: 12 },
+          ai_commerce: {
+            detectedPlatform: "shopify",
+            platformLabel: "Shopify",
+            splitViewVerdict: "ai_ready",
+            crawlerAccess: { wafChallengeDetected: false, blockedSearchBots: [] },
+            ssrReadability: {
+              isCsrEmptyShell: false,
+              hasVisiblePriceInSsr: true,
+              hasProductOrOfferJsonLd: true,
+            },
+            agenticCommerceParity: {
+              hasNativeUcpEndpoint: true,
+              hasShopifyParityGap: false,
+            },
+            findings: [],
+          },
+        },
+      },
+      {
+        json: {
+          ok: true,
+          domain: "woo-blocked.example",
+          wcag: { passedChecks: 4, totalChecks: 6, issueCounts: { errors: 2, warnings: 1 } },
+          llms_txt: { specVersion: "2.1-nov-2026", linkCount: 0 },
+          ai_commerce: {
+            detectedPlatform: "woocommerce",
+            platformLabel: "WooCommerce",
+            splitViewVerdict: "blocked_or_blind",
+            crawlerAccess: {
+              wafChallengeDetected: true,
+              blockedSearchBots: ["OAI-SearchBot", "PerplexityBot"],
+            },
+            ssrReadability: {
+              isCsrEmptyShell: false,
+              hasVisiblePriceInSsr: false,
+              hasProductOrOfferJsonLd: false,
+            },
+            agenticCommerceParity: {
+              hasNativeUcpEndpoint: false,
+              hasShopifyParityGap: true,
+            },
+            findings: [{ code: "WAF_OR_ROBOTS_BLOCKS_AI_SEARCH" }],
+          },
+          upgrade_urls: {
+            vs_profound: "https://siteready.agiscorecard.com/vs/profound",
+          },
+        },
+      },
+    ];
+
+    const runCode = new Function("$input", "$env", String(evalNode!.parameters!.jsCode)) as (
+      input: { all: () => typeof mockItems },
+      env: Record<string, string>
+    ) => Array<{
+      json: {
+        domain: string;
+        aiReadyGapDetected: boolean;
+        text: string;
+        webhookPayload: { content?: string; text?: string };
+      };
+    }>;
+
+    const discordResults = runCode(
+      { all: () => mockItems },
+      { ALERT_WEBHOOK_URL: "https://discord.com/api/webhooks/12345/placeholder" }
+    );
+    expect(discordResults).toHaveLength(2);
+    expect(discordResults.map((r) => r.json.aiReadyGapDetected)).toEqual([false, true]);
+    expect(discordResults[1]?.json.webhookPayload.content).toContain("woo-blocked.example");
+    expect(discordResults[1]?.json.webhookPayload.content).toContain("OAI-SearchBot, PerplexityBot");
+    expect(discordResults[1]?.json.webhookPayload.content).toContain(
+      "https://siteready.agiscorecard.com/woocommerce-ai-shopping-rescue"
+    );
+    expect(discordResults[1]?.json.webhookPayload.content).toContain(
+      "https://siteready.agiscorecard.com/vs/profound"
+    );
+    expect(discordResults[1]?.json.webhookPayload.content).toContain("~35%");
+
+    const slackResults = runCode(
+      { all: () => [mockItems[1]!] },
+      { SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/placeholder" }
+    );
+    expect(slackResults[0]?.json.webhookPayload.text).toContain("WooCommerce");
   });
 
   it("ships safe workflow_dispatch example-pr-gate.yml with smoke fixture and guarded SARIF upload", () => {

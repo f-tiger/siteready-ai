@@ -1,0 +1,241 @@
+{
+  "name": "SiteReady AI — WooCommerce & Non-Shopify AI Shopping Readiness Check",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SiteReady AI — WooCommerce & Non-Shopify AI Shopping Readiness Check\n\n- Zero-auth `GET https://siteready.agiscorecard.com/api/public/audit-json?url=...` monitor checking AI crawler access (`OAI-SearchBot` / `PerplexityBot` / `Claude-SearchBot`), WAF `403` traps, SSR price & `Product`/`Offer` JSON-LD, Shopify `UCP`/`ACP` parity gaps, `llms.txt` v2.1, and 6 deterministic WCAG 2.2 AA DOM checks (~35% automated subset; not legal advice).\n- Set `SLACK_WEBHOOK_URL` (or `ALERT_WEBHOOK_URL` / `DISCORD_WEBHOOK_URL`) in n8n.\n- Customize comma-separated storefront URLs in `SITEREADY_STORE_URLS`.\n- Rescue guide & plugin: https://siteready.agiscorecard.com/woocommerce-ai-shopping-rescue",
+        "height": 260,
+        "width": 460
+      },
+      "id": "sr-woo-note",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "sr-woo-manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "sr-woo-schedule",
+      "name": "Daily Storefront Check (09:00 UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = (typeof $env === 'object' && $env) ? $env : {};\nconst raw = String(env.SITEREADY_STORE_URLS || 'https://siteready.agiscorecard.com');\nconst urls = raw.split(',').map((u) => u.trim()).filter(Boolean);\nreturn urls.map((url) => ({ json: { url } }));"
+      },
+      "id": "sr-woo-urls",
+      "name": "Define Storefront URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        410
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://siteready.agiscorecard.com/api/public/audit-json",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "url",
+              "value": "={{$json.url}}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "sr-woo-fetch",
+      "name": "Run Zero-Auth Storefront Audit (/api/public/audit-json)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        410
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = (typeof $env === 'object' && $env) ? $env : {};\nconst webhookUrl = String(env.SLACK_WEBHOOK_URL || env.ALERT_WEBHOOK_URL || env.DISCORD_WEBHOOK_URL || '');\nconst explicitFormat = String(env.ALERT_FORMAT || '').trim().toLowerCase();\nconst alertFormat = explicitFormat || (/discord(?:app)?\\.com\\/api\\/webhooks/i.test(webhookUrl) ? 'discord' : (/hooks\\.slack\\.com/i.test(webhookUrl) ? 'slack' : 'json'));\n\nreturn $input.all().map((item) => {\n  const data = item?.json || {};\n  const domain = String(data.domain || 'unknown');\n  const ai = data.ai_commerce || {};\n  const platform = String(ai.platformLabel || ai.detectedPlatform || 'unknown');\n  const verdict = String(ai.splitViewVerdict || 'unknown');\n  const blockedBots = Array.isArray(ai?.crawlerAccess?.blockedSearchBots) ? ai.crawlerAccess.blockedSearchBots : [];\n  const wafChallenge = Boolean(ai?.crawlerAccess?.wafChallengeDetected);\n  const isCsrEmpty = Boolean(ai?.ssrReadability?.isCsrEmptyShell);\n  const hasVisiblePrice = ai?.ssrReadability?.hasVisiblePriceInSsr !== false;\n  const hasProductSchema = ai?.ssrReadability?.hasProductOrOfferJsonLd !== false;\n  const hasNativeUcp = Boolean(ai?.agenticCommerceParity?.hasNativeUcpEndpoint);\n  const hasShopifyGap = Boolean(ai?.agenticCommerceParity?.hasShopifyParityGap);\n  const findings = Array.isArray(ai.findings) ? ai.findings : [];\n\n  const wcagErrors = Number(data?.wcag?.issueCounts?.errors ?? 0);\n  const passedChecks = Number(data?.wcag?.passedChecks ?? 0);\n  const totalChecks = Number(data?.wcag?.totalChecks ?? 6);\n  const llmsSpec = String(data?.llms_txt?.specVersion || 'unknown');\n  const llmsLinks = Number(data?.llms_txt?.linkCount ?? 0);\n\n  const reportUrl = String(data.canonical_report_url || `https://siteready.agiscorecard.com/check/${encodeURIComponent(domain)}`);\n  const badgeUrl = String(data.badge_svg_url || `https://siteready.agiscorecard.com/api/scorecard/badge/${encodeURIComponent(domain)}`);\n  const rescueUrl = 'https://siteready.agiscorecard.com/woocommerce-ai-shopping-rescue';\n  const vsProfoundUrl = String(data?.upgrade_urls?.vs_profound || 'https://siteready.agiscorecard.com/vs/profound');\n\n  const aiReadyGapDetected = data.ok === true && (\n    verdict === 'blocked_or_blind' ||\n    verdict === 'partial_leak' ||\n    wafChallenge ||\n    blockedBots.length > 0 ||\n    isCsrEmpty ||\n    !hasVisiblePrice ||\n    !hasProductSchema ||\n    hasShopifyGap ||\n    wcagErrors > 0 ||\n    llmsLinks === 0\n  );\n\n  const text = [\n    `SiteReady AI Shopping Readiness Alert — ${domain} (${platform})`,\n    `• Split-View Verdict: ${verdict} (${findings.length} finding(s))`,\n    `• Crawler Access: WAF challenge=${wafChallenge} | Blocked AI bots: ${blockedBots.length > 0 ? blockedBots.join(', ') : 'none'}`,\n    `• SSR & UCP Parity: visiblePrice=${hasVisiblePrice} | Product/Offer JSON-LD=${hasProductSchema} | CSR empty=${isCsrEmpty} | native UCP=${hasNativeUcp} | Shopify gap=${hasShopifyGap}`,\n    `• llms.txt (${llmsSpec}): ${llmsLinks} verified same-origin links`,\n    `• WCAG 2.2 AA DOM (~35% automated subset): ${passedChecks}/${totalChecks} passed (${wcagErrors} errors)`,\n    `• Live Scorecard: ${reportUrl}`,\n    `• Compliance Badge SVG: ${badgeUrl}`,\n    `• WooCommerce AI Shopping Rescue ($9.90 / $29 / $99): ${rescueUrl}`,\n    `• Self-Serve vs. Profound: ${vsProfoundUrl}`,\n    'Note: Automated DOM checks cover ~35% of machine-testable WCAG 2.2 AA rules and are not legal advice.'\n  ].join('\\n');\n\n  const webhookPayload = alertFormat === 'discord'\n    ? { content: text.slice(0, 1950) }\n    : alertFormat === 'slack'\n      ? { text }\n      : { domain, platform, verdict, aiReadyGapDetected, blockedBots, wafChallenge, hasShopifyGap, wcagErrors, llmsLinks, reportUrl, rescueUrl, vsProfoundUrl, text };\n\n  return {\n    json: {\n      ok: data.ok === true,\n      domain,\n      platform,\n      verdict,\n      blockedBots,\n      wafChallenge,\n      hasShopifyGap,\n      wcagErrors,\n      llmsLinks,\n      aiReadyGapDetected,\n      reportUrl,\n      rescueUrl,\n      vsProfoundUrl,\n      text,\n      webhookPayload\n    }\n  };\n});"
+      },
+      "id": "sr-woo-evaluate",
+      "name": "Evaluate AI Shopping & UCP Gaps",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        410
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "sr-woo-cond-gap",
+              "leftValue": "={{$json.aiReadyGapDetected}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "sr-woo-if",
+      "name": "AI Shopping Gap Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        410
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_WEBHOOK_URL || $env.ALERT_WEBHOOK_URL || $env.DISCORD_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.webhookPayload) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "sr-woo-alert",
+      "name": "Send AI Shopping Gap Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        390
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Define Storefront URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Storefront Check (09:00 UTC)": {
+      "main": [
+        [
+          {
+            "node": "Define Storefront URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Define Storefront URLs": {
+      "main": [
+        [
+          {
+            "node": "Run Zero-Auth Storefront Audit (/api/public/audit-json)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Zero-Auth Storefront Audit (/api/public/audit-json)": {
+      "main": [
+        [
+          {
+            "node": "Evaluate AI Shopping & UCP Gaps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate AI Shopping & UCP Gaps": {
+      "main": [
+        [
+          {
+            "node": "AI Shopping Gap Detected?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Shopping Gap Detected?": {
+      "main": [
+        [
+          {
+            "node": "Send AI Shopping Gap Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "source": "https://github.com/f-tiger/siteready-ai",
+    "license": "MIT"
+  }
+}

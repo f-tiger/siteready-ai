@@ -119,6 +119,7 @@ node packages/core-audit/dist/cli.js check https://your-site.example
   - [`.github/workflows/example-pr-gate.yml`](./.github/workflows/example-pr-gate.yml) — sticky PR comment with visual live compliance badge, SARIF 2.1.0 upload, and EU Battery DPP GS1 validation
 - **Ready-to-Import `n8n` Automation Templates (Zero Hardcoded Secrets):**
   - [`templates/n8n/competitor-llms-wcag-drift-monitor.json`](./templates/n8n/competitor-llms-wcag-drift-monitor.json) — daily `GET https://siteready.agiscorecard.com/api/public/audit-json` drift monitor with Slack alerts, live scorecard URLs, and SVG badges
+  - [`templates/n8n/woocommerce-ai-shopping-readiness-check.json`](./templates/n8n/woocommerce-ai-shopping-readiness-check.json) — daily WooCommerce & non-Shopify AI Shopping (`UCP`/`ACP`, WAF `403`, SSR price, `Product`/`Offer` JSON-LD) gap checker calling zero-auth `/api/public/audit-json` with Slack/Discord/webhook alerts
   - [`templates/n8n/eu-battery-dpp-bom-validator.json`](./templates/n8n/eu-battery-dpp-bom-validator.json) — fetches the live CC-BY-4.0 Annex XIII matrix + `/api/public/verified-dpp-feed` and runs GS1 GTIN-14 Mod-10 & Character Set 82 BOM checks before printing
 - **Zero-Auth Public Endpoints & Self-Serve Rescue:**
   - Zero-Auth GET Audit Oracle: `https://siteready.agiscorecard.com/api/public/audit-json?url=https%3A%2F%2Fexample.com` (`&format=markdown` supported)
