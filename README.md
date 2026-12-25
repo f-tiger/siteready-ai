@@ -58,7 +58,7 @@ Or add to your MCP client config:
 }
 ```
 
-Prefer an Agent Skill? Install directly from GitHub:
+Prefer an Agent Skill? Install directly from GitHub (also discoverable at [`/.well-known/agent-skills.json`](https://siteready.agiscorecard.com/.well-known/agent-skills.json)):
 
 ```bash
 # AI-search llms.txt v2.1 & WCAG 2.2 AA DOM readiness skill
@@ -66,7 +66,12 @@ npx skills add f-tiger/siteready-ai --skill siteready-audit
 
 # EU Battery Passport DPP (2023/1542) GS1 GTIN-14, BOM CSV & TDDDG § 25 skill
 npx skills add f-tiger/siteready-ai --skill eu-battery-dpp-2027
+
+# Chrome Auto Browse, Slash (/) Shopping Skills, Universal Cart & Google Sheets =AI() 3,000-cell triage skill
+npx skills add f-tiger/siteready-ai --skill chrome-auto-browse-ai-shopping
 ```
+
+- **Chrome Auto Browse, `/` Skills & Google Sheets `=AI()` 3,000-Cell Triage Hub + CSV Template**: [/chrome-auto-browse-readiness](https://siteready.agiscorecard.com/chrome-auto-browse-readiness?utm_source=github&utm_medium=readme&utm_campaign=opencore_skills) · [`templates/google-sheets/eu-battery-supplier-ai-audit-3000.csv`](./templates/google-sheets/eu-battery-supplier-ai-audit-3000.csv)
 
 ### Inspect Online via Glama
 
