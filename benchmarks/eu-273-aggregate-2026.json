@@ -1,0 +1,477 @@
+{
+  "schema_version": "2026-12-28",
+  "dataset_id": "siteready-eu-smb-benchmark-273-aggregate-2026-12",
+  "license": "CC-BY-4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "captured_date": "2026-12-20",
+  "baseline_date": "2026-12-28",
+  "canonical_benchmark_url": "https://siteready.agiscorecard.com/benchmark",
+  "trilingual_playbooks_hub_url": "https://siteready.agiscorecard.com/eu-battery/guides",
+  "mcp_discovery_url": "https://siteready.agiscorecard.com/.well-known/mcp.json",
+  "llms_txt_url": "https://siteready.agiscorecard.com/llms.txt",
+  "llms_full_txt_url": "https://siteready.agiscorecard.com/llms-full.txt",
+  "neutral_framing": {
+    "en": "Public HTTP/DOM static technical signal snapshot captured on 2026-12-20 (regulatory baseline date 2026-12-28). Automated DOM checks cover approximately 35% of machine-testable WCAG 2.2 AA rules and are not legal advice. SiteReady AI operates strictly as a technical compliance compiler and edge mirror, not as a statutory 10-year EU Economic Operator.",
+    "de": "Öffentliche statische HTTP/DOM-Techniksignal-Momentaufnahme vom 2026-12-20 (Regulierungs-Stichtag 2026-12-28). Automatisierte DOM-Prüfungen decken rund 35 % der maschinell prüfbaren WCAG-2.2-AA-Kriterien ab und stellen ausdrücklich keine Rechtsberatung dar. SiteReady AI arbeitet ausschließlich als technischer Compliance-Compiler und Edge-Mirror, nicht als gesetzlicher EU-Wirtschaftsakteur.",
+    "uwg_deidentification_notice": "Aggregate industry, platform, and percentile statistics only; zero named SMB storefronts or individual merchant negative defect disclosures."
+  },
+  "cohort_totals": {
+    "candidates_processed": 327,
+    "audited_reachable": 273,
+    "eu_smb_storefronts": 202,
+    "oss_docs_endpoints": 71,
+    "excluded_negative_icp": 24,
+    "unreachable_excluded": 30,
+    "battery_category_smb_storefronts": 177,
+    "non_battery_or_unclassified_smb_storefronts": 25
+  },
+  "headline_distributions": {
+    "all_endpoints_n273": {
+      "count": 273,
+      "native_llms_txt_count": 180,
+      "native_llms_txt_pct": 65.9,
+      "missing_llms_txt_count": 93,
+      "missing_llms_txt_pct": 34.1,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "deprecated_optional_heading_count": 12,
+      "wcag_6_of_6_zero_error_count": 38,
+      "wcag_6_of_6_zero_error_pct": 13.9,
+      "total_dom_errors": 4134,
+      "dom_errors_percentiles": {
+        "count": 273,
+        "min": 0,
+        "p25": 2,
+        "p50": 6,
+        "p75": 18,
+        "p90": 40.8,
+        "max": 218,
+        "mean": 15.14
+      }
+    },
+    "eu_smb_storefronts_n202": {
+      "count": 202,
+      "native_llms_txt_count": 144,
+      "native_llms_txt_pct": 71.3,
+      "shopify_ucp_boilerplate_count": 115,
+      "shopify_ucp_boilerplate_pct": 56.9,
+      "custom_llms_txt_count": 29,
+      "custom_llms_txt_pct": 14.4,
+      "missing_llms_txt_count": 58,
+      "missing_llms_txt_pct": 28.7,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "bfsg_section_14_link_count": 22,
+      "bfsg_section_14_link_pct": 10.9,
+      "wcag_6_of_6_zero_error_count": 11,
+      "wcag_6_of_6_zero_error_pct": 5.4,
+      "overlay_widget_detected_count": 3,
+      "overlay_widget_zero_error_pass_count": 0,
+      "total_dom_errors": 3686,
+      "dom_errors_percentiles": {
+        "count": 202,
+        "min": 0,
+        "p25": 3,
+        "p50": 9.5,
+        "p75": 21,
+        "p90": 45.8,
+        "max": 218,
+        "mean": 18.25
+      }
+    },
+    "oss_docs_n71": {
+      "count": 71,
+      "native_llms_txt_count": 36,
+      "native_llms_txt_pct": 50.7,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "deprecated_optional_heading_count": 8,
+      "wcag_6_of_6_zero_error_count": 27,
+      "wcag_6_of_6_zero_error_pct": 38,
+      "dom_errors_percentiles": {
+        "count": 71,
+        "min": 0,
+        "p25": 0,
+        "p50": 2,
+        "p75": 5.5,
+        "p90": 13,
+        "max": 94,
+        "mean": 6.31
+      }
+    }
+  },
+  "regulatory_timeline_2026_12_28": {
+    "baseline_date": "2026-12-28",
+    "active_in_force": {
+      "bfsg_en_301_549": {
+        "id": "BFSG_EN_301_549",
+        "effective_date": "2025-06-28",
+        "status": "ACTIVE_IN_FORCE",
+        "title_en": "German BFSG Section 14 & EN 301 549 Accessibility Signals",
+        "title_de": "Deutsches BFSG § 14 & EN 301 549 Barrierefreiheits-Signale",
+        "applicable_cohort": "EU SMB storefronts (n=202)",
+        "bfsg_section_14_link_count": 22,
+        "bfsg_section_14_link_pct": 10.9,
+        "wcag_6_of_6_zero_error_count": 11,
+        "wcag_6_of_6_zero_error_pct": 5.4,
+        "dom_errors_percentiles": {
+          "count": 202,
+          "min": 0,
+          "p25": 3,
+          "p50": 9.5,
+          "p75": 21,
+          "p90": 45.8,
+          "max": 218,
+          "mean": 18.25
+        },
+        "automated_rule_coverage_pct": 35,
+        "note_en": "In force since 2025-06-28. Reflects static HTTP/DOM technical signals across 6 automated WCAG 2.2 AA rules (~35% machine-testable coverage) and detectable Section 14 accessibility statement links; not legal advice.",
+        "note_de": "Seit 2025-06-28 in Kraft. Zeigt statische HTTP/DOM-Techniksignale über 6 automatisierte WCAG-2.2-AA-Prüfregeln (ca. 35 % maschinelle Abdeckung) sowie erkennbare Links zur Barrierefreiheitserklärung nach § 14 BFSG; keine Rechtsberatung."
+      },
+      "eu_ai_act_art_50": {
+        "id": "EU_AI_ACT_ART_50",
+        "effective_date": "2026-08-02",
+        "status": "ACTIVE_IN_FORCE",
+        "title_en": "EU AI Act Art. 50 Interaction Transparency & AI Discovery Signals",
+        "title_de": "EU AI Act Art. 50 Interaktionstransparenz & KI-Erkennbarkeits-Signale",
+        "applicable_cohort": "All reachable endpoints (n=273) & EU SMB storefronts (n=202)",
+        "strict_llms_v21_pass_count": 0,
+        "strict_llms_v21_pass_pct": 0,
+        "shopify_ucp_boilerplate_count": 115,
+        "shopify_ucp_boilerplate_pct": 92.7,
+        "woocommerce_missing_llms_count": 11,
+        "woocommerce_missing_llms_pct": 50,
+        "interactive_ai_disclosure_measured_in_cohort": false,
+        "interactive_ai_disclosure_missing_reason": "Static single-page HTTP/DOM snapshot does not execute interactive chat widgets or synthetic-media sessions; Art. 50 interactive disclosure labels require direct interactive review.",
+        "note_en": "Applicable since 2026-08-02. While machine-readable AI discovery signals (/llms.txt v2.1) were measured deterministically across n=273 endpoints, interactive Art. 50 chatbot/AI disclosure labels are reported transparently as unmeasured in static HTML snapshots; not legal advice.",
+        "note_de": "Seit 2026-08-02 anwendbar. Während maschinenlesbare KI-Indexierungs-Signale (/llms.txt v2.1) über n=273 Endpunkte deterministisch gemessen wurden, werden interaktive Art.-50-Chatbot-Hinweise im statischen HTML-Snapshot transparent als nicht automatisiert erfasst ausgewiesen; keine Rechtsberatung."
+      }
+    },
+    "upcoming_milestone": {
+      "eu_battery_dpp_2023_1542": {
+        "id": "EU_BATTERY_DPP_2023_1542",
+        "effective_date": "2027-02-18",
+        "status": "UPCOMING_2027_02_18",
+        "title_en": "Regulation (EU) 2023/1542 Battery DPP & GS1 QR Endpoint Readiness",
+        "title_de": "EU-Batterieverordnung (EU) 2023/1542 DPP- & GS1-QR-Endpunkt-Vorbereitung",
+        "applicable_cohort": "Strictly battery-bearing EU SMB storefronts ONLY (n=177 of 202 EU SMB stores; 25 non-battery/unclassified SMB shops and 71 OSS docs strictly excluded)",
+        "battery_category_storefronts_count": 177,
+        "non_battery_storefronts_excluded_count": 25,
+        "oss_docs_excluded_count": 71,
+        "live_gs1_dpp_endpoint_count": 0,
+        "live_gs1_dpp_endpoint_pct": 0,
+        "vertical_breakdown": [
+          {
+            "vertical_key": "LMT_EBIKE",
+            "label_en": "LMT E-Bike & E-Scooter Batteries",
+            "label_de": "LMT E-Bike- & E-Scooter-Batterien",
+            "statutory_track": "Reg (EU) 2023/1542 Art. 77 ITEM_DPP (/01/{gtin14}/21/{serial}) — no 2 kWh threshold",
+            "tagged_storefronts": 140,
+            "live_gs1_dpp_count": 0,
+            "live_gs1_dpp_pct": 0
+          },
+          {
+            "vertical_key": "INDUSTRIAL_OVER_2KWH",
+            "label_en": "Balcony Solar & Home Storage (>2 kWh)",
+            "label_de": "Balkonkraftwerk- & Heimspeicher (>2 kWh)",
+            "statutory_track": "Reg (EU) 2023/1542 Art. 77 ITEM_DPP (/01/{gtin14}/21/{serial}) from 2027-02-18",
+            "tagged_storefronts": 94,
+            "live_gs1_dpp_count": 0,
+            "live_gs1_dpp_pct": 0
+          },
+          {
+            "vertical_key": "PORTABLE_UNDER_2KWH",
+            "label_en": "Portable Power Stations (<=2 kWh)",
+            "label_de": "Tragbare Powerstations (<=2 kWh)",
+            "statutory_track": "Reg (EU) 2023/1542 Art. 13.6 / Annex VI BATCH_QR (/01/{gtin14}/10/{batch})",
+            "tagged_storefronts": 42,
+            "live_gs1_dpp_count": 0,
+            "live_gs1_dpp_pct": 0
+          }
+        ],
+        "note_en": "Upcoming mandatory date: 2027-02-18. Statistics are restricted strictly to storefronts carrying battery-bearing categories (E-bikes/LMT, >2 kWh balcony and home storage, portable power stations) and are never blended with non-battery general retail shops; not legal advice.",
+        "note_de": "Bevorstehender Pflichttermin: 2027-02-18. Die Kennzahlen beziehen sich ausschließlich auf Shops mit batteriehaltigen Produktkategorien (E-Bike/LMT, Balkonkraftwerk-/Heimspeicher >2 kWh, tragbare Powerstations) und werden nicht mit regulären Nicht-Batterie-Shops vermischt; keine Rechtsberatung."
+      }
+    }
+  },
+  "platforms": [
+    {
+      "platform_key": "shopify",
+      "label_en": "Shopify EU SMB Storefronts",
+      "label_de": "Shopify EU-KMU-Shops",
+      "storefront_count": 124,
+      "native_llms_txt_count": 123,
+      "native_llms_txt_pct": 99.2,
+      "shopify_ucp_boilerplate_count": 115,
+      "shopify_ucp_boilerplate_pct": 92.7,
+      "custom_llms_txt_count": 8,
+      "custom_llms_txt_pct": 6.5,
+      "missing_llms_txt_count": 1,
+      "missing_llms_txt_pct": 0.8,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "deprecated_optional_heading_count": 1,
+      "bfsg_section_14_link_count": 10,
+      "bfsg_section_14_link_pct": 8.1,
+      "wcag_6_of_6_zero_error_count": 8,
+      "wcag_6_of_6_zero_error_pct": 6.5,
+      "battery_category_storefronts": 110,
+      "battery_live_gs1_dpp_count": 0,
+      "battery_live_gs1_dpp_pct": 0,
+      "all_platform_live_gs1_dpp_count": 0,
+      "dom_errors_percentiles": {
+        "count": 124,
+        "min": 0,
+        "p25": 4,
+        "p50": 11,
+        "p75": 27,
+        "p90": 50.7,
+        "max": 218,
+        "mean": 20.92
+      },
+      "dom_warnings_percentiles": {
+        "count": 124,
+        "min": 0,
+        "p25": 0,
+        "p50": 1,
+        "p75": 4,
+        "p90": 9,
+        "max": 43,
+        "mean": 3.23
+      },
+      "wcag_passed_checks_percentiles": {
+        "count": 124,
+        "min": 1,
+        "p25": 3,
+        "p50": 4,
+        "p75": 4.25,
+        "p90": 5,
+        "max": 6,
+        "mean": 3.73
+      },
+      "total_dom_errors": 2594
+    },
+    {
+      "platform_key": "woocommerce",
+      "label_en": "WooCommerce EU SMB Storefronts",
+      "label_de": "WooCommerce EU-KMU-Shops",
+      "storefront_count": 22,
+      "native_llms_txt_count": 11,
+      "native_llms_txt_pct": 50,
+      "shopify_ucp_boilerplate_count": 0,
+      "shopify_ucp_boilerplate_pct": 0,
+      "custom_llms_txt_count": 11,
+      "custom_llms_txt_pct": 50,
+      "missing_llms_txt_count": 11,
+      "missing_llms_txt_pct": 50,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "deprecated_optional_heading_count": 2,
+      "bfsg_section_14_link_count": 1,
+      "bfsg_section_14_link_pct": 4.5,
+      "wcag_6_of_6_zero_error_count": 1,
+      "wcag_6_of_6_zero_error_pct": 4.5,
+      "battery_category_storefronts": 21,
+      "battery_live_gs1_dpp_count": 0,
+      "battery_live_gs1_dpp_pct": 0,
+      "all_platform_live_gs1_dpp_count": 0,
+      "dom_errors_percentiles": {
+        "count": 22,
+        "min": 0,
+        "p25": 3,
+        "p50": 7,
+        "p75": 15,
+        "p90": 19.9,
+        "max": 77,
+        "mean": 13.14
+      },
+      "dom_warnings_percentiles": {
+        "count": 22,
+        "min": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 2,
+        "p90": 6,
+        "max": 8,
+        "mean": 1.68
+      },
+      "wcag_passed_checks_percentiles": {
+        "count": 22,
+        "min": 2,
+        "p25": 3,
+        "p50": 4,
+        "p75": 4,
+        "p90": 4.9,
+        "max": 6,
+        "mean": 3.64
+      },
+      "total_dom_errors": 289
+    },
+    {
+      "platform_key": "custom-smb",
+      "label_en": "Custom-Stack EU SMB Storefronts",
+      "label_de": "Eigenbau / Custom EU-KMU-Shops",
+      "storefront_count": 56,
+      "native_llms_txt_count": 10,
+      "native_llms_txt_pct": 17.9,
+      "shopify_ucp_boilerplate_count": 0,
+      "shopify_ucp_boilerplate_pct": 0,
+      "custom_llms_txt_count": 10,
+      "custom_llms_txt_pct": 17.9,
+      "missing_llms_txt_count": 46,
+      "missing_llms_txt_pct": 82.1,
+      "strict_llms_v21_pass_count": 0,
+      "strict_llms_v21_pass_pct": 0,
+      "deprecated_optional_heading_count": 1,
+      "bfsg_section_14_link_count": 11,
+      "bfsg_section_14_link_pct": 19.6,
+      "wcag_6_of_6_zero_error_count": 2,
+      "wcag_6_of_6_zero_error_pct": 3.6,
+      "battery_category_storefronts": 46,
+      "battery_live_gs1_dpp_count": 0,
+      "battery_live_gs1_dpp_pct": 0,
+      "all_platform_live_gs1_dpp_count": 0,
+      "dom_errors_percentiles": {
+        "count": 56,
+        "min": 0,
+        "p25": 3,
+        "p50": 7.5,
+        "p75": 17.5,
+        "p90": 31,
+        "max": 118,
+        "mean": 14.34
+      },
+      "dom_warnings_percentiles": {
+        "count": 56,
+        "min": 0,
+        "p25": 0,
+        "p50": 0,
+        "p75": 1,
+        "p90": 4,
+        "max": 30,
+        "mean": 1.93
+      },
+      "wcag_passed_checks_percentiles": {
+        "count": 56,
+        "min": 0,
+        "p25": 2,
+        "p50": 3.5,
+        "p75": 4,
+        "p90": 5,
+        "max": 6,
+        "mean": 3.27
+      },
+      "total_dom_errors": 803
+    }
+  ],
+  "wcag_rule_incidence": [
+    {
+      "rule_id": "link-text",
+      "wcag_criterion": "WCAG 2.2 AA 2.4.4 Link Purpose",
+      "label_en": "Empty or non-descriptive link text",
+      "label_de": "Fehlende oder unspezifische Linktexte",
+      "all_affected_count": 175,
+      "all_affected_pct": 64.1,
+      "eu_smb_affected_count": 151,
+      "eu_smb_affected_pct": 74.8
+    },
+    {
+      "rule_id": "heading-hierarchy",
+      "wcag_criterion": "WCAG 2.2 AA 1.3.1 / 2.4.6 Headings",
+      "label_en": "Skipped heading levels or missing H1 structure",
+      "label_de": "Übersprungene Überschriftenebenen oder fehlende H1-Struktur",
+      "all_affected_count": 142,
+      "all_affected_pct": 52,
+      "eu_smb_affected_count": 125,
+      "eu_smb_affected_pct": 61.9
+    },
+    {
+      "rule_id": "img-alt",
+      "wcag_criterion": "WCAG 2.2 AA 1.1.1 Non-text Content",
+      "label_en": "Images missing alternative text attributes",
+      "label_de": "Bilder ohne Alt-Attribut",
+      "all_affected_count": 98,
+      "all_affected_pct": 35.9,
+      "eu_smb_affected_count": 90,
+      "eu_smb_affected_pct": 44.6
+    },
+    {
+      "rule_id": "form-labels",
+      "wcag_criterion": "WCAG 2.2 AA 1.3.1 / 3.3.2 Form Labels",
+      "label_en": "Form controls missing programmatic labels",
+      "label_de": "Formularfelder ohne programmatisches Label",
+      "all_affected_count": 87,
+      "all_affected_pct": 31.9,
+      "eu_smb_affected_count": 78,
+      "eu_smb_affected_pct": 38.6
+    },
+    {
+      "rule_id": "landmark-roles",
+      "wcag_criterion": "WCAG 2.2 AA 1.3.1 / 2.4.1 Landmarks",
+      "label_en": "Missing main or structural HTML landmarks",
+      "label_de": "Fehlende Main- oder Struktur-Landmarks",
+      "all_affected_count": 48,
+      "all_affected_pct": 17.6,
+      "eu_smb_affected_count": 32,
+      "eu_smb_affected_pct": 15.8
+    },
+    {
+      "rule_id": "html-lang",
+      "wcag_criterion": "WCAG 2.2 AA 3.1.1 Language of Page",
+      "label_en": "Missing or malformed html lang attribute",
+      "label_de": "Fehlendes oder ungültiges html-lang-Attribut",
+      "all_affected_count": 16,
+      "all_affected_pct": 5.9,
+      "eu_smb_affected_count": 10,
+      "eu_smb_affected_pct": 5
+    }
+  ],
+  "segmented_benchmarks": [
+    {
+      "slug": "ebike-lmt",
+      "url": "https://siteready.agiscorecard.com/benchmark/ebike-lmt"
+    },
+    {
+      "slug": "balcony-solar-ess",
+      "url": "https://siteready.agiscorecard.com/benchmark/balcony-solar-ess"
+    },
+    {
+      "slug": "portable-power",
+      "url": "https://siteready.agiscorecard.com/benchmark/portable-power"
+    },
+    {
+      "slug": "shopify-eu",
+      "url": "https://siteready.agiscorecard.com/benchmark/shopify-eu"
+    },
+    {
+      "slug": "woocommerce-eu",
+      "url": "https://siteready.agiscorecard.com/benchmark/woocommerce-eu"
+    },
+    {
+      "slug": "ai-act-art50-bfsg",
+      "url": "https://siteready.agiscorecard.com/benchmark/ai-act-art50-bfsg"
+    }
+  ],
+  "free_web_checkers": [
+    {
+      "name": "EU Battery DPP & $79 CMYK K100 Carton QR Lock",
+      "url": "https://siteready.agiscorecard.com/eu-battery"
+    },
+    {
+      "name": "Art. 41 EU Importer Batch Supplier BOM Checker (DE/EN/ZH)",
+      "url": "https://siteready.agiscorecard.com/de/lieferanten-batteriepass-check"
+    },
+    {
+      "name": "German BFSG § 14 & WCAG 2.2 AA Checker",
+      "url": "https://siteready.agiscorecard.com/bfsg-accessibility-checker"
+    },
+    {
+      "name": "Nov 2026 llms.txt v2.1 Generator",
+      "url": "https://siteready.agiscorecard.com/llms-txt-generator"
+    },
+    {
+      "name": "WooCommerce AI Shopping Rescue Compiler",
+      "url": "https://siteready.agiscorecard.com/woocommerce-ai-shopping-rescue"
+    }
+  ]
+}

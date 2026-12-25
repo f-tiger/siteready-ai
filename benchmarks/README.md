@@ -5,10 +5,13 @@
 **License:** [Creative Commons Attribution 4.0 International (CC-BY-4.0)](https://creativecommons.org/licenses/by/4.0/)  
 **Captured (UTC):** `2026-12-20T13:18:56.555Z`  
 **Files:**
+- [`eu-273-aggregate-2026.json`](./eu-273-aggregate-2026.json) — Strictly de-identified CC-BY-4.0 aggregate percentiles, 2026-12-28 regulatory timeline split (active BFSG § 14 & EU AI Act Art. 50 vs. 2027-02-18 EU Battery DPP), and 6 vertical/platform sub-benchmark links
 - [`eu-smb-ai-readiness-2026-12.csv`](./eu-smb-ai-readiness-2026-12.csv) — 273 rows, 28 columns (RFC 4180 CSV, zero formula-injection prefixes)
 - [`eu-smb-ai-readiness-2026-12.json`](./eu-smb-ai-readiness-2026-12.json) — Machine-readable summary, platform breakdowns, methodology, sample limitations & all 273 records
 - [`eu-battery-dpp-2027-02-18-annex-xiii-readiness.csv`](./eu-battery-dpp-2027-02-18-annex-xiii-readiness.csv) & [`eu-battery-dpp-2027-02-18-annex-xiii-readiness.json`](./eu-battery-dpp-2027-02-18-annex-xiii-readiness.json) — 24 statutory Regulation (EU) 2023/1542 Annex XIII / Annex VI, GS1 Digital Link (`01`/`21`/`10`), CMYK K100 QR, and TDDDG § 25 zero-cookie gates ahead of the `2027-02-18` mandatory enforcement deadline
-- **Live mirror & interactive index:** https://siteready.agiscorecard.com/benchmarks
+- **Live de-identified aggregate benchmark & sub-benchmarks:** https://siteready.agiscorecard.com/benchmark (`/benchmark/ebike-lmt`, `/benchmark/balcony-solar-ess`, `/benchmark/portable-power`, `/benchmark/shopify-eu`, `/benchmark/woocommerce-eu`, `/benchmark/ai-act-art50-bfsg`)
+- **63 Trilingual (DE / EN / 中文) EU Battery DPP, BFSG & AI-Readiness Playbooks Hub:** https://siteready.agiscorecard.com/eu-battery/guides
+- **Live OSS mirror & interactive index:** https://siteready.agiscorecard.com/benchmarks
 
 ---
 
