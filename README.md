@@ -134,6 +134,7 @@ node packages/core-audit/dist/cli.js check https://your-site.example
   - Zero-Auth GET Audit Oracle: `https://siteready.agiscorecard.com/api/public/audit-json?url=https%3A%2F%2Fexample.com` (`&format=markdown` supported)
   - A2A Agent Card (`v1.0.0`): `https://siteready.agiscorecard.com/.well-known/agent-card.json` (and legacy alias `/.well-known/agent.json`)
   - Self-Serve Profound Alternative (`$9.90 / $29 / $99` & `$79 / $499 / $1,499` EU DPP): [siteready-eu.com/vs/profound](https://siteready-eu.com/vs/profound?utm_source=github_oss&utm_medium=readme&utm_campaign=siteready_ai_rescue)
+  - Overlay Migration & FTC Refund Alternative — Zero-Overlay Source-DOM Checks (`$9.90 / $29 / $99`): [siteready-eu.com/vs/accessibe](https://siteready-eu.com/vs/accessibe?utm_source=github_oss&utm_medium=readme&utm_campaign=accessibe_ftc_refund_2026)
   - Shopify / WooCommerce Agency & Creator Partner Program (`$0` Pre-Sales Client Audit + `$99` 25-Store Pack / `35%` Partner Share): [siteready-eu.com/partners](https://siteready-eu.com/partners?utm_source=github_oss&utm_medium=readme&utm_campaign=siteready_ai_partners)
   - Exporting to Both EU & US? Free `2026` CBP Form 7501 (`Ch. 99 §301 -> §232 -> Base + MPF`) Landed-Cost & TradeTwin Quote Checker: [source.agiscorecard.com](https://source.agiscorecard.com/?utm_source=github_oss&utm_medium=readme&utm_campaign=siteready_ai_us_tariff)
 - **Shopify & WooCommerce Storefront Companion Kit (`f-tiger/shopify-woocommerce-eu-battery-dpp`):**
