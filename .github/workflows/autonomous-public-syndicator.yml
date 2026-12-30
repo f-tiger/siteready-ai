@@ -1,0 +1,53 @@
+name: Autonomous Public Fleet IndexNow Delta & OAI-SearchBot Canary (6h Zero-Cost)
+
+on:
+  schedule:
+    # Public repository = $0 unlimited GitHub Actions minutes (0 private runner quota consumed)
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run canary & delta inspection without mutating IndexNow cursor"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: siteready-public-fleet-syndicator
+  cancel-in-progress: false
+
+jobs:
+  syndicate-and-canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run OAI-SearchBot Canary & Multi-Domain SHA-256 Delta IndexNow Push
+        env:
+          SYNDICATOR_DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          node tools/public-fleet-syndicator.mjs
+
+      - name: Persist Delta Cursor on Change
+        if: ${{ inputs.dry_run != true }}
+        run: |
+          if git diff --quiet -- benchmarks/indexnow-delta-cursor.json 2>/dev/null && [ -z "$(git status --porcelain benchmarks/indexnow-delta-cursor.json)" ]; then
+            echo "No IndexNow delta cursor update needed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add benchmarks/indexnow-delta-cursor.json
+          git commit -m "chore(indexnow): update 6h delta IndexNow cursor [skip ci]" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main
