@@ -1,0 +1,11 @@
+# SiteReady AI — Free 10s ChatGPT Shopping HTTP 403, WCAG 2.2 DOM & EU Battery DPP Audit
+
+> 73% of audited non-Shopify D2C stores block OAI-SearchBot & PerplexityBot via default CDN WAF rules, while client-only JS pricing cuts AI price extraction to 37%. Run a free 10-second stateless split check (zero cookies, zero signup).
+
+Base URL: https://f-tiger.github.io/siteready-ai/
+
+## Core Diagnostics & Benchmarks
+- [Interactive Hub](./index.html): Is Your Storefront Returning 200 OK to Browsers — But HTTP 403 to ChatGPT Shopping?
+- [Primary Live Tool](https://siteready.agiscorecard.com/?utm_source=github_pages&utm_medium=dr85_microsite&utm_campaign=siteready_ai)
+- [Secondary Benchmark / Guide](https://siteready.agiscorecard.com/vs/accessibe?utm_source=github_pages&utm_medium=dr85_microsite)
+- [Open-Source Repository](https://github.com/f-tiger/siteready-ai)
