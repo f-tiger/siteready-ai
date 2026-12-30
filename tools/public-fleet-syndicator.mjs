@@ -36,7 +36,8 @@ const FLEET_INDEXNOW_SITES = [
     sitemapUrl: 'https://agiscorecard.com/sitemap.xml',
     priorityUrls: [
       'https://agiscorecard.com/skillshield',
-      'https://agiscorecard.com/zh/skillshield'
+      'https://agiscorecard.com/zh/skillshield',
+      'https://agiscorecard.com/create'
     ]
   },
   {
@@ -52,6 +53,10 @@ const FLEET_INDEXNOW_SITES = [
     key: 'eff219820305c3a59bff78b81c57ffe9',
     sitemapUrl: 'https://baipiaoji.com/sitemap.xml',
     priorityUrls: [
+      'https://baipiaoji.com/hot',
+      'https://baipiaoji.com/en/hot',
+      'https://baipiaoji.com/mor-calculator',
+      'https://baipiaoji.com/en/mor-calculator',
       'https://baipiaoji.com/c/api',
       'https://baipiaoji.com/en/c/api',
       'https://baipiaoji.com/en/video-quota-planner'
@@ -80,6 +85,7 @@ const FLEET_INDEXNOW_SITES = [
 ];
 
 const GITHUB_PAGES_HUBS = [
+  'https://f-tiger.github.io/opc-kit/',
   'https://f-tiger.github.io/siteready-ai/',
   'https://f-tiger.github.io/agiscorecard-mcp/',
   'https://f-tiger.github.io/shopify-woocommerce-eu-battery-dpp/',
