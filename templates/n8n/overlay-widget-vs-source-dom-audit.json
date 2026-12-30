@@ -1,0 +1,241 @@
+{
+  "name": "SiteReady AI — Zero-Overlay Source-DOM & BFSG/WCAG 2.2 AA Audit (vs. accessiBe FTC Window)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## SiteReady AI — Zero-Overlay Source-DOM & BFSG/WCAG 2.2 AA Audit\n\n- Built for web agencies & merchants auditing stores following the FTC's April 22, 2025 accessiBe final order ($1M) and December 17, 2026 refund claims window (deadline March 17, 2027).\n- Zero-auth `GET https://siteready-eu.com/api/public/audit-json?url=...` check covering 6 deterministic source-DOM WCAG 2.2 AA checks (~35% automated subset; not legal advice), BFSG § 14 statement links, AI-crawler WAF 403 blocks, and Nov 2026 `llms.txt` v2.1.\n- Set `SITEREADY_AUDIT_URLS` (comma-separated) and `SLACK_WEBHOOK_URL` (or `ALERT_WEBHOOK_URL` / `DISCORD_WEBHOOK_URL`).\n- Comparison & migration checklist: https://siteready-eu.com/vs/accessibe",
+        "height": 280,
+        "width": 480
+      },
+      "id": "sr-ovl-note",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "sr-ovl-manual",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        180,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      },
+      "id": "sr-ovl-schedule",
+      "name": "Daily Source-DOM Check (09:15 UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        180,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = (typeof $env === 'object' && $env) ? $env : {};\nconst raw = String(env.SITEREADY_AUDIT_URLS || 'https://siteready-eu.com');\nconst urls = raw.split(',').map((u) => u.trim()).filter(Boolean);\nreturn urls.map((url) => ({ json: { url } }));"
+      },
+      "id": "sr-ovl-urls",
+      "name": "Define Storefront URLs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://siteready-eu.com/api/public/audit-json",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "url",
+              "value": "={{$json.url}}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "sr-ovl-fetch",
+      "name": "Run Zero-Auth Source-DOM Audit (/api/public/audit-json)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const env = (typeof $env === 'object' && $env) ? $env : {};\nconst webhookUrl = String(env.SLACK_WEBHOOK_URL || env.ALERT_WEBHOOK_URL || env.DISCORD_WEBHOOK_URL || '');\nconst explicitFormat = String(env.ALERT_FORMAT || '').trim().toLowerCase();\nconst alertFormat = explicitFormat || (/discord(?:app)?\\.com\\/api\\/webhooks/i.test(webhookUrl) ? 'discord' : (/hooks\\.slack\\.com/i.test(webhookUrl) ? 'slack' : 'json'));\n\nreturn $input.all().map((item) => {\n  const data = item?.json || {};\n  const domain = String(data.domain || 'unknown');\n  const wcagErrors = Number(data?.wcag?.issueCounts?.errors ?? 0);\n  const wcagWarnings = Number(data?.wcag?.issueCounts?.warnings ?? 0);\n  const passedChecks = Number(data?.wcag?.passedChecks ?? 0);\n  const totalChecks = Number(data?.wcag?.totalChecks ?? 6);\n  const llmsSpec = String(data?.llms_txt?.specVersion || 'unknown');\n  const llmsLinks = Number(data?.llms_txt?.linkCount ?? 0);\n  const blockedBots = Array.isArray(data?.ai_commerce?.crawlerAccess?.blockedSearchBots) ? data.ai_commerce.crawlerAccess.blockedSearchBots : [];\n  const wafChallenge = Boolean(data?.ai_commerce?.crawlerAccess?.wafChallengeDetected);\n\n  const reportUrl = `https://siteready-eu.com/check/${encodeURIComponent(domain)}?utm_source=n8n&utm_medium=template&utm_campaign=overlay_source_dom`;\n  const vsAccessibeUrl = 'https://siteready-eu.com/vs/accessibe?utm_source=n8n&utm_medium=template&utm_campaign=overlay_source_dom';\n  const partnersUrl = 'https://siteready-eu.com/partners?utm_source=n8n&utm_medium=template&utm_campaign=overlay_source_dom';\n  const badgeUrl = `https://siteready-eu.com/api/scorecard/badge/${encodeURIComponent(domain)}`;\n\n  const remediationNeeded = data.ok === true && (\n    wcagErrors > 0 ||\n    wafChallenge ||\n    blockedBots.length > 0 ||\n    llmsLinks === 0\n  );\n\n  const text = [\n    `SiteReady Zero-Overlay Source-DOM Audit — ${domain}`,\n    `• Automated WCAG 2.2 AA DOM (~35% subset): ${passedChecks}/${totalChecks} passed (${wcagErrors} errors, ${wcagWarnings} warnings)`,\n    `• AI-Crawler Access: WAF challenge=${wafChallenge} | Blocked bots: ${blockedBots.length > 0 ? blockedBots.join(', ') : 'none'}`,\n    `• llms.txt (${llmsSpec}): ${llmsLinks} verified same-origin links`,\n    `• Full Scorecard (No Login): ${reportUrl}`,\n    `• Zero-Overlay Migration Guide (vs. accessiBe FTC Window): ${vsAccessibeUrl}`,\n    `• Agency Multi-Store Pack (25 domains, $99 one-time): ${partnersUrl}`,\n    `• Verified SVG Badge: ${badgeUrl}`,\n    'Note: Automated DOM checks cover ~35% of machine-testable WCAG 2.2 AA rules and are not legal advice. Fix underlying source HTML/Liquid/PHP/Next.js markup directly instead of relying on JS overlays.'\n  ].join('\\n');\n\n  const webhookPayload = alertFormat === 'discord'\n    ? { content: text.slice(0, 1950) }\n    : alertFormat === 'slack'\n      ? { text }\n      : { domain, passedChecks, totalChecks, wcagErrors, wcagWarnings, wafChallenge, blockedBots, llmsLinks, remediationNeeded, reportUrl, vsAccessibeUrl, partnersUrl, text };\n\n  return {\n    json: {\n      ok: data.ok === true,\n      domain,\n      passedChecks,\n      totalChecks,\n      wcagErrors,\n      wafChallenge,\n      llmsLinks,\n      remediationNeeded,\n      reportUrl,\n      vsAccessibeUrl,\n      partnersUrl,\n      text,\n      webhookPayload\n    }\n  };\n});"
+      },
+      "id": "sr-ovl-eval",
+      "name": "Evaluate Source-DOM & Overlay Migration Gaps",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "sr-ovl-cond",
+              "leftValue": "={{$json.remediationNeeded}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "sr-ovl-if",
+      "name": "Source-DOM Gaps Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        430
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SLACK_WEBHOOK_URL || $env.ALERT_WEBHOOK_URL || $env.DISCORD_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.webhookPayload) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "sr-ovl-alert",
+      "name": "Send Source-DOM Remediation Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        410
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Define Storefront URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Source-DOM Check (09:15 UTC)": {
+      "main": [
+        [
+          {
+            "node": "Define Storefront URLs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Define Storefront URLs": {
+      "main": [
+        [
+          {
+            "node": "Run Zero-Auth Source-DOM Audit (/api/public/audit-json)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Zero-Auth Source-DOM Audit (/api/public/audit-json)": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Source-DOM & Overlay Migration Gaps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Source-DOM & Overlay Migration Gaps": {
+      "main": [
+        [
+          {
+            "node": "Source-DOM Gaps Detected?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Source-DOM Gaps Detected?": {
+      "main": [
+        [
+          {
+            "node": "Send Source-DOM Remediation Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "source": "https://github.com/f-tiger/siteready-ai",
+    "license": "MIT"
+  }
+}
