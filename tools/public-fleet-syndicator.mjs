@@ -139,25 +139,69 @@ async function probeOaiCanary(url) {
   }
 }
 
+async function fetchDynamicActiveVentures() {
+  const endpoint =
+    process.env.OPC_VENTURE_SYNDICATION_URL ||
+    'https://opc-growth-cro.cloud.run/api/v1/syndication/active-ventures';
+  try {
+    const res = await fetch(endpoint, {
+      headers: { Accept: 'application/json', 'User-Agent': OAI_UA },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    return Array.isArray(data?.activeVentures) ? data.activeVentures : [];
+  } catch {
+    return [];
+  }
+}
+
 async function main() {
   const cursor = loadCursor();
   const cutoffMs = Date.now() - 14 * 86400 * 1000;
 
-  // 1. Canary sweep across 7 DR-85 GitHub Pages hubs + 6 storefront llms.txt/homepages
+  // 0. Auto-discover newly launched Autonomous Venture Factory sites from Growth CRO OS
+  const dynamicVentures = await fetchDynamicActiveVentures();
+  const seenHosts = new Set(FLEET_INDEXNOW_SITES.map((s) => s.host));
+  const allSyndicationSites = [...FLEET_INDEXNOW_SITES];
+  const dynamicGhPages = [];
+
+  for (const v of dynamicVentures) {
+    const host = String(v?.host || '').trim().toLowerCase();
+    const key = String(v?.indexNowKey || '').trim();
+    if (!host || !key || seenHosts.has(host)) continue;
+    seenHosts.add(host);
+    allSyndicationSites.push({
+      id: v.ventureId || host.split('.')[0],
+      host,
+      key,
+      sitemapUrl: v.sitemapUrl || `https://${host}/sitemap.xml`,
+      priorityUrls: Array.isArray(v.priorityUrls) && v.priorityUrls.length > 0 ? v.priorityUrls : [`https://${host}/`]
+    });
+    if (v.ghPagesUrl && String(v.ghPagesUrl).startsWith('https://')) {
+      dynamicGhPages.push(v.ghPagesUrl);
+    }
+  }
+
+  // 1. Canary sweep across DR-85 GitHub Pages hubs + active fleet & autonomous venture llms.txt/homepages
   const canaryTargets = [
-    ...GITHUB_PAGES_HUBS,
-    'https://siteready.agiscorecard.com/llms.txt',
-    'https://agiscorecard.com/llms.txt',
-    'https://source.agiscorecard.com/llms.txt',
-    'https://baipiaoji.com/llms.txt',
-    'https://getecoback.com/llms.txt',
-    'https://thedollscout.com/'
+    ...new Set([
+      ...GITHUB_PAGES_HUBS,
+      ...dynamicGhPages,
+      'https://siteready.agiscorecard.com/llms.txt',
+      'https://agiscorecard.com/llms.txt',
+      'https://source.agiscorecard.com/llms.txt',
+      'https://baipiaoji.com/llms.txt',
+      'https://getecoback.com/llms.txt',
+      'https://thedollscout.com/',
+      ...dynamicVentures.map((v) => `https://${v.host}/llms.txt`)
+    ])
   ];
   const canaryResults = await Promise.all(canaryTargets.map(probeOaiCanary));
 
-  // 2. Delta IndexNow submission across 6 active domains
+  // 2. Delta IndexNow submission across all active fleet & autonomous venture domains
   const indexNowReceipts = [];
-  for (const site of FLEET_INDEXNOW_SITES) {
+  for (const site of allSyndicationSites) {
     const keyLocation = `https://${site.host}/${site.key}.txt`;
     try {
       const [keyRes, smRes] = await Promise.all([
